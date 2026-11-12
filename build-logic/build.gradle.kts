@@ -1,0 +1,30 @@
+plugins {
+    `kotlin-dsl`
+}
+
+kotlin {
+    jvmToolchain(17)
+}
+
+dependencies {
+    compileOnly(libs.android.gradle.plugin)
+    compileOnly(libs.kotlin.gradle.plugin)
+    compileOnly(libs.androidx.room.gradle.plugin)
+}
+
+gradlePlugin {
+    plugins {
+        register("androidApplication") {
+            id = "sekari.android.application"
+            implementationClass = "AndroidApplicationConventionPlugin"
+        }
+        register("androidCompose") {
+            id = "sekari.android.compose"
+            implementationClass = "AndroidComposeConventionPlugin"
+        }
+        register("androidRoom") {
+            id = "sekari.android.room"
+            implementationClass = "AndroidRoomConventionPlugin"
+        }
+    }
+}

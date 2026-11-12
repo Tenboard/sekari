@@ -1,0 +1,106 @@
+package io.github.sekari.data
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Embedded
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Relation
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+@Entity(tableName = "works")
+data class Work(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val kind: String,
+)
+
+@Entity(
+    tableName = "editions",
+    foreignKeys = [ForeignKey(
+        entity = Work::class,
+        parentColumns = ["id"],
+        childColumns = ["workId"],
+        onDelete = ForeignKey.RESTRICT,
+        onUpdate = ForeignKey.RESTRICT,
+    )],
+    indices = [Index("workId")],
+)
+data class Edition(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val workId: Long,
+    val label: String = "",
+)
+
+@Entity(
+    tableName = "platform_links",
+    foreignKeys = [ForeignKey(
+        entity = Edition::class,
+        parentColumns = ["id"],
+        childColumns = ["editionId"],
+        onDelete = ForeignKey.RESTRICT,
+        onUpdate = ForeignKey.RESTRICT,
+    )],
+    indices = [Index(value = ["editionId", "url"], unique = true)],
+)
+data class PlatformLink(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val editionId: Long,
+    val platform: String,
+    val url: String,
+    val rawInput: String,
+    val titleCandidate: String?,
+    val platformSource: String?,
+    val externalId: String?,
+    val contributors: String?,
+    val urlSource: String = "USER",
+)
+
+data class LibraryEntry(
+    @Embedded val edition: Edition,
+    @Relation(parentColumn = "workId", entityColumn = "id") val work: Work,
+    @Relation(parentColumn = "id", entityColumn = "editionId") val links: List<PlatformLink>,
+)
+
+@Dao
+interface LibraryDao {
+    @Transaction
+    @Query("SELECT * FROM editions ORDER BY id DESC")
+    fun observeEntries(): Flow<List<LibraryEntry>>
+
+    @Query("SELECT * FROM editions WHERE id = :id")
+    suspend fun findEdition(id: Long): Edition?
+
+    @Query("SELECT * FROM platform_links WHERE editionId = :editionId AND url = :url LIMIT 1")
+    suspend fun findLink(editionId: Long, url: String): PlatformLink?
+
+    @Insert
+    suspend fun insertWork(work: Work): Long
+
+    @Insert
+    suspend fun insertEdition(edition: Edition): Long
+
+    @Insert
+    suspend fun insertLink(link: PlatformLink): Long
+}
+
+@Database(entities = [Work::class, Edition::class, PlatformLink::class], version = 1, exportSchema = true)
+abstract class LibraryDatabase : RoomDatabase() {
+    abstract fun dao(): LibraryDao
+
+    companion object {
+        fun create(context: Context): LibraryDatabase = Room.databaseBuilder(
+            context.applicationContext,
+            LibraryDatabase::class.java,
+            "sekari.db",
+        ).build()
+    }
+}

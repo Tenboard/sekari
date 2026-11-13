@@ -10,10 +10,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.SideEffect
 import androidx.core.net.toUri
+import dagger.hilt.android.AndroidEntryPoint
 import io.github.sekari.domain.WebUrl
 import io.github.sekari.ui.LibraryApp
 import io.github.sekari.ui.LibraryViewModel
 
+@AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val model: LibraryViewModel by viewModels()
 

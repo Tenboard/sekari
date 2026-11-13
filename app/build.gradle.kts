@@ -2,6 +2,7 @@ plugins {
     id("sekari.android.application")
     id("sekari.android.compose")
     id("sekari.android.room")
+    id("sekari.android.hilt")
 }
 
 android {

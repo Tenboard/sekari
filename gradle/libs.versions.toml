@@ -3,6 +3,7 @@ agp = "9.4.1"
 kotlin = "2.4.20"
 ksp = "2.3.13"
 room = "2.8.5"
+hilt = "2.60.1"
 spotless = "8.11.0"
 ktlint = "1.8.0"
 composeBom = "2026.09.00"
@@ -16,6 +17,8 @@ androidxTest = "1.7.0"
 androidxTestExtJunit = "1.3.0"
 
 [libraries]
+hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "hilt" }
+hilt-compiler = { module = "com.google.dagger:hilt-compiler", version.ref = "hilt" }
 android-gradle-plugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 androidx-room-gradle-plugin = { module = "androidx.room:room-gradle-plugin", version.ref = "room" }
@@ -42,6 +45,7 @@ androidx-test-runner = { module = "androidx.test:runner", version.ref = "android
 androidx-test-core-ktx = { module = "androidx.test:core-ktx", version.ref = "androidxTest" }
 
 [plugins]
+hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

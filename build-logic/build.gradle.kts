@@ -22,6 +22,10 @@ gradlePlugin {
             id = "sekari.android.compose"
             implementationClass = "AndroidComposeConventionPlugin"
         }
+        register("androidHilt") {
+            id = "sekari.android.hilt"
+            implementationClass = "AndroidHiltConventionPlugin"
+        }
         register("androidRoom") {
             id = "sekari.android.room"
             implementationClass = "AndroidRoomConventionPlugin"

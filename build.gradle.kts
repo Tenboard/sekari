@@ -8,6 +8,7 @@ buildscript {
 plugins {
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.kotlin.compose) apply false
+    alias(libs.plugins.kotlin.jvm) apply false
     alias(libs.plugins.ksp) apply false
     alias(libs.plugins.room) apply false
     alias(libs.plugins.spotless)
@@ -15,7 +16,7 @@ plugins {
 
 spotless {
     kotlin {
-        target("app/src/**/*.kt", "build-logic/src/**/*.kt")
+        target("app/src/**/*.kt", "build-logic/src/**/*.kt", "core/domain/src/**/*.kt")
         ktlint(libs.versions.ktlint.get())
     }
     kotlinGradle {
@@ -23,6 +24,7 @@ spotless {
             "build.gradle.kts",
             "settings.gradle.kts",
             "app/build.gradle.kts",
+            "core/domain/build.gradle.kts",
             "build-logic/build.gradle.kts",
             "build-logic/settings.gradle.kts",
         )

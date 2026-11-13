@@ -10,4 +10,22 @@ plugins {
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.ksp) apply false
     alias(libs.plugins.room) apply false
+    alias(libs.plugins.spotless)
+}
+
+spotless {
+    kotlin {
+        target("app/src/**/*.kt", "build-logic/src/**/*.kt")
+        ktlint(libs.versions.ktlint.get())
+    }
+    kotlinGradle {
+        target(
+            "build.gradle.kts",
+            "settings.gradle.kts",
+            "app/build.gradle.kts",
+            "build-logic/build.gradle.kts",
+            "build-logic/settings.gradle.kts",
+        )
+        ktlint(libs.versions.ktlint.get())
+    }
 }

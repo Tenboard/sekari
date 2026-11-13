@@ -7,7 +7,9 @@ import java.util.Locale
 
 const val MAX_SHARE_LENGTH = 16_000
 
-enum class Platform(val label: String) {
+enum class Platform(
+    val label: String,
+) {
     RIDI("리디"),
     NAVER_SERIES("네이버 시리즈"),
     KAKAO_PAGE("카카오페이지"),
@@ -54,43 +56,52 @@ object ShareParser {
         val uri = url?.let(::URI)
         val host = uri?.host?.lowercase(Locale.ROOT)
         val hasSeriesSource = seriesSource.containsMatchIn(text.replace("\r\n", "\n"))
-        val platform = when (host) {
-            "link.ridi.com", "ridibooks.com", "www.ridibooks.com" -> Platform.RIDI
-            "series.naver.com", "m.series.naver.com" -> Platform.NAVER_SERIES
-            "naver.me" -> if (hasSeriesSource) Platform.NAVER_SERIES else Platform.UNKNOWN
-            "link-page.kakao.com", "page.kakao.com" -> Platform.KAKAO_PAGE
-            else -> Platform.UNKNOWN
-        }
-        val platformSource = when {
-            platform == Platform.UNKNOWN -> null
-            host == "naver.me" -> ValueSource.SHARED_TEXT
-            else -> ValueSource.URL
-        }
-        val body = if (match == null) text else text.removeRange(match.range)
-        val kakaoDetails = if (platform == Platform.KAKAO_PAGE && body.contains("[카카오페이지]")) {
-            body.substringAfter("[카카오페이지]").trim().split('|', limit = 2)
-        } else {
-            emptyList()
-        }
-        val title = if (kakaoDetails.isNotEmpty()) {
-            kakaoDetails.first().trim().takeIf(String::isNotEmpty)
-        } else {
-            body.lineSequence().map(String::trim).firstOrNull {
-                it.isNotEmpty() && !seriesSource.matches(it) && !urlPattern.containsMatchIn(it)
+        val platform =
+            when (host) {
+                "link.ridi.com", "ridibooks.com", "www.ridibooks.com" -> Platform.RIDI
+                "series.naver.com", "m.series.naver.com" -> Platform.NAVER_SERIES
+                "naver.me" -> if (hasSeriesSource) Platform.NAVER_SERIES else Platform.UNKNOWN
+                "link-page.kakao.com", "page.kakao.com" -> Platform.KAKAO_PAGE
+                else -> Platform.UNKNOWN
             }
-        }
-        val externalId = if (platform == Platform.KAKAO_PAGE) {
-            uri?.rawQuery?.split('&')?.mapNotNull { field ->
-                val pair = field.split('=', limit = 2)
-                if (pair.size == 2 && decode(pair[0]) == "series_id") {
-                    decode(pair[1])?.takeIf { it.isNotEmpty() && it.all { char -> char in '0'..'9' } }
-                } else {
-                    null
+        val platformSource =
+            when {
+                platform == Platform.UNKNOWN -> null
+                host == "naver.me" -> ValueSource.SHARED_TEXT
+                else -> ValueSource.URL
+            }
+        val body = if (match == null) text else text.removeRange(match.range)
+        val kakaoDetails =
+            if (platform == Platform.KAKAO_PAGE && body.contains("[카카오페이지]")) {
+                body.substringAfter("[카카오페이지]").trim().split('|', limit = 2)
+            } else {
+                emptyList()
+            }
+        val title =
+            if (kakaoDetails.isNotEmpty()) {
+                kakaoDetails.first().trim().takeIf(String::isNotEmpty)
+            } else {
+                body.lineSequence().map(String::trim).firstOrNull {
+                    it.isNotEmpty() && !seriesSource.matches(it) && !urlPattern.containsMatchIn(it)
                 }
-            }?.distinct()?.singleOrNull()
-        } else {
-            null
-        }
+            }
+        val externalId =
+            if (platform == Platform.KAKAO_PAGE) {
+                uri
+                    ?.rawQuery
+                    ?.split('&')
+                    ?.mapNotNull { field ->
+                        val pair = field.split('=', limit = 2)
+                        if (pair.size == 2 && decode(pair[0]) == "series_id") {
+                            decode(pair[1])?.takeIf { it.isNotEmpty() && it.all { char -> char in '0'..'9' } }
+                        } else {
+                            null
+                        }
+                    }?.distinct()
+                    ?.singleOrNull()
+            } else {
+                null
+            }
         return ParsedShare(
             rawText = text,
             url = url,
@@ -102,9 +113,10 @@ object ShareParser {
         )
     }
 
-    private fun decode(value: String): String? = try {
-        URLDecoder.decode(value, "UTF-8")
-    } catch (_: IllegalArgumentException) {
-        null
-    }
+    private fun decode(value: String): String? =
+        try {
+            URLDecoder.decode(value, "UTF-8")
+        } catch (_: IllegalArgumentException) {
+            null
+        }
 }

@@ -7,15 +7,16 @@ import org.gradle.kotlin.dsl.dependencies
 import org.gradle.kotlin.dsl.getByType
 
 class AndroidComposeConventionPlugin : Plugin<Project> {
-    override fun apply(target: Project) = with(target) {
-        pluginManager.apply("org.jetbrains.kotlin.plugin.compose")
-        extensions.configure<CommonExtension> {
-            buildFeatures.compose = true
-        }
+    override fun apply(target: Project) =
+        with(target) {
+            pluginManager.apply("org.jetbrains.kotlin.plugin.compose")
+            extensions.configure<CommonExtension> {
+                buildFeatures.compose = true
+            }
 
-        val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
-        dependencies {
-            add("implementation", platform(libs.findLibrary("androidx-compose-bom").get()))
+            val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
+            dependencies {
+                add("implementation", platform(libs.findLibrary("androidx-compose-bom").get()))
+            }
         }
-    }
 }

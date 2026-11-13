@@ -25,13 +25,15 @@ data class Work(
 
 @Entity(
     tableName = "editions",
-    foreignKeys = [ForeignKey(
-        entity = Work::class,
-        parentColumns = ["id"],
-        childColumns = ["workId"],
-        onDelete = ForeignKey.RESTRICT,
-        onUpdate = ForeignKey.RESTRICT,
-    )],
+    foreignKeys = [
+        ForeignKey(
+            entity = Work::class,
+            parentColumns = ["id"],
+            childColumns = ["workId"],
+            onDelete = ForeignKey.RESTRICT,
+            onUpdate = ForeignKey.RESTRICT,
+        ),
+    ],
     indices = [Index("workId")],
 )
 data class Edition(
@@ -42,13 +44,15 @@ data class Edition(
 
 @Entity(
     tableName = "platform_links",
-    foreignKeys = [ForeignKey(
-        entity = Edition::class,
-        parentColumns = ["id"],
-        childColumns = ["editionId"],
-        onDelete = ForeignKey.RESTRICT,
-        onUpdate = ForeignKey.RESTRICT,
-    )],
+    foreignKeys = [
+        ForeignKey(
+            entity = Edition::class,
+            parentColumns = ["id"],
+            childColumns = ["editionId"],
+            onDelete = ForeignKey.RESTRICT,
+            onUpdate = ForeignKey.RESTRICT,
+        ),
+    ],
     indices = [Index(value = ["editionId", "url"], unique = true)],
 )
 data class PlatformLink(
@@ -80,7 +84,10 @@ interface LibraryDao {
     suspend fun findEdition(id: Long): Edition?
 
     @Query("SELECT * FROM platform_links WHERE editionId = :editionId AND url = :url LIMIT 1")
-    suspend fun findLink(editionId: Long, url: String): PlatformLink?
+    suspend fun findLink(
+        editionId: Long,
+        url: String,
+    ): PlatformLink?
 
     @Insert
     suspend fun insertWork(work: Work): Long
@@ -97,10 +104,12 @@ abstract class LibraryDatabase : RoomDatabase() {
     abstract fun dao(): LibraryDao
 
     companion object {
-        fun create(context: Context): LibraryDatabase = Room.databaseBuilder(
-            context.applicationContext,
-            LibraryDatabase::class.java,
-            "sekari.db",
-        ).build()
+        fun create(context: Context): LibraryDatabase =
+            Room
+                .databaseBuilder(
+                    context.applicationContext,
+                    LibraryDatabase::class.java,
+                    "sekari.db",
+                ).build()
     }
 }

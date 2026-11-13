@@ -3,6 +3,8 @@ agp = "9.4.1"
 kotlin = "2.4.20"
 ksp = "2.3.13"
 room = "2.8.5"
+spotless = "8.11.0"
+ktlint = "1.8.0"
 composeBom = "2026.09.00"
 activity = "1.13.0"
 exifinterface = "1.4.2"
@@ -44,3 +46,4 @@ android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 room = { id = "androidx.room", version.ref = "room" }
+spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }

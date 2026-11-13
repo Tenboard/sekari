@@ -34,7 +34,11 @@ import androidx.compose.ui.unit.dp
 import io.github.sekari.data.CoverStorage
 
 @Composable
-internal fun BookCover(fileName: String?, title: String, modifier: Modifier = Modifier) {
+internal fun BookCover(
+    fileName: String?,
+    title: String,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val storage = remember(context) { CoverStorage(context) }
     val bitmap by produceState<ImageBitmap?>(null, fileName, storage) {
@@ -43,7 +47,9 @@ internal fun BookCover(fileName: String?, title: String, modifier: Modifier = Mo
     }
     val minimumTitleWidth = 96.dp * LocalDensity.current.fontScale
     BoxWithConstraints(
-        modifier.aspectRatio(2f / 3f).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+        modifier
+            .aspectRatio(2f / 3f)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {
@@ -59,8 +65,14 @@ internal fun BookCover(fileName: String?, title: String, modifier: Modifier = Mo
                 }
                 if (showTitle) {
                     Spacer(Modifier.height(8.dp))
-                    Text(title.ifBlank { "표지 없음" }, style = MaterialTheme.typography.labelSmall,
-                        color = ink, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    Text(
+                        title.ifBlank { "표지 없음" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ink,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
                 }
             }
         }

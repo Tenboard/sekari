@@ -8,15 +8,22 @@ import kotlinx.coroutines.flow.map
 
 private val Context.settingsStore by preferencesDataStore("settings")
 
-enum class ThemeMode(val label: String) {
-    SYSTEM("시스템 설정"), LIGHT("라이트"), DARK("다크")
+enum class ThemeMode(
+    val label: String,
+) {
+    SYSTEM("시스템 설정"),
+    LIGHT("라이트"),
+    DARK("다크"),
 }
 
-class ThemeSettings(private val context: Context) {
+class ThemeSettings(
+    private val context: Context,
+) {
     private val themeKey = stringPreferencesKey("theme")
-    val theme = context.settingsStore.data.map { preferences ->
-        ThemeMode.entries.firstOrNull { it.name == preferences[themeKey] } ?: ThemeMode.SYSTEM
-    }
+    val theme =
+        context.settingsStore.data.map { preferences ->
+            ThemeMode.entries.firstOrNull { it.name == preferences[themeKey] } ?: ThemeMode.SYSTEM
+        }
 
     suspend fun setTheme(theme: ThemeMode) {
         context.settingsStore.edit { it[themeKey] = theme.name }

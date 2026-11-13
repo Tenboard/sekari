@@ -7,21 +7,26 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
 
 class AndroidApplicationConventionPlugin : Plugin<Project> {
-    override fun apply(target: Project) = with(target) {
-        pluginManager.apply("com.android.application")
+    override fun apply(target: Project) =
+        with(target) {
+            pluginManager.apply("com.android.application")
 
-        extensions.configure<ApplicationExtension> {
-            compileSdk = 37
-            defaultConfig {
-                minSdk = 26
+            extensions.configure<ApplicationExtension> {
+                compileSdk = 37
+                defaultConfig {
+                    minSdk = 26
+                }
+                lint {
+                    abortOnError = true
+                    warningsAsErrors = false
+                }
+                compileOptions {
+                    sourceCompatibility = JavaVersion.VERSION_17
+                    targetCompatibility = JavaVersion.VERSION_17
+                }
             }
-            compileOptions {
-                sourceCompatibility = JavaVersion.VERSION_17
-                targetCompatibility = JavaVersion.VERSION_17
+            extensions.configure<KotlinAndroidProjectExtension> {
+                compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
             }
         }
-        extensions.configure<KotlinAndroidProjectExtension> {
-            compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
-        }
-    }
 }

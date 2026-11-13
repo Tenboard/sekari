@@ -1,4 +1,4 @@
-package io.github.sekari.domain
+package io.github.sekari.data.validation
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

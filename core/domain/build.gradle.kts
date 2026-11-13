@@ -1,11 +1,12 @@
 plugins {
-    alias(libs.plugins.kotlin.jvm)
+    id("sekari.android.library")
+    id("sekari.android.hilt")
 }
 
-kotlin {
-    jvmToolchain(17)
+android {
+    namespace = "io.github.sekari.domain"
 }
 
 dependencies {
-    testImplementation(libs.junit)
+    implementation(project(":core:data"))
 }

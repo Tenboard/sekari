@@ -18,6 +18,10 @@ gradlePlugin {
             id = "sekari.android.application"
             implementationClass = "AndroidApplicationConventionPlugin"
         }
+        register("androidLibrary") {
+            id = "sekari.android.library"
+            implementationClass = "AndroidLibraryConventionPlugin"
+        }
         register("androidCompose") {
             id = "sekari.android.compose"
             implementationClass = "AndroidComposeConventionPlugin"

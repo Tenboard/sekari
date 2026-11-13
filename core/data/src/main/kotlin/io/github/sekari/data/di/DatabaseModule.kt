@@ -1,4 +1,4 @@
-package io.github.sekari.di
+package io.github.sekari.data.di
 
 import android.content.Context
 import dagger.Module

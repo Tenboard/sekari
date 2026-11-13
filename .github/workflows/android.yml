@@ -42,6 +42,9 @@ jobs:
           :build-logic:validatePlugins
           :app:assembleDebug
           :app:testDebugUnitTest
-          :core:domain:test
           :app:lintDebug
-          :app:assembleDebugAndroidTest
+          :core:data:testDebugUnitTest
+          :core:data:lintDebug
+          :core:data:assembleDebugAndroidTest
+          :core:domain:testDebugUnitTest
+          :core:domain:lintDebug

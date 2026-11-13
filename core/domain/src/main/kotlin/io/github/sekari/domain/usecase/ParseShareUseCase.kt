@@ -1,54 +1,20 @@
-package io.github.sekari.domain
+package io.github.sekari.domain.usecase
 
+import io.github.sekari.data.model.ParsedShare
+import io.github.sekari.data.model.Platform
+import io.github.sekari.data.model.ValueSource
+import io.github.sekari.data.validation.MAX_SHARE_LENGTH
+import io.github.sekari.data.validation.WebUrl
 import java.net.URI
-import java.net.URISyntaxException
 import java.net.URLDecoder
 import java.util.Locale
+import javax.inject.Inject
 
-const val MAX_SHARE_LENGTH = 16_000
-
-enum class Platform(
-    val label: String,
-) {
-    RIDI("리디"),
-    NAVER_SERIES("네이버 시리즈"),
-    KAKAO_PAGE("카카오페이지"),
-    UNKNOWN("미확인"),
-}
-
-enum class ValueSource { SHARED_TEXT, URL, USER }
-
-data class ParsedShare(
-    val rawText: String,
-    val url: String?,
-    val titleCandidate: String?,
-    val platform: Platform,
-    val platformSource: ValueSource?,
-    val externalId: String?,
-    val contributors: String?,
-)
-
-object WebUrl {
-    fun isValid(value: String): Boolean {
-        if (value.isEmpty() || value.length > MAX_SHARE_LENGTH || value.any { it.isWhitespace() || it.isISOControl() }) {
-            return false
-        }
-        return try {
-            val uri = URI(value)
-            (uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("http", ignoreCase = true)) &&
-                !uri.host.isNullOrBlank() && uri.rawUserInfo == null &&
-                (uri.port == -1 || uri.port in 1..65535)
-        } catch (_: URISyntaxException) {
-            false
-        }
-    }
-}
-
-object ShareParser {
+class ParseShareUseCase @Inject constructor() {
     private val urlPattern = Regex("https?://[^\\s<>\"\\p{Cntrl}]+", RegexOption.IGNORE_CASE)
     private val seriesSource = Regex("^출처\\s*:\\s*시리즈$", RegexOption.MULTILINE)
 
-    fun parse(text: String): ParsedShare {
+    operator fun invoke(text: String): ParsedShare {
         require(text.length <= MAX_SHARE_LENGTH) { "공유 내용은 ${MAX_SHARE_LENGTH}자 이내로 입력해 주세요." }
         // shortcut: 여러 URL 중 첫 후보만 제안하며, 다중 링크 등록을 구현할 때 선택 UI를 추가합니다.
         val match = urlPattern.find(text)

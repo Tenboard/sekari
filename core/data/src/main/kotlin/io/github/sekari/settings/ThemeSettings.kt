@@ -20,18 +20,16 @@ enum class ThemeMode(
 }
 
 @Singleton
-class ThemeSettings
-    @Inject
-    constructor(
-        @ApplicationContext private val context: Context,
-    ) {
-        private val themeKey = stringPreferencesKey("theme")
-        val theme =
-            context.settingsStore.data.map { preferences ->
-                ThemeMode.entries.firstOrNull { it.name == preferences[themeKey] } ?: ThemeMode.SYSTEM
-            }
-
-        suspend fun setTheme(theme: ThemeMode) {
-            context.settingsStore.edit { it[themeKey] = theme.name }
+class ThemeSettings @Inject constructor(
+    @ApplicationContext private val context: Context,
+) {
+    private val themeKey = stringPreferencesKey("theme")
+    val theme =
+        context.settingsStore.data.map { preferences ->
+            ThemeMode.entries.firstOrNull { it.name == preferences[themeKey] } ?: ThemeMode.SYSTEM
         }
+
+    suspend fun setTheme(theme: ThemeMode) {
+        context.settingsStore.edit { it[themeKey] = theme.name }
     }
+}

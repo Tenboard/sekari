@@ -55,7 +55,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.sekari.data.LibraryEntry
-import io.github.sekari.domain.Platform
+import io.github.sekari.data.model.Platform
 import io.github.sekari.settings.ThemeMode
 import java.time.Instant
 import java.time.LocalDate

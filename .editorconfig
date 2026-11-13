@@ -10,6 +10,8 @@ trim_trailing_whitespace = true
 
 [*.{kt,kts}]
 ktlint_code_style = ktlint_official
+# Allow inline annotated constructors; preserve other annotation placement as written.
+ktlint_standard_annotation = disabled
 ktlint_function_naming_ignore_when_annotated_with = Composable
 
 [*.{yml,yaml}]

@@ -16,4 +16,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Sekari"
-include(":app", ":core:domain")
+include(":app", ":core:data", ":core:domain")

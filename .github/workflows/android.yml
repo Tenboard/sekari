@@ -48,3 +48,5 @@ jobs:
           :core:data:assembleDebugAndroidTest
           :core:domain:testDebugUnitTest
           :core:domain:lintDebug
+          :core:ui:testDebugUnitTest
+          :core:ui:lintDebug

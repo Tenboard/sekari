@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 import javax.inject.Inject
 
 @HiltViewModel
@@ -35,6 +36,8 @@ class LibraryViewModel @Inject constructor(
         private set
     var coverFileName by mutableStateOf<String?>(saved["selectedCover"])
         private set
+    val coverFile: File?
+        get() = coverFileName?.let(covers::fileFor)
     var coverLoading by mutableStateOf(false)
         private set
     var message by mutableStateOf<String?>(null)

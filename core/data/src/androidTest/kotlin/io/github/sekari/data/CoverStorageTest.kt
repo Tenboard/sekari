@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.database.Cursor
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -112,18 +113,19 @@ class CoverStorageTest {
             val name = storage.importCover(uri)
             assertEquals(UUID.fromString(name.removeSuffix(".jpg")).toString() + ".jpg", name)
             assertTrue(source.delete())
-            val stored = File(root, "temporary/registration-covers/$name")
+            val stored = requireNotNull(storage.fileFor(name))
+            assertEquals(File(root, "temporary/registration-covers/$name"), stored)
             assertTrue(stored.exists())
             assertNull(ExifInterface(stored.absolutePath).getAttribute(ExifInterface.TAG_USER_COMMENT))
-            val thumbnail = requireNotNull(storage.load(name))
-            assertEquals(256, thumbnail.width)
-            assertEquals(512, thumbnail.height)
-            thumbnail.recycle()
+            val cover = requireNotNull(BitmapFactory.decodeFile(stored.absolutePath))
+            assertEquals(384, cover.width)
+            assertEquals(768, cover.height)
+            cover.recycle()
             assertTrue(File(root, "temporary").listFiles().orEmpty().none { it.isFile })
 
             storage.delete(name)
             assertFalse(stored.exists())
-            assertNull(storage.load(name))
+            assertEquals(stored, storage.fileFor(name))
         }
 
     @Test
@@ -147,7 +149,7 @@ class CoverStorageTest {
                     writeText("keep")
                 }
             expectInvalid { storage.importCover(Uri.fromFile(outside)) }
-            assertNull(storage.load("../private.txt"))
+            assertNull(storage.fileFor("../private.txt"))
             expectInvalid { storage.delete("../private.txt") }
             assertEquals("keep", outside.readText())
         }

@@ -57,6 +57,10 @@ import androidx.compose.ui.unit.dp
 import io.github.sekari.data.LibraryEntry
 import io.github.sekari.data.model.Platform
 import io.github.sekari.settings.ThemeMode
+import io.github.sekari.ui.component.BookCover
+import io.github.sekari.ui.icon.AppIcon
+import io.github.sekari.ui.icon.AppSymbol
+import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -68,7 +72,7 @@ internal data class HistoryItem(
     val title: String,
     val source: String,
     val openedAt: Long,
-    val coverFileName: String? = null,
+    val coverFile: File? = null,
 )
 
 internal fun kindLabel(kind: String) =
@@ -260,7 +264,7 @@ internal fun HistoryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            BookCover(visit.coverFileName, visit.title, Modifier.width(56.dp))
+                            BookCover(visit.coverFile, visit.title, Modifier.width(56.dp))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
                                     visit.title,

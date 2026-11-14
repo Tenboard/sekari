@@ -27,8 +27,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,7 +36,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -50,6 +47,9 @@ import io.github.sekari.data.Edition
 import io.github.sekari.data.LibraryEntry
 import io.github.sekari.data.Work
 import io.github.sekari.settings.ThemeMode
+import io.github.sekari.ui.icon.AppIcon
+import io.github.sekari.ui.icon.AppSymbol
+import io.github.sekari.ui.theme.SekariTheme
 
 internal enum class HomeTab(
     val label: String,
@@ -89,7 +89,7 @@ fun LibraryApp(
     SekariTheme(dark) {
         if (model.registrationVisible) {
             CoverRegistration(
-                model.coverFileName,
+                model.coverFile,
                 model.coverLoading,
                 snackbar,
                 onPickCover = {
@@ -252,20 +252,6 @@ internal fun LibraryShell(
             }
         }
     }
-}
-
-@Composable
-internal fun SekariTheme(
-    darkTheme: Boolean,
-    content: @Composable () -> Unit,
-) {
-    val colors =
-        if (darkTheme) {
-            darkColorScheme(primary = Color(0xFF9DD2BB))
-        } else {
-            lightColorScheme(primary = Color(0xFF315E50), background = Color(0xFFFAF8F4), surface = Color(0xFFFAF8F4))
-        }
-    MaterialTheme(colorScheme = colors, content = content)
 }
 
 @Preview(name = "서재 · 라이트", showBackground = true, widthDp = 360, heightDp = 800)

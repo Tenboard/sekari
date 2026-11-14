@@ -1,4 +1,4 @@
-package io.github.sekari.ui
+package io.github.sekari.ui.icon
 
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -9,7 +9,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
 
-internal enum class AppSymbol(
+enum class AppSymbol(
     val path: String,
 ) {
     LIBRARY("M3,4H7V20H3Z M9,4H13V20H9Z M15,5L19,4L23,19L19,20Z"),
@@ -34,7 +34,7 @@ internal enum class AppSymbol(
 }
 
 @Composable
-internal fun AppIcon(
+fun AppIcon(
     symbol: AppSymbol,
     modifier: Modifier = Modifier,
     description: String? = null,

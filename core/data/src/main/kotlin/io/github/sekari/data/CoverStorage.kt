@@ -133,17 +133,7 @@ class CoverStorage @Inject constructor(
         }
     }
 
-    suspend fun load(fileName: String): Bitmap? =
-        withContext(Dispatchers.IO) {
-            if (!FILE_NAME.matches(fileName)) return@withContext null
-            try {
-                decode(File(directory, fileName), 512)
-            } catch (_: IllegalArgumentException) {
-                null
-            } catch (_: SecurityException) {
-                null
-            }
-        }
+    fun fileFor(fileName: String): File? = if (FILE_NAME.matches(fileName)) File(directory, fileName) else null
 
     suspend fun delete(fileName: String) =
         withContext(Dispatchers.IO) {

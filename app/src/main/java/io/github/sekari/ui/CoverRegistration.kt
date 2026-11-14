@@ -43,12 +43,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import io.github.sekari.ui.component.BookCover
+import io.github.sekari.ui.icon.AppIcon
+import io.github.sekari.ui.icon.AppSymbol
+import io.github.sekari.ui.theme.SekariTheme
 import kotlinx.coroutines.launch
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CoverRegistration(
-    coverFileName: String?,
+    coverFile: File?,
     coverLoading: Boolean,
     snackbar: SnackbarHostState,
     onPickCover: () -> Unit,
@@ -144,7 +149,7 @@ internal fun CoverRegistration(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        BookCover(coverFileName, "표지 미리보기", Modifier.fillMaxHeight())
+                        BookCover(coverFile, "표지 미리보기", Modifier.fillMaxHeight())
                         if (coverLoading) CircularProgressIndicator()
                     }
                     OutlinedButton(
@@ -155,7 +160,7 @@ internal fun CoverRegistration(
                         Text(
                             if (coverLoading) {
                                 "표지 불러오는 중"
-                            } else if (coverFileName == null) {
+                            } else if (coverFile == null) {
                                 "표지 선택"
                             } else {
                                 "표지 바꾸기"

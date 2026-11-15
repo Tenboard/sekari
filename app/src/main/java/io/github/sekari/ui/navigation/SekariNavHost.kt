@@ -47,7 +47,6 @@ internal fun SekariNavHost(
                 LibraryShell(
                     destination = destination,
                     onSelectTab = { tab -> backStack.selectTab(tab) },
-                    onAdd = onAdd,
                     onBack = {
                         if (backStack.lastOrNull() == destination) onBack()
                     },

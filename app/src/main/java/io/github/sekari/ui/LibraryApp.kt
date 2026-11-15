@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -69,12 +68,12 @@ fun LibraryApp(
 internal fun LibraryShell(
     destination: SekariDestination,
     onSelectTab: (SekariDestination) -> Unit,
-    onAdd: () -> Unit,
     onBack: () -> Unit,
     snackbar: SnackbarHostState,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val registration = destination is SekariDestination.Registration
+    val library = destination == SekariDestination.Library
     val settings = destination == SekariDestination.Settings
     val tab =
         when (destination) {
@@ -83,9 +82,9 @@ internal fun LibraryShell(
             else -> HomeTab.LIBRARY
         }
     Scaffold(
-        contentWindowInsets = if (registration) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
+        contentWindowInsets = if (registration || library) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
         topBar = {
-            if (!registration) {
+            if (!registration && !library) {
                 TopAppBar(
                     title = { Text(if (settings) "설정" else tab.label) },
                     navigationIcon = {
@@ -110,13 +109,6 @@ internal fun LibraryShell(
                             modifier = Modifier.testTag("tab-${target.name}"),
                         )
                     }
-                }
-            }
-        },
-        floatingActionButton = {
-            if (destination == SekariDestination.Library) {
-                FloatingActionButton(onClick = onAdd, modifier = Modifier.testTag("addBook")) {
-                    AppIcon(AppSymbol.ADD, description = "작품 추가")
                 }
             }
         },

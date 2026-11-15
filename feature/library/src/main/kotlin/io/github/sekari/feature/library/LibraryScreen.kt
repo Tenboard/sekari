@@ -1,42 +1,48 @@
 package io.github.sekari.feature.library
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -48,6 +54,7 @@ import io.github.sekari.ui.component.BookCover
 import io.github.sekari.ui.component.EmptyState
 import io.github.sekari.ui.component.ErrorState
 import io.github.sekari.ui.component.LoadingState
+import io.github.sekari.ui.component.SearchableTopAppBar
 import io.github.sekari.ui.component.screenPadding
 import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
@@ -73,8 +80,55 @@ internal fun LibraryScreen(
     onEntry: (Long) -> Unit,
     onAdd: () -> Unit,
 ) {
+    var searching by rememberSaveable { mutableStateOf(search.isNotEmpty()) }
+    var menuExpanded by remember { mutableStateOf(false) }
+    val closeSearch: () -> Unit = {
+        onSearch("")
+        searching = false
+    }
+    BackHandler(enabled = searching, onBack = closeSearch)
+    Scaffold(
+        modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            SearchableTopAppBar(
+                title = "서재",
+                query = search,
+                searching = searching,
+                onQueryChange = onSearch,
+                onStartSearch = { searching = true },
+                onCloseSearch = closeSearch,
+            ) {
+                IconButton(onClick = onAdd, modifier = Modifier.testTag("addBook")) {
+                    AppIcon(AppSymbol.ADD, description = "작품 추가")
+                }
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        AppIcon(AppSymbol.MORE_VERTICAL, description = "서재 더보기")
+                    }
+                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        DropdownMenuItem(text = { Text("정렬 (준비 중)") }, onClick = {}, enabled = false)
+                    }
+                }
+            }
+        },
+    ) { contentPadding ->
+        LibraryGrid(entries, search, loading, error, contentPadding, onSearch, onEntry, onAdd)
+    }
+}
+
+@Composable
+private fun LibraryGrid(
+    entries: List<LibraryEntry>,
+    search: String,
+    loading: Boolean,
+    error: String?,
+    padding: PaddingValues,
+    onSearch: (String) -> Unit,
+    onEntry: (Long) -> Unit,
+    onAdd: () -> Unit,
+) {
     val visible = remember(entries, search) { entries.filter { it.work.title.contains(search, ignoreCase = true) } }
-    val focus = LocalFocusManager.current
     val fontScale = LocalDensity.current.fontScale
     LazyVerticalGrid(
         columns = GridCells.Adaptive(if (fontScale > 1.5f) 160.dp else 128.dp),
@@ -85,31 +139,10 @@ internal fun LibraryScreen(
                     MaterialTheme.colorScheme.background,
                 ).consumeWindowInsets(padding)
                 .testTag("libraryGrid"),
-        contentPadding = screenPadding(padding, bottom = 96),
+        contentPadding = screenPadding(padding),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            OutlinedTextField(
-                value = search,
-                onValueChange = onSearch,
-                label = { Text("서재 검색") },
-                singleLine = true,
-                leadingIcon = { AppIcon(AppSymbol.SEARCH) },
-                trailingIcon =
-                    if (search.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { onSearch("") }) { AppIcon(AppSymbol.CLOSE, description = "검색어 지우기") }
-                        }
-                    } else {
-                        null
-                    },
-                shape = MaterialTheme.shapes.extraLarge,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-                modifier = Modifier.fillMaxWidth().testTag("librarySearch"),
-            )
-        }
         item(span = { GridItemSpan(maxLineSpan) }) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(

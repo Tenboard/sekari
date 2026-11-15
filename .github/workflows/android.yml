@@ -50,5 +50,7 @@ jobs:
           :core:domain:lintDebug
           :core:ui:testDebugUnitTest
           :core:ui:lintDebug
+          :feature:library:testDebugUnitTest
+          :feature:library:lintDebug
           :feature:settings:testDebugUnitTest
           :feature:settings:lintDebug

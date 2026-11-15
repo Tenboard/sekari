@@ -1,4 +1,4 @@
-package io.github.sekari.ui
+package io.github.sekari.feature.library
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement

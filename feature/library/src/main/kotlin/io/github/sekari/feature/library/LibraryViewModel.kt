@@ -1,4 +1,4 @@
-package io.github.sekari.ui
+package io.github.sekari.feature.library
 
 import android.net.Uri
 import android.util.Log
@@ -22,7 +22,7 @@ import java.io.File
 import javax.inject.Inject
 
 @HiltViewModel
-class LibraryViewModel @Inject constructor(
+internal class LibraryViewModel @Inject constructor(
     private val repository: LibraryRepository,
     private val covers: CoverStorage,
     private val saved: SavedStateHandle,

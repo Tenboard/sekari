@@ -1,6 +1,5 @@
 package io.github.sekari.ui.component
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -16,9 +15,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -29,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import io.github.sekari.ui.icon.AppIcon
+import io.github.sekari.ui.icon.AppSymbol
 import java.io.File
 
 @Composable
@@ -58,10 +56,7 @@ fun BookCover(
         val showTitle = maxWidth >= minimumTitleWidth
         val ink = MaterialTheme.colorScheme.onSurfaceVariant
         Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Canvas(Modifier.size(24.dp)) {
-                drawRoundRect(ink, cornerRadius = CornerRadius(2.dp.toPx()), style = Stroke(1.5.dp.toPx()))
-                drawLine(ink, Offset(size.width * .25f, 0f), Offset(size.width * .25f, size.height), 1.5.dp.toPx())
-            }
+            AppIcon(AppSymbol.BOOK, Modifier.size(24.dp), tint = ink)
             if (showTitle) {
                 Spacer(Modifier.height(8.dp))
                 Text(

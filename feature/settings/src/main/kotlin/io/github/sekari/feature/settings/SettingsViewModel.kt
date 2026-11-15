@@ -1,0 +1,44 @@
+package io.github.sekari.feature.settings
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import io.github.sekari.settings.ThemeMode
+import io.github.sekari.settings.ThemeSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+@HiltViewModel
+internal class SettingsViewModel @Inject constructor(
+    private val themeSettings: ThemeSettings,
+) : ViewModel() {
+    var message by mutableStateOf<String?>(null)
+        private set
+
+    val theme =
+        themeSettings.theme
+            .catch { emit(ThemeMode.SYSTEM) }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.SYSTEM)
+
+    fun setTheme(mode: ThemeMode) {
+        viewModelScope.launch {
+            try {
+                themeSettings.setTheme(mode)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                message = "테마 설정을 저장하지 못했습니다. 다시 시도해 주세요."
+            }
+        }
+    }
+
+    fun clearMessage() {
+        message = null
+    }
+}

@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sekari.data.Edition
 import io.github.sekari.data.LibraryEntry
 import io.github.sekari.data.Work
+import io.github.sekari.feature.settings.SettingsRoute
 import io.github.sekari.settings.ThemeMode
 import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
@@ -63,11 +64,12 @@ internal enum class HomeTab(
 @Composable
 fun LibraryApp(
     model: LibraryViewModel,
+    appModel: AppViewModel,
     openUrl: (String) -> Unit,
     onTheme: @Composable (Boolean) -> Unit,
 ) {
     val entries by model.entries.collectAsStateWithLifecycle()
-    val mode by model.theme.collectAsStateWithLifecycle()
+    val mode by appModel.theme.collectAsStateWithLifecycle()
     val dark =
         when (mode) {
             ThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -80,6 +82,12 @@ fun LibraryApp(
         model.message?.let {
             snackbar.showSnackbar(it)
             model.clearMessage()
+        }
+    }
+    LaunchedEffect(appModel.message) {
+        appModel.message?.let {
+            snackbar.showSnackbar(it)
+            appModel.clearMessage()
         }
     }
     val picker =
@@ -106,12 +114,11 @@ fun LibraryApp(
                 entries,
                 model.loading,
                 model.loadError,
-                mode,
-                model::setTheme,
                 model.search,
                 model::search,
                 { model.showRegistration(true) },
                 openUrl,
+                appModel::notify,
                 snackbar,
             )
         }
@@ -124,12 +131,11 @@ internal fun LibraryShell(
     entries: List<LibraryEntry>,
     loading: Boolean,
     error: String?,
-    mode: ThemeMode,
-    onTheme: (ThemeMode) -> Unit,
     search: String,
     onSearch: (String) -> Unit,
     onAdd: () -> Unit,
     openUrl: (String) -> Unit,
+    onMessage: (String) -> Unit,
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     var tab by rememberSaveable { mutableStateOf(HomeTab.LIBRARY) }
@@ -183,7 +189,7 @@ internal fun LibraryShell(
     ) { padding ->
         when {
             settingsVisible -> {
-                SettingsScreen(mode, padding, onTheme)
+                SettingsRoute(padding, onMessage)
             }
 
             tab == HomeTab.LIBRARY -> {
@@ -276,6 +282,6 @@ private fun LibraryGridPreview() {
             )
         }
     SekariTheme(isSystemInDarkTheme()) {
-        LibraryShell(entries, false, null, ThemeMode.SYSTEM, {}, "", {}, {}, {})
+        LibraryShell(entries, false, null, "", {}, {}, {}, {})
     }
 }

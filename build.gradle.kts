@@ -23,6 +23,7 @@ spotless {
             "core/data/src/**/*.kt",
             "core/domain/src/**/*.kt",
             "core/ui/src/**/*.kt",
+            "feature/settings/src/**/*.kt",
         )
         ktlint(libs.versions.ktlint.get())
     }
@@ -34,6 +35,7 @@ spotless {
             "core/data/build.gradle.kts",
             "core/domain/build.gradle.kts",
             "core/ui/build.gradle.kts",
+            "feature/settings/build.gradle.kts",
             "build-logic/build.gradle.kts",
             "build-logic/settings.gradle.kts",
         )

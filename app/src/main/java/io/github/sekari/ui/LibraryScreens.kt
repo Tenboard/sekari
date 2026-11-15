@@ -22,8 +22,6 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,7 +30,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,7 +53,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.sekari.data.LibraryEntry
 import io.github.sekari.data.model.Platform
-import io.github.sekari.settings.ThemeMode
 import io.github.sekari.ui.component.BookCover
 import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
@@ -318,40 +314,6 @@ internal fun MoreScreen(
                 modifier = Modifier.clickable(onClick = onSettings).testTag("settingsButton"),
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
             )
-        }
-    }
-}
-
-@Composable
-internal fun SettingsScreen(
-    mode: ThemeMode,
-    padding: PaddingValues,
-    onTheme: (ThemeMode) -> Unit,
-) {
-    LazyColumn(Modifier.fillMaxSize().consumeWindowInsets(padding), contentPadding = screenPadding(padding)) {
-        item {
-            Column(Modifier.fillMaxWidth().selectableGroup()) {
-                Text(
-                    "테마",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(16.dp).semantics { heading() },
-                )
-                ThemeMode.entries.forEach { choice ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 64.dp)
-                            .selectable(selected = mode == choice, role = Role.RadioButton, onClick = { onTheme(choice) })
-                            .padding(horizontal = 16.dp)
-                            .testTag("theme-${choice.name}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
-                    ) {
-                        RadioButton(selected = mode == choice, onClick = null)
-                        Text(choice.label, style = MaterialTheme.typography.bodyLarge)
-                    }
-                }
-            }
         }
     }
 }

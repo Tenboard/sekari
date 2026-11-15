@@ -11,8 +11,6 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.sekari.data.CoverStorage
 import io.github.sekari.data.repository.LibraryRepository
-import io.github.sekari.settings.ThemeMode
-import io.github.sekari.settings.ThemeSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharingStarted
@@ -26,7 +24,6 @@ import javax.inject.Inject
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
     private val repository: LibraryRepository,
-    private val themeSettings: ThemeSettings,
     private val covers: CoverStorage,
     private val saved: SavedStateHandle,
 ) : ViewModel() {
@@ -56,13 +53,6 @@ class LibraryViewModel @Inject constructor(
                 loading = false
                 loadError = "서재를 불러오지 못했습니다. 앱을 다시 열어 주세요."
             }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-
-    val theme =
-        themeSettings.theme
-            .catch {
-                notify("테마 설정을 읽지 못해 시스템 설정을 사용합니다.")
-                emit(ThemeMode.SYSTEM)
-            }.stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.SYSTEM)
 
     fun showRegistration(visible: Boolean) {
         registrationVisible = visible
@@ -118,17 +108,6 @@ class LibraryViewModel @Inject constructor(
     fun search(value: String) {
         search = value.take(500)
         saved["search"] = search
-    }
-
-    fun setTheme(mode: ThemeMode) {
-        viewModelScope.launch {
-            try {
-                themeSettings.setTheme(mode)
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                notify("테마 설정을 저장하지 못했습니다. 다시 시도해 주세요.")
-            }
-        }
     }
 
     fun notify(value: String) {

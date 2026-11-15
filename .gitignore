@@ -1,0 +1,44 @@
+# Gradle and Kotlin caches / build output
+.gradle/
+.kotlin/
+build/
+out/
+
+# Local SDK paths and IDE settings
+local.properties
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Android generated artifacts
+.externalNativeBuild/
+.cxx/
+captures/
+.navigation/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.hprof
+
+# Local signing and service configuration
+.signing/
+*.jks
+*.keystore
+google-services.json
+
+# Logs, editor backups, and OS metadata
+*.log
+hs_err_pid*
+*~
+*.swp
+.DS_Store
+._*
+Thumbs.db
+ehthumbs.db
+[Dd]esktop.ini
+
+# Keep the Gradle Wrapper binary in version control
+!/gradle/wrapper/gradle-wrapper.jar

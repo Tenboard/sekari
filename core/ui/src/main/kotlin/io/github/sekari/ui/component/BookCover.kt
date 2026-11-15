@@ -1,0 +1,86 @@
+package io.github.sekari.ui.component
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import java.io.File
+
+@Composable
+fun BookCover(
+    file: File?,
+    title: String,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val request =
+        remember(context, file) {
+            ImageRequest
+                .Builder(context)
+                .data(file)
+                // Temporary covers must be read again after deletion or cache eviction.
+                .memoryCachePolicy(CachePolicy.DISABLED)
+                .build()
+        }
+    val minimumTitleWidth = 96.dp * LocalDensity.current.fontScale
+    BoxWithConstraints(
+        modifier
+            .aspectRatio(2f / 3f)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clearAndSetSemantics {},
+        contentAlignment = Alignment.Center,
+    ) {
+        val showTitle = maxWidth >= minimumTitleWidth
+        val ink = MaterialTheme.colorScheme.onSurfaceVariant
+        Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Canvas(Modifier.size(24.dp)) {
+                drawRoundRect(ink, cornerRadius = CornerRadius(2.dp.toPx()), style = Stroke(1.5.dp.toPx()))
+                drawLine(ink, Offset(size.width * .25f, 0f), Offset(size.width * .25f, size.height), 1.5.dp.toPx())
+            }
+            if (showTitle) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    title.ifBlank { "표지 없음" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ink,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        if (file != null) {
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        }
+    }
+}

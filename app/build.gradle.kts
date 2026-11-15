@@ -2,6 +2,7 @@ plugins {
     id("sekari.android.application")
     id("sekari.android.compose")
     id("sekari.android.hilt")
+    alias(libs.plugins.kotlin.serialization)
 }
 
 android {
@@ -28,6 +29,12 @@ dependencies {
     implementation(project(":core:ui"))
     implementation(project(":feature:library"))
     implementation(project(":feature:settings"))
+
+    implementation(libs.androidx.navigation3.runtime)
+    implementation(libs.androidx.navigation3.ui)
+    implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+    implementation(libs.kotlinx.serialization.core)
+    testImplementation(libs.junit)
 
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)

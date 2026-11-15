@@ -1,7 +1,5 @@
 package io.github.sekari.feature.library
 
-import android.net.Uri
-import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -9,36 +7,18 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import io.github.sekari.data.CoverStorage
 import io.github.sekari.data.repository.LibraryRepository
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
-import java.io.File
 import javax.inject.Inject
 
 @HiltViewModel
 internal class LibraryViewModel @Inject constructor(
     private val repository: LibraryRepository,
-    private val covers: CoverStorage,
     private val saved: SavedStateHandle,
 ) : ViewModel() {
-    private var coverImport: Job? = null
-    private var coverRequest = 0
-    var registrationVisible by mutableStateOf(saved["coverRegistrationVisible"] ?: false)
-        private set
-    var coverFileName by mutableStateOf<String?>(saved["selectedCover"])
-        private set
-    val coverFile: File?
-        get() = coverFileName?.let(covers::fileFor)
-    var coverLoading by mutableStateOf(false)
-        private set
-    var message by mutableStateOf<String?>(null)
-        private set
     var loading by mutableStateOf(true)
         private set
     var loadError by mutableStateOf<String?>(null)
@@ -54,67 +34,8 @@ internal class LibraryViewModel @Inject constructor(
                 loadError = "서재를 불러오지 못했습니다. 앱을 다시 열어 주세요."
             }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    fun showRegistration(visible: Boolean) {
-        registrationVisible = visible
-        saved["coverRegistrationVisible"] = visible
-        if (!visible) {
-            coverRequest++
-            coverImport?.cancel()
-            coverLoading = false
-            val previous = coverFileName
-            coverFileName = null
-            saved["selectedCover"] = null
-            discardCover(previous)
-        }
-    }
-
-    fun selectCover(uri: Uri) {
-        if (coverLoading || !registrationVisible) return
-        val request = ++coverRequest
-        coverLoading = true
-        coverImport =
-            viewModelScope.launch {
-                try {
-                    val imported = covers.importCover(uri)
-                    if (request != coverRequest) {
-                        covers.delete(imported)
-                        return@launch
-                    }
-                    val previous = coverFileName
-                    coverFileName = imported
-                    saved["selectedCover"] = imported
-                    discardCover(previous)
-                } catch (error: Exception) {
-                    if (error is CancellationException) throw error
-                    notify("표지를 읽지 못했습니다. 20MB 이하의 다른 이미지를 선택해 주세요.")
-                } finally {
-                    if (request == coverRequest) coverLoading = false
-                }
-            }
-    }
-
-    private fun discardCover(fileName: String?) {
-        if (fileName == null) return
-        viewModelScope.launch {
-            try {
-                covers.delete(fileName)
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                Log.w("Sekari", "Temporary cover cleanup failed", error)
-            }
-        }
-    }
-
     fun search(value: String) {
         search = value.take(500)
         saved["search"] = search
-    }
-
-    fun notify(value: String) {
-        message = value
-    }
-
-    fun clearMessage() {
-        message = null
     }
 }

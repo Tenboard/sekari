@@ -1,6 +1,7 @@
 package io.github.sekari.feature.settings
 
 import android.content.res.Configuration
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -39,7 +40,10 @@ internal fun SettingsScreen(
     padding: PaddingValues,
     onTheme: (ThemeMode) -> Unit,
 ) {
-    LazyColumn(Modifier.fillMaxSize().consumeWindowInsets(padding), contentPadding = screenPadding(padding)) {
+    LazyColumn(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).consumeWindowInsets(padding),
+        contentPadding = screenPadding(padding),
+    ) {
         item {
             Column(Modifier.fillMaxWidth().selectableGroup()) {
                 Text(

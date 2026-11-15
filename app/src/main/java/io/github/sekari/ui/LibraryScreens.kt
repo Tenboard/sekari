@@ -1,5 +1,6 @@
 package io.github.sekari.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -63,7 +64,11 @@ internal fun HistoryScreen(
             history.groupBy { Instant.ofEpochMilli(it.openedAt).atZone(zone).toLocalDate() }
         }
     LazyColumn(
-        Modifier.fillMaxSize().consumeWindowInsets(padding).testTag("historyList"),
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .consumeWindowInsets(padding)
+            .testTag("historyList"),
         contentPadding = screenPadding(padding),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -144,7 +149,10 @@ internal fun MoreScreen(
     padding: PaddingValues,
     onSettings: () -> Unit,
 ) {
-    LazyColumn(Modifier.fillMaxSize().consumeWindowInsets(padding), contentPadding = screenPadding(padding)) {
+    LazyColumn(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).consumeWindowInsets(padding),
+        contentPadding = screenPadding(padding),
+    ) {
         item {
             Column(
                 Modifier.fillMaxWidth().padding(vertical = 32.dp),

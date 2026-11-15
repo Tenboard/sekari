@@ -1,0 +1,47 @@
+package io.github.sekari.ui.navigation
+
+import androidx.navigation3.runtime.NavKey
+import kotlinx.serialization.Serializable
+import java.util.UUID
+
+internal sealed interface SekariDestination : NavKey {
+    @Serializable
+    data object Library : SekariDestination
+
+    @Serializable
+    data object History : SekariDestination
+
+    @Serializable
+    data object More : SekariDestination
+
+    @Serializable
+    data object Settings : SekariDestination
+
+    @Serializable
+    data class Registration(
+        val id: String,
+    ) : SekariDestination
+}
+
+internal fun MutableList<NavKey>.selectTab(destination: SekariDestination) {
+    require(destination == SekariDestination.Library || destination == SekariDestination.History || destination == SekariDestination.More)
+    val index = indexOf(destination)
+    val retainedSize = if (index >= 0) index + 1 else 1
+    while (size > retainedSize) removeAt(lastIndex)
+    if (index < 0) add(destination)
+}
+
+internal fun MutableList<NavKey>.openSettings() {
+    if (lastOrNull() == SekariDestination.More) add(SekariDestination.Settings)
+}
+
+internal fun MutableList<NavKey>.goBack() {
+    if (size > 1) removeAt(lastIndex)
+}
+
+internal fun MutableList<NavKey>.openRegistration() {
+    if (lastOrNull() == SekariDestination.Library) {
+        // A new entry must not reuse a closing registration's ViewModel.
+        add(SekariDestination.Registration(UUID.randomUUID().toString()))
+    }
+}

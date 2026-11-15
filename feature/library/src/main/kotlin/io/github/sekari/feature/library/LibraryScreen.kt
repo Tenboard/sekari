@@ -1,5 +1,6 @@
 package io.github.sekari.feature.library
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -77,7 +78,13 @@ internal fun LibraryScreen(
     val fontScale = LocalDensity.current.fontScale
     LazyVerticalGrid(
         columns = GridCells.Adaptive(if (fontScale > 1.5f) 160.dp else 128.dp),
-        modifier = Modifier.fillMaxSize().consumeWindowInsets(padding).testTag("libraryGrid"),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(
+                    MaterialTheme.colorScheme.background,
+                ).consumeWindowInsets(padding)
+                .testTag("libraryGrid"),
         contentPadding = screenPadding(padding, bottom = 96),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),

@@ -1,4 +1,4 @@
-package io.github.sekari.feature.library
+package io.github.sekari.feature.library.registration
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -155,7 +155,7 @@ internal fun RegistrationForm(
         ) { Text("플랫폼 추가") }
         Column(
             modifier = Modifier.padding(top = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Button(
                 onClick = {},
@@ -217,12 +217,10 @@ private fun RegistrationField(
                     .semantics {
                         contentDescription = label
                         if (error != null) semanticsError(error)
-                    }
-                    .background(
+                    }.background(
                         if (enabled) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerHighest,
                         RoundedCornerShape(8.dp),
-                    )
-                    .border(
+                    ).border(
                         1.dp,
                         if (error !=
                             null
@@ -232,8 +230,7 @@ private fun RegistrationField(
                             MaterialTheme.colorScheme.outline
                         },
                         RoundedCornerShape(8.dp),
-                    )
-                    .padding(12.dp),
+                    ).padding(12.dp),
             decorationBox = { innerTextField ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (loading && value.isEmpty()) {
@@ -273,9 +270,10 @@ private fun ChoiceButton(
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .semantics { this.selected = selected },
+        modifier =
+            modifier
+                .heightIn(min = 48.dp)
+                .semantics { this.selected = selected },
         shape = RoundedCornerShape(9.dp),
         border =
             BorderStroke(
@@ -296,24 +294,25 @@ private fun ChoiceButton(
 @Composable
 private fun LoadingBanner(onAction: (RegistrationAction) -> Unit) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 14.dp)
-            .background(
-                MaterialTheme.colorScheme.surfaceContainerHighest,
-                RoundedCornerShape(12.dp),
-            )
-            .padding(12.dp)
-            .testTag("metadataStatus")
-            .semantics { liveRegion = LiveRegionMode.Polite },
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 14.dp)
+                .background(
+                    MaterialTheme.colorScheme.surfaceContainerHighest,
+                    RoundedCornerShape(12.dp),
+                ).padding(12.dp)
+                .testTag("metadataStatus")
+                .semantics { liveRegion = LiveRegionMode.Polite },
     ) {
         Text("정보를 불러오는 동안 입력을 잠시 잠갔어요.\n입력한 내용은 유지하고, 비어 있는 정보만 채워요.", fontSize = 13.sp)
         OutlinedButton(
             onClick = { onAction(RegistrationAction.CancelMetadata) },
-            modifier = Modifier
-                .padding(top = 4.dp)
-                .heightIn(min = 48.dp)
-                .testTag("cancelMetadata"),
+            modifier =
+                Modifier
+                    .padding(top = 4.dp)
+                    .heightIn(min = 48.dp)
+                    .testTag("cancelMetadata"),
         ) { Text("불러오기 취소") }
     }
 }
@@ -328,37 +327,39 @@ private fun PlatformRegistration(
 ) {
     var expanded by rememberSaveable(item.id) { mutableStateOf(true) }
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 16.dp)
-            .background(
-                MaterialTheme.colorScheme.surfaceContainerHigh,
-                RoundedCornerShape(16.dp)
-            )
-            .padding(12.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 16.dp)
+                .background(
+                    MaterialTheme.colorScheme.surfaceContainerHigh,
+                    RoundedCornerShape(16.dp),
+                ).padding(12.dp),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("togglePlatform-${item.id}")
-                .semantics { stateDescription = if (expanded) "펼쳐짐" else "접힘" }
-                .clickable(role = Role.Button) { expanded = !expanded }
-                .padding(vertical = 6.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("togglePlatform-${item.id}")
+                    .semantics { stateDescription = if (expanded) "펼쳐짐" else "접힘" }
+                    .clickable(role = Role.Button) { expanded = !expanded }
+                    .padding(vertical = 6.dp),
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             AppIcon(
                 AppSymbol.NEXT,
-                modifier = Modifier
-                    .padding(top = 4.dp)
-                    .size(20.dp)
-                    .rotate(if (expanded) 90f else 0f),
+                modifier =
+                    Modifier
+                        .padding(top = 4.dp)
+                        .size(20.dp)
+                        .rotate(if (expanded) 90f else 0f),
             )
             Row {
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
                         if (item.platform == Platform.UNKNOWN) "플랫폼 선택" else item.platform.label,
@@ -447,8 +448,7 @@ private fun PlatformRegistration(
                                     Modifier
                                         .weight(
                                             1f,
-                                        )
-                                        .testTag("unit-${if (unit == RegistrationUnit.VOLUME) "volume" else "episode"}-${item.id}"),
+                                        ).testTag("unit-${if (unit == RegistrationUnit.VOLUME) "volume" else "episode"}-${item.id}"),
                             )
                         }
                     }
@@ -606,8 +606,7 @@ private fun PlatformStatus(
                 .background(
                     MaterialTheme.colorScheme.surfaceContainerHighest,
                     RoundedCornerShape(10.dp),
-                )
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                ).padding(horizontal = 12.dp, vertical = 10.dp)
                 .testTag("metadataStatus-${item.id}")
                 .semantics { liveRegion = LiveRegionMode.Polite },
         style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
@@ -632,7 +631,7 @@ private fun OwnershipRange(
 ) {
     Column(
         modifier = Modifier.padding(top = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),

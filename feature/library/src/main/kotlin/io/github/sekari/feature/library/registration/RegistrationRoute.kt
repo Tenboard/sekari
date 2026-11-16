@@ -1,4 +1,4 @@
-package io.github.sekari.feature.library
+package io.github.sekari.feature.library.registration
 
 import android.content.ActivityNotFoundException
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -9,12 +9,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 
 @Composable
-fun CoverRegistrationRoute(
+fun RegistrationRoute(
     snackbar: SnackbarHostState,
     onMessage: (String) -> Unit,
     onClose: () -> Unit,
 ) {
-    val model: CoverRegistrationViewModel = hiltViewModel()
+    val model: RegistrationViewModel = hiltViewModel()
     LaunchedEffect(model.message) {
         model.message?.let {
             onMessage(it)
@@ -28,7 +28,7 @@ fun CoverRegistrationRoute(
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             uri?.let(model::selectCover)
         }
-    CoverRegistration(
+    RegistrationScreen(
         model.state,
         model.coverFile,
         model.coverLoading || model.closing,

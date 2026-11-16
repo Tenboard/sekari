@@ -1,4 +1,4 @@
-package io.github.sekari.feature.library
+package io.github.sekari.feature.library.registration
 
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.validation.MAX_SHARE_LENGTH

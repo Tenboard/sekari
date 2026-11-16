@@ -1,4 +1,4 @@
-package io.github.sekari.feature.library
+package io.github.sekari.feature.library.registration
 
 import android.net.Uri
 import android.util.Log
@@ -26,7 +26,7 @@ import java.io.File
 import javax.inject.Inject
 
 @HiltViewModel
-internal class CoverRegistrationViewModel @Inject constructor(
+internal class RegistrationViewModel @Inject constructor(
     private val covers: CoverStorage,
     private val saved: SavedStateHandle,
 ) : ViewModel() {

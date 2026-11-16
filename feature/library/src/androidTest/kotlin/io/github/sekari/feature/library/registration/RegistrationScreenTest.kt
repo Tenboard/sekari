@@ -1,4 +1,4 @@
-package io.github.sekari.feature.library
+package io.github.sekari.feature.library.registration
 
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
@@ -49,7 +49,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class CoverRegistrationTest {
+class RegistrationScreenTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
@@ -357,7 +357,7 @@ class CoverRegistrationTest {
         val renderedState = state
         SideEffect { observedState = renderedState }
         SekariTheme(dark) {
-            CoverRegistration(
+            RegistrationScreen(
                 state = renderedState,
                 coverFile = null,
                 coverLoading = false,

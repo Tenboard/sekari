@@ -11,8 +11,8 @@ import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
-import io.github.sekari.feature.library.CoverRegistrationRoute
 import io.github.sekari.feature.library.LibraryRoute
+import io.github.sekari.feature.library.registration.RegistrationRoute
 import io.github.sekari.feature.settings.SettingsRoute
 import io.github.sekari.ui.HistoryScreen
 import io.github.sekari.ui.LibraryShell
@@ -74,7 +74,7 @@ internal fun SekariNavHost(
                         }
 
                         is SekariDestination.Registration -> {
-                            CoverRegistrationRoute(snackbar, onMessage) {
+                            RegistrationRoute(snackbar, onMessage) {
                                 if (backStack.lastOrNull() == destination) onBack()
                             }
                         }

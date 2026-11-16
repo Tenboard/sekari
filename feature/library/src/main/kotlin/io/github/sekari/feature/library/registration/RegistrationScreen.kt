@@ -1,4 +1,4 @@
-package io.github.sekari.feature.library
+package io.github.sekari.feature.library.registration
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -61,7 +61,7 @@ import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun CoverRegistration(
+internal fun RegistrationScreen(
     state: RegistrationUiState,
     coverFile: File?,
     coverLoading: Boolean,
@@ -257,8 +257,8 @@ internal fun RegistrationSkeleton(modifier: Modifier = Modifier) {
 
 @Preview(name = "표지 중심 등록", widthDp = 360, heightDp = 800, showBackground = true)
 @Composable
-private fun CoverRegistrationPreview() {
+private fun RegistrationScreenPreview() {
     SekariTheme(false) {
-        CoverRegistration(RegistrationUiState(), null, false, remember { SnackbarHostState() }, {}, {})
+        RegistrationScreen(RegistrationUiState(), null, false, remember { SnackbarHostState() }, {}, {})
     }
 }

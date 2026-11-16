@@ -1,0 +1,373 @@
+package io.github.sekari.feature.library
+
+import android.view.inputmethod.InputMethodManager
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.FontScale
+import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.then
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.sekari.data.model.Platform
+import io.github.sekari.ui.theme.SekariTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class CoverRegistrationTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private var observedState = RegistrationUiState()
+    private var pickedCovers = 0
+    private val actions = mutableListOf<RegistrationAction>()
+
+    @Test
+    fun enteringPlatformsAndRangesKeepsEachLinkAndUnitIndependent() {
+        compose.setContent { Registration() }
+        expand()
+        field("registrationTitle").performTextInput("마남 이치")
+        field("registrationTitle").assertTextContains("마남 이치")
+        field("registrationAuthor").performTextInput("확인한 작가 표기")
+        click("kind-COMIC")
+        val first = current().items.single()
+        choosePlatform(first.id, Platform.RIDI)
+        field("link-${first.id}").performTextInput("https://link.ridi.com/m2btumd")
+        click("unit-volume-${first.id}")
+        field("range-start-${first.ranges.single().id}").performTextInput("1")
+        field("range-end-${first.ranges.single().id}").performTextInput("3")
+
+        click("addRange-${first.id}")
+        val extra =
+            current()
+                .items
+                .first()
+                .ranges
+                .last()
+        field("range-start-${extra.id}").performTextInput("7")
+        field("range-end-${extra.id}").performTextInput("7")
+        val beforeCollapse = current()
+        click("togglePlatform-${first.id}")
+        compose.onNodeWithTag("link-${first.id}").assertIsNotDisplayed()
+        compose.onNodeWithTag("range-end-${extra.id}").assertIsNotDisplayed()
+        assertEquals(beforeCollapse, current())
+        click("togglePlatform-${first.id}")
+        field("link-${first.id}").assertTextContains("https://link.ridi.com/m2btumd")
+        field("range-start-${first.ranges.single().id}").assertTextContains("1")
+        field("range-end-${first.ranges.single().id}").assertTextContains("3")
+        field("range-start-${extra.id}").assertTextContains("7")
+        field("range-end-${extra.id}").assertTextContains("7")
+        assertEquals(beforeCollapse, current())
+        click("addPlatform")
+        val second = current().items.last()
+        choosePlatform(second.id, Platform.NAVER_SERIES)
+        field("link-${second.id}").performTextInput("https://naver.me/5FERtD2Z")
+        click("unit-episode-${second.id}")
+        field("range-start-${second.ranges.single().id}").performTextInput("4")
+        field("range-end-${second.ranges.single().id}").performTextInput("6")
+
+        val entered = current()
+        assertEquals("마남 이치", entered.title)
+        assertEquals("확인한 작가 표기", entered.author)
+        assertEquals(RegistrationKind.COMIC, entered.kind)
+        assertEquals(RegistrationUnit.VOLUME, entered.items.first().unit)
+        assertEquals(RegistrationUnit.EPISODE, entered.items.last().unit)
+        assertEquals("https://link.ridi.com/m2btumd", entered.items.first().rawLink)
+        assertEquals("https://naver.me/5FERtD2Z", entered.items.last().rawLink)
+        assertTrue(entered.validation.isValid)
+
+        click("removeRange-${extra.id}")
+        click("removePlatform-${second.id}")
+        val remaining = current().items.single()
+        assertEquals(first.id, remaining.id)
+        assertEquals(first.ranges.single().id, remaining.ranges.single().id)
+        assertEquals("1", remaining.ranges.single().start)
+        assertEquals("3", remaining.ranges.single().end)
+    }
+
+    @Test
+    fun correctingRangeAndPlatformLinkErrorsUpdatesTheVisibleFeedback() {
+        val initial =
+            populated().let { state ->
+                state.copy(
+                    items =
+                        state.items.map { item ->
+                            item.copy(
+                                rawLink = "https://page.kakao.com/content/52742170/",
+                                ranges = item.ranges.map { it.copy(start = "5", end = "2") },
+                            )
+                        },
+                )
+            }
+        compose.setContent { Registration(initial) }
+        expand()
+        val item = initial.items.single()
+        val range = item.ranges.single()
+        val errors = initial.validation.items.getValue(item.id)
+        compose.onNodeWithText(checkNotNull(errors.linkError)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(errors.ranges.getValue(range.id)).performScrollTo().assertIsDisplayed()
+
+        field("link-${item.id}").performTextReplacement("https://link.ridi.com/m2btumd")
+        field("range-end-${range.id}").performTextReplacement("8")
+
+        assertTrue(current().validation.isValid)
+        compose.onNodeWithText(checkNotNull(errors.linkError)).assertDoesNotExist()
+        compose.onNodeWithText(errors.ranges.getValue(range.id)).assertDoesNotExist()
+    }
+
+    @Test
+    fun loadingLocksEveryInputAndCancellationPreservesEnteredValues() {
+        val entered = populated()
+        val item = entered.items.single()
+        val initial =
+            entered.copy(
+                metadata = RegistrationMetadataState.Loading(1, item.id, item.rawLink, item.platform),
+            )
+        compose.setContent { Registration(initial) }
+        expand()
+        for (tag in listOf(
+            "registrationTitle",
+            "registrationAuthor",
+            "kind-COMIC",
+            "platform-${item.id}",
+            "link-${item.id}",
+            "unit-volume-${item.id}",
+            "unit-episode-${item.id}",
+            "range-start-${item.ranges.single().id}",
+            "range-end-${item.ranges.single().id}",
+            "addRange-${item.id}",
+            "removeRange-${item.ranges.single().id}",
+            "removePlatform-${item.id}",
+            "addPlatform",
+            "pickCover",
+            "registerBook",
+            "fetchMetadata-${item.id}",
+        )) {
+            compose.onNodeWithTag(tag).assertIsNotEnabled()
+        }
+        compose.onNodeWithContentDescription("작품 추가 닫기").assertIsEnabled()
+        click("cancelMetadata")
+
+        compose.onNodeWithTag("registrationTitle").assertIsEnabled()
+        assertFalse(current().inputLocked)
+        assertEquals(entered.title, current().title)
+        assertEquals(entered.items, current().items)
+        compose.onNodeWithTag("link-${item.id}").assertIsEnabled()
+        assertEquals(0, pickedCovers)
+    }
+
+    @Test
+    fun validInputDoesNotPretendThatLookupOrPersistenceIsAvailable() {
+        val initial = populated()
+        compose.setContent { Registration(initial) }
+        compose
+            .onNodeWithTag("pickCover")
+            .assertIsDisplayed()
+            .assertWidthIsEqualTo(80.dp)
+            .assertHeightIsEqualTo(120.dp)
+        compose.onNodeWithTag("registrationForm").assertIsDisplayed()
+        compose.onNodeWithTag("registrationTitle").assertIsDisplayed().assertTextContains(initial.title)
+        expand()
+
+        compose.onNodeWithTag("registerBook").assertIsNotEnabled()
+        compose.onNodeWithTag("fetchMetadata-${initial.items.single().id}").assertIsNotEnabled()
+        assertEquals(initial, current())
+    }
+
+    @Test
+    fun closingAnEditedDraftRequiresConfirmationAndKeepingItPreservesInput() {
+        compose.setContent { Registration(populated()) }
+        compose.onNodeWithContentDescription("작품 추가 닫기").performClick()
+        compose.onNodeWithTag("keepRegistration").assertIsDisplayed().performClick()
+        assertFalse(current().showDiscardConfirmation)
+        assertEquals("마남 이치", current().title)
+        assertFalse(current().closeRequested)
+
+        compose.onNodeWithContentDescription("작품 추가 닫기").performClick()
+        compose.onNodeWithTag("discardRegistration").assertIsDisplayed().performClick()
+        assertTrue(current().closeRequested)
+        assertEquals(RegistrationAction.ConfirmClose, actions.last())
+    }
+
+    @Test
+    fun restoredDraftKeepsStableRowsRangesAndIntentionallyClearedTitle() {
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Registration(populated()) }
+        expand()
+        field("registrationTitle").performTextReplacement("")
+        assertEquals("", current().title)
+        click("addRange-${current().items.single().id}")
+        val added =
+            current()
+                .items
+                .single()
+                .ranges
+                .last()
+        field("range-start-${added.id}").performTextInput("9")
+        field("range-end-${added.id}").performTextInput("10")
+        click("addPlatform")
+        val second = current().items.last()
+        choosePlatform(second.id, Platform.KAKAO_PAGE)
+        field("link-${second.id}").performTextInput("https://page.kakao.com/content/52742170/")
+        val before = current()
+        hideKeyboard()
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        val after = current()
+        assertEquals(before.title, after.title)
+        assertEquals(before.author, after.author)
+        assertEquals(before.items, after.items)
+        assertTrue(after.titleEdited)
+        compose.onNodeWithText(checkNotNull(after.validation.titleError)).performScrollTo().assertIsDisplayed()
+        field("link-${second.id}").assertTextContains("https://page.kakao.com/content/52742170/")
+        field("range-end-${added.id}").assertTextContains("10")
+    }
+
+    @Test
+    fun compactDarkScreenWithLargeTextKeepsFormAndCloseControlsReachable() {
+        compose.setContent {
+            DeviceConfigurationOverride(
+                DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp)) then DeviceConfigurationOverride.FontScale(1.8f),
+            ) {
+                Registration(populated(), dark = true)
+            }
+        }
+        expand()
+        val range =
+            current()
+                .items
+                .single()
+                .ranges
+                .single()
+        field("range-end-${range.id}").performTextReplacement("12")
+        hideKeyboard()
+
+        field("range-end-${range.id}").assertIsDisplayed().assertTextContains("12")
+        compose
+            .onNodeWithTag("registerBook")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+        compose.onNodeWithContentDescription("작품 추가 닫기").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("keepRegistration").assertIsDisplayed()
+        compose.onNodeWithTag("discardRegistration").assertIsDisplayed()
+    }
+
+    private fun current() = compose.runOnIdle { observedState }
+
+    private fun expand() {
+        val sheet = compose.onNodeWithTag("registrationSheet")
+        if (sheet.fetchSemanticsNode().config[SemanticsProperties.StateDescription] != "펼쳐짐") {
+            compose
+                .onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand))
+                .performSemanticsAction(SemanticsActions.Expand)
+        }
+        sheet.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "펼쳐짐"))
+    }
+
+    private fun field(tag: String) = compose.onNodeWithTag(tag).performScrollTo()
+
+    private fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+
+    private fun choosePlatform(
+        itemId: Long,
+        platform: Platform,
+    ) {
+        click("platform-$itemId")
+        compose.onNodeWithTag("platform-$itemId-${platform.name}").performClick()
+    }
+
+    private fun hideKeyboard() {
+        compose.runOnIdle {
+            compose.activity.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(
+                compose.activity.window.decorView.windowToken,
+                0,
+            )
+        }
+        compose.waitForIdle()
+    }
+
+    private fun populated() =
+        RegistrationUiState(
+            title = "마남 이치",
+            author = "직접 확인한 작가 표기",
+            kind = RegistrationKind.COMIC,
+            titleEdited = true,
+            authorEdited = true,
+            items =
+                listOf(
+                    RegistrationItem(
+                        id = 1,
+                        platform = Platform.RIDI,
+                        rawLink = "https://link.ridi.com/m2btumd",
+                        unit = RegistrationUnit.VOLUME,
+                        ranges = listOf(RegistrationRange(id = 2, start = "1", end = "3")),
+                    ),
+                ),
+        )
+
+    @Composable
+    private fun Registration(
+        initial: RegistrationUiState = RegistrationUiState(),
+        dark: Boolean = false,
+    ) {
+        var state by rememberSaveable(
+            stateSaver =
+                Saver<RegistrationUiState, ArrayList<String>>(
+                    save = { it.toSavedValues() },
+                    restore = { registrationStateFromSavedValues(it) },
+                ),
+        ) { mutableStateOf(initial) }
+        val renderedState = state
+        SideEffect { observedState = renderedState }
+        SekariTheme(dark) {
+            CoverRegistration(
+                state = renderedState,
+                coverFile = null,
+                coverLoading = false,
+                snackbar = remember { SnackbarHostState() },
+                onPickCover = { pickedCovers++ },
+                onAction = {
+                    actions += it
+                    state = reduceRegistration(state, it)
+                },
+            )
+        }
+    }
+}

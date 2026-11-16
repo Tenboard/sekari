@@ -29,6 +29,7 @@ fun CoverRegistrationRoute(
             uri?.let(model::selectCover)
         }
     CoverRegistration(
+        model.state,
         model.coverFile,
         model.coverLoading || model.closing,
         snackbar,
@@ -39,6 +40,6 @@ fun CoverRegistrationRoute(
                 model.notify("이미지를 선택할 앱이 없습니다.")
             }
         },
-        onClose = model::closeRegistration,
+        onAction = model::onAction,
     )
 }

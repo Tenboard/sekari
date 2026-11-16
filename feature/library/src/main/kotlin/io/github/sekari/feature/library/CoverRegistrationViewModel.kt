@@ -33,6 +33,11 @@ internal class CoverRegistrationViewModel @Inject constructor(
     private var coverImport: Job? = null
     private var coverRequest = 0
     private val cleanupMutex = Mutex()
+    private val savedDraft = saved.get<ArrayList<String>>("registrationDraft")
+    private val restoredDraft = savedDraft?.let(::registrationStateFromSavedValues)
+
+    var state by mutableStateOf(restoredDraft ?: RegistrationUiState())
+        private set
 
     var coverFileName by mutableStateOf<String?>(saved["selectedCover"])
         private set
@@ -44,7 +49,7 @@ internal class CoverRegistrationViewModel @Inject constructor(
         private set
     var closed by mutableStateOf(false)
         private set
-    var message by mutableStateOf<String?>(null)
+    var message by mutableStateOf<String?>(if (savedDraft != null && restoredDraft == null) "작성 중인 내용을 복원하지 못했어요. 다시 입력해 주세요." else null)
         private set
 
     init {
@@ -61,7 +66,7 @@ internal class CoverRegistrationViewModel @Inject constructor(
     }
 
     fun selectCover(uri: Uri) {
-        if (coverLoading || closing) return
+        if (coverLoading || closing || state.inputLocked) return
         val request = ++coverRequest
         coverLoading = true
         coverImport =
@@ -85,9 +90,29 @@ internal class CoverRegistrationViewModel @Inject constructor(
             }
     }
 
+    fun onAction(action: RegistrationAction) {
+        if (closing) return
+        val updated =
+            if (action == RegistrationAction.RequestClose && (coverFileName != null || coverLoading)) {
+                state.copy(showDiscardConfirmation = true)
+            } else {
+                reduceRegistration(state, action)
+            }
+        val values = updated.toSavedValues()
+        if (!registrationDraftFitsSavedState(values)) {
+            message = "작성 내용이 너무 길어요. 입력을 줄이거나 불필요한 플랫폼·범위를 삭제해 주세요."
+            return
+        }
+        state = updated
+        saved["registrationDraft"] = values
+        if (state.closeRequested) closeRegistration()
+    }
+
     fun closeRegistration() {
         if (closing) return
         closing = true
+        // Discard synchronously so process death during cover cleanup cannot restore this draft.
+        saved.remove<ArrayList<String>>("registrationDraft")
         coverRequest++
         viewModelScope.launch {
             clearCover()

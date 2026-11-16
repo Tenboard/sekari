@@ -37,7 +37,10 @@ fun BookCover(
 ) {
     val context = LocalContext.current
     val request =
-        remember(context, file) {
+        remember(
+            key1 = context,
+            key2 = file,
+        ) {
             ImageRequest
                 .Builder(context)
                 .data(file)
@@ -47,7 +50,7 @@ fun BookCover(
         }
     val minimumTitleWidth = 96.dp * LocalDensity.current.fontScale
     BoxWithConstraints(
-        modifier
+        modifier = modifier
             .aspectRatio(2f / 3f)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clearAndSetSemantics {},
@@ -55,12 +58,19 @@ fun BookCover(
     ) {
         val showTitle = maxWidth >= minimumTitleWidth
         val ink = MaterialTheme.colorScheme.onSurfaceVariant
-        Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            AppIcon(AppSymbol.BOOK, Modifier.size(24.dp), tint = ink)
+        Column(
+            modifier = Modifier.padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            AppIcon(
+                symbol = AppSymbol.BOOK,
+                modifier = Modifier.size(24.dp),
+                tint = ink,
+            )
             if (showTitle) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    title.ifBlank { "표지 없음" },
+                    text = title.ifBlank { "표지 없음" },
                     style = MaterialTheme.typography.labelSmall,
                     color = ink,
                     maxLines = 3,

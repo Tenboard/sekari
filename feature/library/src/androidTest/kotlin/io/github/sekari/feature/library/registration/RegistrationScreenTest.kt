@@ -134,7 +134,7 @@ class RegistrationScreenTest {
                         },
                 )
             }
-        compose.setContent { Registration(initial) }
+        compose.setContent { Registration(initial = initial) }
         expand()
         val item = initial.items.single()
         val range = item.ranges.single()
@@ -158,7 +158,7 @@ class RegistrationScreenTest {
             entered.copy(
                 metadata = RegistrationMetadataState.Loading(1, item.id, item.rawLink, item.platform),
             )
-        compose.setContent { Registration(initial) }
+        compose.setContent { Registration(initial = initial) }
         expand()
         for (tag in listOf(
             "registrationTitle",
@@ -194,7 +194,7 @@ class RegistrationScreenTest {
     @Test
     fun validInputDoesNotPretendThatLookupOrPersistenceIsAvailable() {
         val initial = populated()
-        compose.setContent { Registration(initial) }
+        compose.setContent { Registration(initial = initial) }
         compose
             .onNodeWithTag("pickCover")
             .assertIsDisplayed()
@@ -211,7 +211,7 @@ class RegistrationScreenTest {
 
     @Test
     fun closingAnEditedDraftRequiresConfirmationAndKeepingItPreservesInput() {
-        compose.setContent { Registration(populated()) }
+        compose.setContent { Registration(initial = populated()) }
         compose.onNodeWithContentDescription("작품 추가 닫기").performClick()
         compose.onNodeWithTag("keepRegistration").assertIsDisplayed().performClick()
         assertFalse(current().showDiscardConfirmation)
@@ -227,7 +227,7 @@ class RegistrationScreenTest {
     @Test
     fun restoredDraftKeepsStableRowsRangesAndIntentionallyClearedTitle() {
         val restoration = StateRestorationTester(compose)
-        restoration.setContent { Registration(populated()) }
+        restoration.setContent { Registration(initial = populated()) }
         expand()
         field("registrationTitle").performTextReplacement("")
         assertEquals("", current().title)
@@ -263,9 +263,12 @@ class RegistrationScreenTest {
     fun compactDarkScreenWithLargeTextKeepsFormAndCloseControlsReachable() {
         compose.setContent {
             DeviceConfigurationOverride(
-                DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp)) then DeviceConfigurationOverride.FontScale(1.8f),
+                override = DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp)) then DeviceConfigurationOverride.FontScale(1.8f),
             ) {
-                Registration(populated(), dark = true)
+                Registration(
+                    initial = populated(),
+                    dark = true,
+                )
             }
         }
         expand()
@@ -356,7 +359,7 @@ class RegistrationScreenTest {
         ) { mutableStateOf(initial) }
         val renderedState = state
         SideEffect { observedState = renderedState }
-        SekariTheme(dark) {
+        SekariTheme(darkTheme = dark) {
             RegistrationScreen(
                 state = renderedState,
                 coverFile = null,

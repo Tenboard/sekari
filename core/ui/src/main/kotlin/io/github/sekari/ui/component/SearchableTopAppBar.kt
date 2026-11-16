@@ -54,13 +54,12 @@ fun SearchableTopAppBar(
                 BasicTextField(
                     value = query,
                     onValueChange = onQueryChange,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .focusRequester(focusRequester)
-                            .semantics { contentDescription = "$title 검색" }
-                            .testTag("searchInput"),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .focusRequester(focusRequester)
+                        .semantics { contentDescription = "$title 검색" }
+                        .testTag("searchInput"),
                     textStyle = textStyle,
                     singleLine = true,
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
@@ -74,7 +73,7 @@ fun SearchableTopAppBar(
                         Box(contentAlignment = Alignment.CenterStart) {
                             if (query.isEmpty()) {
                                 Text(
-                                    "$title 검색…",
+                                    text = "$title 검색…",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = textStyle,
                                     maxLines = 1,
@@ -85,12 +84,16 @@ fun SearchableTopAppBar(
                         }
                     },
                 )
-                LaunchedEffect(Unit) {
+                LaunchedEffect(key1 = Unit) {
                     focusRequester.requestFocus()
                     keyboard?.show()
                 }
             } else {
-                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         },
         navigationIcon = {
@@ -100,18 +103,27 @@ fun SearchableTopAppBar(
                     focus.clearFocus()
                     onCloseSearch()
                 }) {
-                    AppIcon(AppSymbol.BACK, description = "검색 종료")
+                    AppIcon(
+                        symbol = AppSymbol.BACK,
+                        description = "검색 종료",
+                    )
                 }
             }
         },
         actions = {
             if (!searching) {
                 IconButton(onClick = onStartSearch) {
-                    AppIcon(AppSymbol.SEARCH, description = "$title 검색")
+                    AppIcon(
+                        symbol = AppSymbol.SEARCH,
+                        description = "$title 검색",
+                    )
                 }
             } else if (query.isNotEmpty()) {
                 IconButton(onClick = { onQueryChange("") }) {
-                    AppIcon(AppSymbol.CLOSE, description = "검색어 지우기")
+                    AppIcon(
+                        symbol = AppSymbol.CLOSE,
+                        description = "검색어 지우기",
+                    )
                 }
             }
             actions()

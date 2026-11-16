@@ -12,6 +12,8 @@ trim_trailing_whitespace = true
 ktlint_code_style = ktlint_official
 # Allow inline annotated constructors; preserve other annotation placement as written.
 ktlint_standard_annotation = disabled
+# Keep multiline receivers beside '='; preserve the other wrapping rules.
+ktlint_standard_multiline-expression-wrapping = disabled
 ktlint_function_naming_ignore_when_annotated_with = Composable
 
 [*.{yml,yaml}]

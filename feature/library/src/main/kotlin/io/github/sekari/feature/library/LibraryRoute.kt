@@ -20,19 +20,23 @@ fun LibraryRoute(
     val entries by model.entries.collectAsStateWithLifecycle()
     var selectedEdition by rememberSaveable { mutableStateOf<Long?>(null) }
     LibraryScreen(
-        entries,
-        model.search,
-        model.loading,
-        model.loadError,
-        padding,
-        model::search,
-        { selectedEdition = it },
-        onAdd,
+        entries = entries,
+        search = model.search,
+        loading = model.loading,
+        error = model.loadError,
+        padding = padding,
+        onSearch = model::search,
+        onEntry = { selectedEdition = it },
+        onAdd = onAdd,
     )
-    BackHandler(selectedEdition != null) {
+    BackHandler(enabled = selectedEdition != null) {
         selectedEdition = null
     }
     entries.firstOrNull { it.edition.id == selectedEdition }?.let { entry ->
-        LibraryEntrySheet(entry, { selectedEdition = null }, openUrl)
+        LibraryEntrySheet(
+            entry = entry,
+            onDismiss = { selectedEdition = null },
+            openUrl = openUrl,
+        )
     }
 }

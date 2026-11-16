@@ -32,5 +32,10 @@ fun AppIcon(
     description: String? = null,
     tint: Color = LocalContentColor.current,
 ) {
-    Icon(painterResource(symbol.drawable), description, modifier, tint)
+    Icon(
+        painter = painterResource(id = symbol.drawable),
+        contentDescription = description,
+        modifier = modifier,
+        tint = tint,
+    )
 }

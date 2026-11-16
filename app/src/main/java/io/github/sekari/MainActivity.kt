@@ -23,7 +23,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            LibraryApp(appModel, ::openUrl) { dark ->
+            LibraryApp(
+                appModel = appModel,
+                openUrl = ::openUrl,
+            ) { dark ->
                 SideEffect {
                     enableEdgeToEdge(
                         statusBarStyle = SystemBarStyle.auto(0, 0) { dark },

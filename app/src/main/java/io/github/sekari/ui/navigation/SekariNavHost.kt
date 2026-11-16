@@ -62,19 +62,31 @@ internal fun SekariNavHost(
                         }
 
                         SekariDestination.History -> {
-                            HistoryScreen(emptyList(), false, null, padding) {}
+                            HistoryScreen(
+                                history = emptyList(),
+                                loading = false,
+                                error = null,
+                                padding = padding,
+                            ) {}
                         }
 
                         SekariDestination.More -> {
-                            MoreScreen(padding) { backStack.openSettings() }
+                            MoreScreen(padding = padding) { backStack.openSettings() }
                         }
 
                         SekariDestination.Settings -> {
-                            SettingsRoute(padding, onMessage, activityOwner)
+                            SettingsRoute(
+                                padding = padding,
+                                onMessage = onMessage,
+                                activityOwner = activityOwner,
+                            )
                         }
 
                         is SekariDestination.Registration -> {
-                            RegistrationRoute(snackbar, onMessage) {
+                            RegistrationRoute(
+                                snackbar = snackbar,
+                                onMessage = onMessage,
+                            ) {
                                 if (backStack.lastOrNull() == destination) onBack()
                             }
                         }

@@ -52,14 +52,18 @@ fun LibraryApp(
         }
     onTheme(dark)
     val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(appModel.message) {
+    LaunchedEffect(key1 = appModel.message) {
         appModel.message?.let {
             snackbar.showSnackbar(it)
             appModel.clearMessage()
         }
     }
-    SekariTheme(dark) {
-        SekariNavHost(snackbar, openUrl, appModel::notify)
+    SekariTheme(darkTheme = dark) {
+        SekariNavHost(
+            snackbar = snackbar,
+            openUrl = openUrl,
+            onMessage = appModel::notify,
+        )
     }
 }
 
@@ -86,11 +90,14 @@ internal fun LibraryShell(
         topBar = {
             if (!registration && !library) {
                 TopAppBar(
-                    title = { Text(if (settings) "설정" else tab.label) },
+                    title = { Text(text = if (settings) "설정" else tab.label) },
                     navigationIcon = {
                         if (settings) {
                             IconButton(onClick = onBack) {
-                                AppIcon(AppSymbol.BACK, description = "더보기로 돌아가기")
+                                AppIcon(
+                                    symbol = AppSymbol.BACK,
+                                    description = "더보기로 돌아가기",
+                                )
                             }
                         }
                     },
@@ -104,8 +111,8 @@ internal fun LibraryShell(
                         NavigationBarItem(
                             selected = tab == target,
                             onClick = { onSelectTab(target.destination) },
-                            icon = { AppIcon(target.symbol) },
-                            label = { Text(target.label) },
+                            icon = { AppIcon(symbol = target.symbol) },
+                            label = { Text(text = target.label) },
                             modifier = Modifier.testTag("tab-${target.name}"),
                         )
                     }
@@ -113,7 +120,7 @@ internal fun LibraryShell(
             }
         },
         snackbarHost = {
-            if (!registration) SnackbarHost(snackbar)
+            if (!registration) SnackbarHost(hostState = snackbar)
         },
         content = content,
     )

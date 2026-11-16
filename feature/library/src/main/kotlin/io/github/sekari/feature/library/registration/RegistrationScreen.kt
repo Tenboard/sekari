@@ -82,7 +82,10 @@ internal fun RegistrationScreen(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val keyboardVisible = WindowInsets.ime.getBottom(density) > 0
-    LaunchedEffect(keyboardVisible, sheetState.hasExpandedState) {
+    LaunchedEffect(
+        key1 = keyboardVisible,
+        key2 = sheetState.hasExpandedState,
+    ) {
         if (keyboardVisible && sheetState.hasExpandedState) sheetState.expand()
     }
     BackHandler {
@@ -96,27 +99,34 @@ internal fun RegistrationScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
-                title = { Text("작품 추가", style = MaterialTheme.typography.titleLarge) },
+                title = {
+                    Text(
+                        text = "작품 추가",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                },
                 actions = {
                     TextButton(
                         onClick = { onAction(RegistrationAction.RequestClose) },
                         modifier = Modifier.padding(end = 8.dp).semantics { contentDescription = "작품 추가 닫기" },
-                    ) { Text("닫기") }
+                    ) { Text(text = "닫기") }
                 },
             )
         },
     ) { outerPadding ->
         BoxWithConstraints(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(outerPadding)
-                    .consumeWindowInsets(outerPadding)
-                    .testTag("registrationContent"),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(outerPadding)
+                .consumeWindowInsets(outerPadding)
+                .testTag("registrationContent"),
         ) {
             val contentHeight = maxHeight
             val horizontalPadding = if (maxWidth < 350.dp) 14.dp else 20.dp
-            var coverAreaHeight by remember(maxWidth, density.fontScale) { mutableIntStateOf(0) }
+            var coverAreaHeight by remember(
+                key1 = maxWidth,
+                key2 = density.fontScale,
+            ) { mutableIntStateOf(0) }
             val measuredCoverHeight = if (coverAreaHeight == 0) 152.dp else with(density) { coverAreaHeight.toDp() }
             val compactWindow = contentHeight < measuredCoverHeight + 160.dp
             val coverHeight = if (compactWindow) 0.dp else measuredCoverHeight
@@ -126,64 +136,70 @@ internal fun RegistrationScreen(
                 sheetPeekHeight = peekHeight,
                 sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                 sheetDragHandle = {
-                    Box(modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Box(
-                            modifier =
-                                Modifier
-                                    .size(
-                                        32.dp,
-                                        4.dp,
-                                    ).background(MaterialTheme.colorScheme.outline, RoundedCornerShape(2.dp))
-                                    .testTag("registrationDragHandle"),
+                            modifier = Modifier
+                                .size(
+                                    32.dp,
+                                    4.dp,
+                                ).background(MaterialTheme.colorScheme.outline, RoundedCornerShape(2.dp))
+                                .testTag("registrationDragHandle"),
                         )
                     }
                 },
                 sheetContent = {
                     Column(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .height((contentHeight - 24.dp).coerceAtLeast(0.dp))
-                                .testTag("registrationSheet")
-                                .semantics {
-                                    stateDescription =
-                                        if (compactWindow || sheetState.currentValue == SheetValue.Expanded) "펼쳐짐" else "반쯤 열림"
-                                }.padding(horizontal = horizontalPadding),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height((contentHeight - 24.dp).coerceAtLeast(0.dp))
+                            .testTag("registrationSheet")
+                            .semantics {
+                                stateDescription =
+                                    if (compactWindow || sheetState.currentValue == SheetValue.Expanded) "펼쳐짐" else "반쯤 열림"
+                            }.padding(horizontal = horizontalPadding),
                     ) {
                         Box(
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             contentAlignment = Alignment.CenterStart,
                         ) {
-                            Text("작품 정보", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                text = "작품 정보",
+                                style = MaterialTheme.typography.titleLarge,
+                            )
                         }
-                        RegistrationForm(state, onAction, modifier = Modifier.weight(1f))
+                        RegistrationForm(
+                            state = state,
+                            onAction = onAction,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 },
             ) {
                 if (!compactWindow) {
                     Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .onSizeChanged { coverAreaHeight = it.height }
-                                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp)
-                                .testTag("coverArea"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onSizeChanged { coverAreaHeight = it.height }
+                            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp)
+                            .testTag("coverArea"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
                     ) {
                         Box(
-                            modifier =
-                                Modifier
-                                    .size(80.dp, 120.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .testTag("pickCover")
-                                    .semantics { contentDescription = if (coverFile == null) "표지 선택" else "표지 바꾸기" }
-                                    .clickable(
-                                        enabled = !state.inputLocked && !coverLoading,
-                                        role = Role.Button,
-                                        onClickLabel = "표지 선택",
-                                        onClick = onPickCover,
-                                    ),
+                            modifier = Modifier
+                                .size(80.dp, 120.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .testTag("pickCover")
+                                .semantics { contentDescription = if (coverFile == null) "표지 선택" else "표지 바꾸기" }
+                                .clickable(
+                                    enabled = !state.inputLocked && !coverLoading,
+                                    role = Role.Button,
+                                    onClickLabel = "표지 선택",
+                                    onClick = onPickCover,
+                                ),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (state.inputLocked && coverFile == null) {
@@ -194,20 +210,24 @@ internal fun RegistrationScreen(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        "표지\n미확인",
+                                        text = "표지\n미확인",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center,
                                     )
                                 }
                             } else {
-                                BookCover(coverFile, state.title.ifBlank { "표지 미리보기" }, modifier = Modifier.fillMaxSize())
+                                BookCover(
+                                    file = coverFile,
+                                    title = state.title.ifBlank { "표지 미리보기" },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                             }
                             if (coverLoading) CircularProgressIndicator(modifier = Modifier.size(24.dp))
                         }
                         Column(modifier = Modifier.weight(1f, fill = false)) {
                             Text(
-                                if (coverLoading) "표지를 준비하고 있어요" else "표지는 없어도 등록할 수 있어요.",
+                                text = if (coverLoading) "표지를 준비하고 있어요" else "표지는 없어도 등록할 수 있어요.",
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -215,7 +235,7 @@ internal fun RegistrationScreen(
                                 onClick = onPickCover,
                                 enabled = !state.inputLocked && !coverLoading,
                                 modifier = Modifier.testTag("pickCoverButton"),
-                            ) { Text(if (coverFile == null) "표지 선택" else "표지 바꾸기") }
+                            ) { Text(text = if (coverFile == null) "표지 선택" else "표지 바꾸기") }
                         }
                     }
                 }
@@ -225,19 +245,19 @@ internal fun RegistrationScreen(
     if (state.showDiscardConfirmation) {
         AlertDialog(
             onDismissRequest = { onAction(RegistrationAction.DismissClose) },
-            title = { Text("입력한 내용을 버릴까요?") },
-            text = { Text("아직 등록하지 않은 정보와 선택한 표지가 지워져요.") },
+            title = { Text(text = "입력한 내용을 버릴까요?") },
+            text = { Text(text = "아직 등록하지 않은 정보와 선택한 표지가 지워져요.") },
             confirmButton = {
                 TextButton(
                     onClick = { onAction(RegistrationAction.ConfirmClose) },
                     modifier = Modifier.testTag("discardRegistration"),
-                ) { Text("버리고 닫기") }
+                ) { Text(text = "버리고 닫기") }
             },
             dismissButton = {
                 TextButton(
                     onClick = { onAction(RegistrationAction.DismissClose) },
                     modifier = Modifier.testTag("keepRegistration"),
-                ) { Text("계속 입력") }
+                ) { Text(text = "계속 입력") }
             },
         )
     }
@@ -246,19 +266,28 @@ internal fun RegistrationScreen(
 @Composable
 internal fun RegistrationSkeleton(modifier: Modifier = Modifier) {
     Box(
-        modifier =
-            modifier
-                .background(
-                    MaterialTheme.colorScheme.surfaceContainerHighest,
-                    MaterialTheme.shapes.small,
-                ).clearAndSetSemantics {},
+        modifier = modifier
+            .background(
+                MaterialTheme.colorScheme.surfaceContainerHighest,
+                MaterialTheme.shapes.small,
+            ).clearAndSetSemantics {},
     )
 }
 
 @Preview(name = "표지 중심 등록", widthDp = 360, heightDp = 800, showBackground = true)
 @Composable
 private fun RegistrationScreenPreview() {
-    SekariTheme(false) {
-        RegistrationScreen(RegistrationUiState(), null, false, remember { SnackbarHostState() }, {}, {})
+    SekariTheme(darkTheme = false) {
+        RegistrationScreen(
+            state = RegistrationUiState(),
+            coverFile = null,
+            coverLoading = false,
+            snackbar =
+                remember {
+                    SnackbarHostState()
+                },
+            onPickCover = {},
+            onAction = {},
+        )
     }
 }

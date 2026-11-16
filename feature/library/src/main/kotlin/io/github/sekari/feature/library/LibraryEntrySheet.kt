@@ -33,7 +33,7 @@ internal fun LibraryEntrySheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Column(
-            Modifier
+            modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
@@ -41,30 +41,32 @@ internal fun LibraryEntrySheet(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
-                entry.work.title,
+                text = entry.work.title,
                 style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.semantics { heading() },
             )
             Text(
-                listOf(kindLabel(entry.work.kind), entry.edition.label).filter { it.isNotBlank() }.joinToString(" · "),
+                text = listOf(kindLabel(entry.work.kind), entry.edition.label).filter { it.isNotBlank() }.joinToString(" · "),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (entry.links.isEmpty()) Text("저장된 링크가 없어요.")
+            if (entry.links.isEmpty()) Text(text = "저장된 링크가 없어요.")
             entry.links.forEachIndexed { index, link ->
                 OutlinedButton(
                     onClick = { openUrl(link.url) },
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .semantics {
-                                contentDescription =
-                                    "${entry.work.title}, ${platformLabel(link.platform)} 링크 ${index + 1} 열기"
-                            },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .semantics {
+                            contentDescription =
+                                "${entry.work.title}, ${platformLabel(link.platform)} 링크 ${index + 1} 열기"
+                        },
                 ) {
-                    Column(Modifier.fillMaxWidth()) {
-                        Text("${platformLabel(link.platform)} 열기")
-                        Text(link.url, style = MaterialTheme.typography.bodySmall)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(text = "${platformLabel(link.platform)} 열기")
+                        Text(
+                            text = link.url,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
                 }
             }

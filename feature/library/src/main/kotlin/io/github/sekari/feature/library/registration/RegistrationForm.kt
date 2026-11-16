@@ -71,15 +71,14 @@ internal fun RegistrationForm(
     val enabled = !state.inputLocked
     val validation = state.validation
     Column(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .testTag("registrationForm")
-                .padding(top = 8.dp, bottom = 22.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .testTag("registrationForm")
+            .padding(top = 8.dp, bottom = 22.dp),
     ) {
         if (state.metadata is RegistrationMetadataState.Loading) {
-            LoadingBanner(onAction)
+            LoadingBanner(onAction = onAction)
         }
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -92,7 +91,7 @@ internal fun RegistrationForm(
                     error = validation.titleError.takeIf { state.titleEdited },
                     tag = "registrationTitle",
                 )
-                SupportText(if (state.titleEdited) "직접 입력한 값" else "링크만 있어도 시작할 수 있어요.")
+                SupportText(message = if (state.titleEdited) "직접 입력한 값" else "링크만 있어도 시작할 수 있어요.")
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 RegistrationField(
@@ -104,10 +103,10 @@ internal fun RegistrationForm(
                     error = validation.authorError,
                     tag = "registrationAuthor",
                 )
-                SupportText("역할을 추측하지 않고 확인된 표기를 사용해요.")
+                SupportText(message = "역할을 추측하지 않고 확인된 표기를 사용해요.")
             }
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                FieldLabel("작품 종류")
+                FieldLabel(label = "작품 종류")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     RegistrationKind.entries.forEach { kind ->
                         ChoiceButton(
@@ -115,17 +114,16 @@ internal fun RegistrationForm(
                             selected = state.kind == kind,
                             enabled = enabled,
                             onClick = { onAction(RegistrationAction.KindChanged(kind)) },
-                            modifier =
-                                Modifier
-                                    .weight(1f)
-                                    .testTag("kind-${kind.name}"),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("kind-${kind.name}"),
                         )
                     }
                 }
             }
         }
         Text(
-            "플랫폼 연결 · 보유 범위",
+            text = "플랫폼 연결 · 보유 범위",
             modifier = Modifier.padding(top = 32.dp, bottom = 4.dp),
             style =
                 MaterialTheme.typography.titleMedium.copy(
@@ -133,26 +131,25 @@ internal fun RegistrationForm(
                     fontWeight = FontWeight.Medium,
                 ),
         )
-        SupportText("각 플랫폼의 작품 링크와 보유 범위를 함께 입력해 주세요.")
+        SupportText(message = "각 플랫폼의 작품 링크와 보유 범위를 함께 입력해 주세요.")
         state.items.forEach { item ->
             key(item.id) {
                 PlatformRegistration(
-                    item,
-                    validation.items[item.id],
-                    state.metadata,
-                    enabled,
-                    onAction,
+                    item = item,
+                    errors = validation.items[item.id],
+                    metadata = state.metadata,
+                    enabled = enabled,
+                    onAction = onAction,
                 )
             }
         }
         TextButton(
             onClick = { onAction(RegistrationAction.AddItem) },
             enabled = enabled,
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("addPlatform"),
-        ) { Text("플랫폼 추가") }
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("addPlatform"),
+        ) { Text(text = "플랫폼 추가") }
         Column(
             modifier = Modifier.padding(top = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -160,14 +157,13 @@ internal fun RegistrationForm(
             Button(
                 onClick = {},
                 enabled = false,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .testTag("registerBook"),
-            ) { Text("새 작품으로 등록") }
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .testTag("registerBook"),
+            ) { Text(text = "새 작품으로 등록") }
             Text(
-                "저장 기능은 준비 중이에요. 지금은 등록할 정보를 입력해 볼 수 있어요.",
+                text = "저장 기능은 준비 중이에요. 지금은 등록할 정보를 입력해 볼 수 있어요.",
                 modifier = Modifier.fillMaxWidth(),
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -192,8 +188,11 @@ private fun RegistrationField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     placeholder: String? = null,
 ) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        FieldLabel(label)
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        FieldLabel(label = label)
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
@@ -209,40 +208,38 @@ private fun RegistrationField(
                     color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .testTag(tag)
-                    .semantics {
-                        contentDescription = label
-                        if (error != null) semanticsError(error)
-                    }.background(
-                        if (enabled) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerHighest,
-                        RoundedCornerShape(8.dp),
-                    ).border(
-                        1.dp,
-                        if (error !=
-                            null
-                        ) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.outline
-                        },
-                        RoundedCornerShape(8.dp),
-                    ).padding(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .testTag(tag)
+                .semantics {
+                    contentDescription = label
+                    if (error != null) semanticsError(error)
+                }.background(
+                    if (enabled) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    RoundedCornerShape(8.dp),
+                ).border(
+                    1.dp,
+                    if (error !=
+                        null
+                    ) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.outline
+                    },
+                    RoundedCornerShape(8.dp),
+                ).padding(12.dp),
             decorationBox = { innerTextField ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (loading && value.isEmpty()) {
                         RegistrationSkeleton(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth(0.66f)
-                                    .height(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth(0.66f)
+                                .height(16.dp),
                         )
                     } else if (value.isEmpty() && placeholder != null) {
                         Text(
-                            placeholder,
+                            text = placeholder,
                             style =
                                 MaterialTheme.typography.bodyLarge.copy(
                                     fontSize = 16.sp,
@@ -255,7 +252,7 @@ private fun RegistrationField(
                 }
             },
         )
-        if (showError) error?.let { InputError(it) }
+        if (showError) error?.let { InputError(message = it) }
     }
 }
 
@@ -270,10 +267,9 @@ private fun ChoiceButton(
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier =
-            modifier
-                .heightIn(min = 48.dp)
-                .semantics { this.selected = selected },
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .semantics { this.selected = selected },
         shape = RoundedCornerShape(9.dp),
         border =
             BorderStroke(
@@ -287,33 +283,38 @@ private fun ChoiceButton(
             ),
         contentPadding = PaddingValues(8.dp),
     ) {
-        Text(label, fontSize = 14.sp, textAlign = TextAlign.Center)
+        Text(
+            text = label,
+            fontSize = 14.sp,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
 @Composable
 private fun LoadingBanner(onAction: (RegistrationAction) -> Unit) {
     Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(bottom = 14.dp)
-                .background(
-                    MaterialTheme.colorScheme.surfaceContainerHighest,
-                    RoundedCornerShape(12.dp),
-                ).padding(12.dp)
-                .testTag("metadataStatus")
-                .semantics { liveRegion = LiveRegionMode.Polite },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 14.dp)
+            .background(
+                MaterialTheme.colorScheme.surfaceContainerHighest,
+                RoundedCornerShape(12.dp),
+            ).padding(12.dp)
+            .testTag("metadataStatus")
+            .semantics { liveRegion = LiveRegionMode.Polite },
     ) {
-        Text("정보를 불러오는 동안 입력을 잠시 잠갔어요.\n입력한 내용은 유지하고, 비어 있는 정보만 채워요.", fontSize = 13.sp)
+        Text(
+            text = "정보를 불러오는 동안 입력을 잠시 잠갔어요.\n입력한 내용은 유지하고, 비어 있는 정보만 채워요.",
+            fontSize = 13.sp,
+        )
         OutlinedButton(
             onClick = { onAction(RegistrationAction.CancelMetadata) },
-            modifier =
-                Modifier
-                    .padding(top = 4.dp)
-                    .heightIn(min = 48.dp)
-                    .testTag("cancelMetadata"),
-        ) { Text("불러오기 취소") }
+            modifier = Modifier
+                .padding(top = 4.dp)
+                .heightIn(min = 48.dp)
+                .testTag("cancelMetadata"),
+        ) { Text(text = "불러오기 취소") }
     }
 }
 
@@ -327,34 +328,31 @@ private fun PlatformRegistration(
 ) {
     var expanded by rememberSaveable(item.id) { mutableStateOf(true) }
     Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(top = 16.dp)
-                .background(
-                    MaterialTheme.colorScheme.surfaceContainerHigh,
-                    RoundedCornerShape(16.dp),
-                ).padding(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 16.dp)
+            .background(
+                MaterialTheme.colorScheme.surfaceContainerHigh,
+                RoundedCornerShape(16.dp),
+            ).padding(12.dp),
     ) {
         Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("togglePlatform-${item.id}")
-                    .semantics { stateDescription = if (expanded) "펼쳐짐" else "접힘" }
-                    .clickable(role = Role.Button) { expanded = !expanded }
-                    .padding(vertical = 6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("togglePlatform-${item.id}")
+                .semantics { stateDescription = if (expanded) "펼쳐짐" else "접힘" }
+                .clickable(role = Role.Button) { expanded = !expanded }
+                .padding(vertical = 6.dp),
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             AppIcon(
-                AppSymbol.NEXT,
-                modifier =
-                    Modifier
-                        .padding(top = 4.dp)
-                        .size(20.dp)
-                        .rotate(if (expanded) 90f else 0f),
+                symbol = AppSymbol.NEXT,
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .size(20.dp)
+                    .rotate(if (expanded) 90f else 0f),
             )
             Row {
                 Column(
@@ -362,17 +360,21 @@ private fun PlatformRegistration(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        if (item.platform == Platform.UNKNOWN) "플랫폼 선택" else item.platform.label,
+                        text = if (item.platform == Platform.UNKNOWN) "플랫폼 선택" else item.platform.label,
                         style =
                             MaterialTheme.typography.titleMedium.copy(
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Medium,
                             ),
                     )
-                    SupportText(platformSummary(item))
+                    SupportText(message = platformSummary(item))
                 }
 
-                RemovePlatform(item.id, enabled, onAction)
+                RemovePlatform(
+                    itemId = item.id,
+                    enabled = enabled,
+                    onAction = onAction,
+                )
             }
         }
         if (expanded) {
@@ -380,8 +382,12 @@ private fun PlatformRegistration(
                 modifier = Modifier.padding(top = 10.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                PlatformHeader(item, enabled, onAction)
-                errors?.platformError?.let { InputError(it) }
+                PlatformHeader(
+                    item = item,
+                    enabled = enabled,
+                    onAction = onAction,
+                )
+                errors?.platformError?.let { InputError(message = it) }
                 RegistrationField(
                     value = item.rawLink,
                     onValueChange = { onAction(RegistrationAction.LinkChanged(item.id, it)) },
@@ -401,35 +407,35 @@ private fun PlatformRegistration(
                     OutlinedButton(
                         onClick = {},
                         enabled = false,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("fetchMetadata-${item.id}"),
-                    ) { Text("정보 불러오기") }
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("fetchMetadata-${item.id}"),
+                    ) { Text(text = "정보 불러오기") }
                     TextButton(
                         onClick = {},
                         enabled = false,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("openLink-${item.id}"),
-                    ) { Text("링크 열기") }
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("openLink-${item.id}"),
+                    ) { Text(text = "링크 열기") }
                     TextButton(
                         onClick = { onAction(RegistrationAction.LinkChanged(item.id, "")) },
                         enabled = enabled && item.rawLink.isNotEmpty(),
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("clearLink-${item.id}"),
-                    ) { Text("링크 제거") }
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("clearLink-${item.id}"),
+                    ) { Text(text = "링크 제거") }
                 }
-                PlatformStatus(item, metadata)
-                LinkFacts(item)
+                PlatformStatus(
+                    item = item,
+                    metadata = metadata,
+                )
+                LinkFacts(item = item)
                 Column(
                     modifier = Modifier.padding(top = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    FieldLabel("판본")
+                    FieldLabel(label = "판본")
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         RegistrationUnit.entries.forEach { unit ->
                             ChoiceButton(
@@ -444,39 +450,37 @@ private fun PlatformRegistration(
                                         ),
                                     )
                                 },
-                                modifier =
-                                    Modifier
-                                        .weight(
-                                            1f,
-                                        ).testTag("unit-${if (unit == RegistrationUnit.VOLUME) "volume" else "episode"}-${item.id}"),
+                                modifier = Modifier
+                                    .weight(
+                                        1f,
+                                    ).testTag("unit-${if (unit == RegistrationUnit.VOLUME) "volume" else "episode"}-${item.id}"),
                             )
                         }
                     }
-                    errors?.unitError?.let { InputError(it) }
+                    errors?.unitError?.let { InputError(message = it) }
                 }
                 Column {
-                    FieldLabel("보유 범위")
+                    FieldLabel(label = "보유 범위")
                     item.ranges.forEach { range ->
                         key(range.id) {
                             OwnershipRange(
-                                item,
-                                range,
-                                errors?.ranges?.get(range.id),
-                                enabled,
-                                onAction,
+                                item = item,
+                                range = range,
+                                error = errors?.ranges?.get(range.id),
+                                enabled = enabled,
+                                onAction = onAction,
                             )
                         }
                     }
                     TextButton(
                         onClick = { onAction(RegistrationAction.AddRange(item.id)) },
                         enabled = enabled,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("addRange-${item.id}"),
-                    ) { Text("범위 추가") }
-                    SupportText("하나만 등록하려면 양쪽에 같은 번호를 입력해 주세요.")
-                    errors?.groupError?.let { InputError(it) }
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("addRange-${item.id}"),
+                    ) { Text(text = "범위 추가") }
+                    SupportText(message = "하나만 등록하려면 양쪽에 같은 번호를 입력해 주세요.")
+                    errors?.groupError?.let { InputError(message = it) }
                 }
             }
         }
@@ -496,14 +500,24 @@ private fun PlatformHeader(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                PlatformPicker(item, enabled, onAction, modifier = Modifier.fillMaxWidth())
+                PlatformPicker(
+                    item = item,
+                    enabled = enabled,
+                    onAction = onAction,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         } else {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                PlatformPicker(item, enabled, onAction, modifier = Modifier.weight(1f))
+                PlatformPicker(
+                    item = item,
+                    enabled = enabled,
+                    onAction = onAction,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }
@@ -519,11 +533,10 @@ private fun RemovePlatform(
     TextButton(
         onClick = { onAction(RegistrationAction.RemoveItem(itemId)) },
         enabled = enabled,
-        modifier =
-            modifier
-                .heightIn(min = 48.dp)
-                .testTag("removePlatform-$itemId"),
-    ) { Text("항목 삭제") }
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .testTag("removePlatform-$itemId"),
+    ) { Text(text = "항목 삭제") }
 }
 
 @Composable
@@ -534,17 +547,19 @@ private fun PlatformPicker(
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        FieldLabel("플랫폼")
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        FieldLabel(label = "플랫폼")
         Box {
             OutlinedButton(
                 onClick = { menuExpanded = true },
                 enabled = enabled,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .testTag("platform-${item.id}"),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .testTag("platform-${item.id}"),
                 shape = RoundedCornerShape(8.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 colors =
@@ -555,16 +570,15 @@ private fun PlatformPicker(
                 contentPadding = PaddingValues(12.dp),
             ) {
                 Text(
-                    if (item.platform == Platform.UNKNOWN) "선택해 주세요" else item.platform.label,
+                    text = if (item.platform == Platform.UNKNOWN) "선택해 주세요" else item.platform.label,
                     modifier = Modifier.weight(1f),
                     fontSize = 16.sp,
                 )
                 AppIcon(
-                    AppSymbol.NEXT,
-                    modifier =
-                        Modifier
-                            .size(20.dp)
-                            .rotate(90f),
+                    symbol = AppSymbol.NEXT,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .rotate(90f),
                 )
             }
             DropdownMenu(
@@ -573,7 +587,7 @@ private fun PlatformPicker(
             ) {
                 Platform.entries.forEach { platform ->
                     DropdownMenuItem(
-                        text = { Text(platform.label) },
+                        text = { Text(text = platform.label) },
                         onClick = {
                             menuExpanded = false
                             onAction(RegistrationAction.PlatformChanged(item.id, platform))
@@ -599,16 +613,15 @@ private fun PlatformStatus(
             else -> "정보 조회와 링크 열기는 준비 중이에요. 지금은 직접 입력해 주세요."
         }
     Text(
-        message,
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .background(
-                    MaterialTheme.colorScheme.surfaceContainerHighest,
-                    RoundedCornerShape(10.dp),
-                ).padding(horizontal = 12.dp, vertical = 10.dp)
-                .testTag("metadataStatus-${item.id}")
-                .semantics { liveRegion = LiveRegionMode.Polite },
+        text = message,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                MaterialTheme.colorScheme.surfaceContainerHighest,
+                RoundedCornerShape(10.dp),
+            ).padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("metadataStatus-${item.id}")
+            .semantics { liveRegion = LiveRegionMode.Polite },
         style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
         color =
             if (metadata is RegistrationMetadataState.Failed &&
@@ -657,7 +670,11 @@ private fun OwnershipRange(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 placeholder = "1",
             )
-            Text("~", modifier = Modifier.padding(bottom = 13.dp), fontSize = 16.sp)
+            Text(
+                text = "~",
+                modifier = Modifier.padding(bottom = 13.dp),
+                fontSize = 16.sp,
+            )
             RegistrationField(
                 value = range.end,
                 onValueChange = {
@@ -681,20 +698,24 @@ private fun OwnershipRange(
             TextButton(
                 onClick = { onAction(RegistrationAction.RemoveRange(item.id, range.id)) },
                 enabled = enabled,
-                modifier =
-                    Modifier
-                        .width(48.dp)
-                        .heightIn(min = 48.dp)
-                        .testTag("removeRange-${range.id}"),
+                modifier = Modifier
+                    .width(48.dp)
+                    .heightIn(min = 48.dp)
+                    .testTag("removeRange-${range.id}"),
                 contentPadding = PaddingValues(vertical = 8.dp),
-            ) { Text("삭제", fontSize = 12.sp) }
+            ) {
+                Text(
+                    text = "삭제",
+                    fontSize = 12.sp,
+                )
+            }
         }
         if (error != null) {
-            InputError(error)
+            InputError(message = error)
         } else {
             rangeSummary(range, item.unit)?.let {
                 Text(
-                    it,
+                    text = it,
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -741,41 +762,46 @@ private fun LinkFacts(item: RegistrationItem) {
     var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
     Column {
         Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("linkFacts-${item.id}")
-                    .semantics { stateDescription = if (expanded) "펼쳐짐" else "접힘" }
-                    .clickable(role = Role.Button) { expanded = !expanded }
-                    .padding(vertical = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("linkFacts-${item.id}")
+                .semantics { stateDescription = if (expanded) "펼쳐짐" else "접힘" }
+                .clickable(role = Role.Button) { expanded = !expanded }
+                .padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             AppIcon(
-                AppSymbol.NEXT,
-                modifier =
-                    Modifier
-                        .size(18.dp)
-                        .rotate(if (expanded) 90f else 0f),
+                symbol = AppSymbol.NEXT,
+                modifier = Modifier
+                    .size(18.dp)
+                    .rotate(if (expanded) 90f else 0f),
                 tint = MaterialTheme.colorScheme.primary,
             )
-            Text("링크 정보", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            Text(
+                text = "링크 정보",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
         if (expanded) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column {
-                    SupportText("원본 링크")
+                    SupportText(message = "원본 링크")
                     Text(
-                        parseRegistrationLink(item.rawLink).url ?: "확인된 링크가 없어요.",
+                        text = parseRegistrationLink(item.rawLink).url ?: "확인된 링크가 없어요.",
                         fontSize = 12.sp,
                     )
                 }
                 Column {
-                    SupportText("확인한 최종 링크")
-                    Text("아직 확인하지 않았어요.", fontSize = 12.sp)
+                    SupportText(message = "확인한 최종 링크")
+                    Text(
+                        text = "아직 확인하지 않았어요.",
+                        fontSize = 12.sp,
+                    )
                 }
-                SupportText("작품 링크가 특정 권·화의 뷰어를 여는지는 별도 확인이 필요해요.")
+                SupportText(message = "작품 링크가 특정 권·화의 뷰어를 여는지는 별도 확인이 필요해요.")
             }
         }
     }
@@ -784,7 +810,7 @@ private fun LinkFacts(item: RegistrationItem) {
 @Composable
 private fun FieldLabel(label: String) {
     Text(
-        label,
+        text = label,
         style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -793,7 +819,7 @@ private fun FieldLabel(label: String) {
 @Composable
 private fun SupportText(message: String) {
     Text(
-        message,
+        text = message,
         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -802,7 +828,7 @@ private fun SupportText(message: String) {
 @Composable
 private fun InputError(message: String) {
     Text(
-        message,
+        text = message,
         color = MaterialTheme.colorScheme.error,
         style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
     )
@@ -817,7 +843,12 @@ private fun InputError(message: String) {
 )
 @Composable
 private fun RegistrationFormPreview() {
-    SekariTheme(false) { RegistrationForm(RegistrationUiState(), {}) }
+    SekariTheme(darkTheme = false) {
+        RegistrationForm(
+            state = RegistrationUiState(),
+            onAction = {},
+        )
+    }
 }
 
 @Preview(name = "정보 조회 중 · 입력 잠금", widthDp = 360, heightDp = 800, showBackground = true)
@@ -833,7 +864,12 @@ private fun RegistrationLoadingPreview() {
                     Platform.RIDI,
                 ),
         )
-    SekariTheme(false) { RegistrationForm(state, {}) }
+    SekariTheme(darkTheme = false) {
+        RegistrationForm(
+            state = state,
+            onAction = {},
+        )
+    }
 }
 
 @Preview(name = "조회 실패 · 수동 입력", widthDp = 360, heightDp = 800, showBackground = true)
@@ -841,5 +877,10 @@ private fun RegistrationLoadingPreview() {
 private fun RegistrationFailurePreview() {
     val state =
         RegistrationUiState(metadata = RegistrationMetadataState.Failed(1, "작품 정보를 확인하지 못했어요."))
-    SekariTheme(true) { RegistrationForm(state, {}) }
+    SekariTheme(darkTheme = true) {
+        RegistrationForm(
+            state = state,
+            onAction = {},
+        )
+    }
 }

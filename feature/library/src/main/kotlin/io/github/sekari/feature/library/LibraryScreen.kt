@@ -86,7 +86,10 @@ internal fun LibraryScreen(
         onSearch("")
         searching = false
     }
-    BackHandler(enabled = searching, onBack = closeSearch)
+    BackHandler(
+        enabled = searching,
+        onBack = closeSearch,
+    )
     Scaffold(
         modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -99,21 +102,46 @@ internal fun LibraryScreen(
                 onStartSearch = { searching = true },
                 onCloseSearch = closeSearch,
             ) {
-                IconButton(onClick = onAdd, modifier = Modifier.testTag("addBook")) {
-                    AppIcon(AppSymbol.ADD, description = "작품 추가")
+                IconButton(
+                    onClick = onAdd,
+                    modifier = Modifier.testTag("addBook"),
+                ) {
+                    AppIcon(
+                        symbol = AppSymbol.ADD,
+                        description = "작품 추가",
+                    )
                 }
                 Box {
                     IconButton(onClick = { menuExpanded = true }) {
-                        AppIcon(AppSymbol.MORE_VERTICAL, description = "서재 더보기")
+                        AppIcon(
+                            symbol = AppSymbol.MORE_VERTICAL,
+                            description = "서재 더보기",
+                        )
                     }
-                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                        DropdownMenuItem(text = { Text("정렬 (준비 중)") }, onClick = {}, enabled = false)
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(text = "정렬 (준비 중)") },
+                            onClick = {},
+                            enabled = false,
+                        )
                     }
                 }
             }
         },
     ) { contentPadding ->
-        LibraryGrid(entries, search, loading, error, contentPadding, onSearch, onEntry, onAdd)
+        LibraryGrid(
+            entries = entries,
+            search = search,
+            loading = loading,
+            error = error,
+            padding = contentPadding,
+            onSearch = onSearch,
+            onEntry = onEntry,
+            onAdd = onAdd,
+        )
     }
 }
 
@@ -128,33 +156,41 @@ private fun LibraryGrid(
     onEntry: (Long) -> Unit,
     onAdd: () -> Unit,
 ) {
-    val visible = remember(entries, search) { entries.filter { it.work.title.contains(search, ignoreCase = true) } }
+    val visible = remember(
+        key1 = entries,
+        key2 = search,
+    ) { entries.filter { it.work.title.contains(search, ignoreCase = true) } }
     val fontScale = LocalDensity.current.fontScale
     LazyVerticalGrid(
         columns = GridCells.Adaptive(if (fontScale > 1.5f) 160.dp else 128.dp),
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .background(
-                    MaterialTheme.colorScheme.background,
-                ).consumeWindowInsets(padding)
-                .testTag("libraryGrid"),
-        contentPadding = screenPadding(padding),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                MaterialTheme.colorScheme.background,
+            ).consumeWindowInsets(padding)
+            .testTag("libraryGrid"),
+        contentPadding = screenPadding(padding = padding),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    if (search.isEmpty()) "전체" else "검색 결과",
+                    text = if (search.isEmpty()) "전체" else "검색 결과",
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.semantics { heading() },
                 )
-                Spacer(Modifier.width(8.dp))
-                Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.small) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = MaterialTheme.shapes.small,
+                ) {
                     Text(
-                        "${visible.size}",
-                        Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        text = "${visible.size}",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelMedium,
                     )
                 }
@@ -162,24 +198,24 @@ private fun LibraryGrid(
         }
         when {
             loading -> {
-                item(span = { GridItemSpan(maxLineSpan) }) { LoadingState("서재 불러오는 중") }
+                item(span = { GridItemSpan(maxLineSpan) }) { LoadingState(label = "서재 불러오는 중") }
             }
 
             error != null -> {
-                item(span = { GridItemSpan(maxLineSpan) }) { ErrorState(error) }
+                item(span = { GridItemSpan(maxLineSpan) }) { ErrorState(message = error) }
             }
 
             visible.isEmpty() -> {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     EmptyState(
-                        AppSymbol.LIBRARY,
-                        if (search.isEmpty()) "서재를 채워 보세요" else "검색 결과가 없어요",
-                        if (search.isEmpty()) "좋아하는 작품을 추가하면 여기에 표지로 모아 볼 수 있어요." else "다른 제목으로 검색해 주세요.",
+                        symbol = AppSymbol.LIBRARY,
+                        title = if (search.isEmpty()) "서재를 채워 보세요" else "검색 결과가 없어요",
+                        description = if (search.isEmpty()) "좋아하는 작품을 추가하면 여기에 표지로 모아 볼 수 있어요." else "다른 제목으로 검색해 주세요.",
                     ) {
                         if (search.isEmpty()) {
-                            TextButton(onClick = onAdd) { Text("작품 추가") }
+                            TextButton(onClick = onAdd) { Text(text = "작품 추가") }
                         } else {
-                            TextButton(onClick = { onSearch("") }) { Text("검색어 지우기") }
+                            TextButton(onClick = { onSearch("") }) { Text(text = "검색어 지우기") }
                         }
                     }
                 }
@@ -188,7 +224,7 @@ private fun LibraryGrid(
             else -> {
                 items(visible, key = { it.edition.id }) { entry ->
                     Column(
-                        Modifier
+                        modifier = Modifier
                             .fillMaxWidth()
                             .clickable(onClickLabel = "작품 정보 보기") { onEntry(entry.edition.id) }
                             .semantics(mergeDescendants = true) {
@@ -197,16 +233,20 @@ private fun LibraryGrid(
                             }.testTag("book-${entry.edition.id}"),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        BookCover(null, entry.work.title, Modifier.fillMaxWidth())
+                        BookCover(
+                            file = null,
+                            title = entry.work.title,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                         Text(
-                            entry.work.title,
+                            text = entry.work.title,
                             style = MaterialTheme.typography.titleSmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.clearAndSetSemantics {},
                         )
                         Text(
-                            kindLabel(entry.work.kind),
+                            text = kindLabel(entry.work.kind),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.clearAndSetSemantics {},
@@ -239,9 +279,19 @@ private fun LibraryScreenPreview() {
                 emptyList(),
             )
         }
-    SekariTheme(isSystemInDarkTheme()) {
+    SekariTheme(darkTheme = isSystemInDarkTheme()) {
         Surface {
-            LibraryScreen(entries, "", false, null, PaddingValues(), {}, {}, {})
+            LibraryScreen(
+                entries = entries,
+                search = "",
+                loading = false,
+                error = null,
+                padding = PaddingValues(),
+                onSearch = {
+                },
+                onEntry = {},
+                onAdd = {},
+            )
         }
     }
 }

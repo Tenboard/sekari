@@ -116,7 +116,7 @@ class LibraryScreenTest {
     @Composable
     private fun TestLibrary(onAdd: () -> Unit = {}) {
         var query by rememberSaveable { mutableStateOf("") }
-        SekariTheme(false) {
+        SekariTheme(darkTheme = false) {
             LibraryScreen(
                 entries = entries,
                 search = query,

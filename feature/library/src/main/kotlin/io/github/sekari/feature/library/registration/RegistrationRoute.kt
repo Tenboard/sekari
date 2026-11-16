@@ -15,24 +15,24 @@ fun RegistrationRoute(
     onClose: () -> Unit,
 ) {
     val model: RegistrationViewModel = hiltViewModel()
-    LaunchedEffect(model.message) {
+    LaunchedEffect(key1 = model.message) {
         model.message?.let {
             onMessage(it)
             model.clearMessage()
         }
     }
-    LaunchedEffect(model.closed) {
+    LaunchedEffect(key1 = model.closed) {
         if (model.closed) onClose()
     }
     val picker =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocument()) { uri ->
             uri?.let(model::selectCover)
         }
     RegistrationScreen(
-        model.state,
-        model.coverFile,
-        model.coverLoading || model.closing,
-        snackbar,
+        state = model.state,
+        coverFile = model.coverFile,
+        coverLoading = model.coverLoading || model.closing,
+        snackbar = snackbar,
         onPickCover = {
             try {
                 picker.launch(arrayOf("image/*"))

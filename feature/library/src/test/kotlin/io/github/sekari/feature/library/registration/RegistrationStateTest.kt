@@ -27,7 +27,8 @@ class RegistrationStateTest {
             assertEquals(url, parsed.url)
             assertNull(parsed.error)
             assertTrue(parsed.supported)
-            val state = reduceRegistration(RegistrationUiState(), RegistrationAction.LinkChanged(1, input))
+            val state =
+                reduceRegistration(RegistrationUiState(), RegistrationAction.LinkChanged(1, input))
             assertEquals(input, state.items.single().rawLink)
             assertEquals("", state.title)
         }
@@ -76,9 +77,11 @@ class RegistrationStateTest {
         assertTrue(titled.validation.isValid)
         val extraBlank = reduceRegistration(titled, RegistrationAction.AddItem)
         assertTrue(extraBlank.validation.isValid)
-        val whitespaceOnly = reduceRegistration(extraBlank, RegistrationAction.LinkChanged(3, " \n "))
+        val whitespaceOnly =
+            reduceRegistration(extraBlank, RegistrationAction.LinkChanged(3, " \n "))
         assertTrue(whitespaceOnly.validation.isValid)
-        val started = reduceRegistration(extraBlank, RegistrationAction.PlatformChanged(3, Platform.RIDI))
+        val started =
+            reduceRegistration(extraBlank, RegistrationAction.PlatformChanged(3, Platform.RIDI))
         assertNotNull(
             started.validation.items
                 .getValue(3)
@@ -159,7 +162,25 @@ class RegistrationStateTest {
         )
         assertTrue(overlap.copy(items = listOf(first, second.copy(platform = Platform.NAVER_SERIES))).validation.isValid)
         assertTrue(overlap.copy(items = listOf(first, second.copy(unit = RegistrationUnit.EPISODE))).validation.isValid)
-        assertTrue(overlap.copy(items = listOf(first, second.copy(ranges = listOf(RegistrationRange(4, "4", "6"))))).validation.isValid)
+        assertTrue(
+            overlap
+                .copy(
+                    items =
+                        listOf(
+                            first,
+                            second.copy(
+                                ranges =
+                                    listOf(
+                                        RegistrationRange(
+                                            4,
+                                            "4",
+                                            "6",
+                                        ),
+                                    ),
+                            ),
+                        ),
+                ).validation.isValid,
+        )
     }
 
     @Test
@@ -226,26 +247,45 @@ class RegistrationStateTest {
     fun cancellationLinkChangesAndNewRequestsIgnoreOlderFailures() {
         val loading = reduceRegistration(linkedState(), RegistrationAction.MetadataStarted(1, 10))
         val cancelled = reduceRegistration(loading, RegistrationAction.CancelMetadata)
-        assertEquals(cancelled, reduceRegistration(cancelled, RegistrationAction.MetadataFailed(10, "늦은 실패")))
-        val changed = reduceRegistration(cancelled, RegistrationAction.LinkChanged(1, "https://ridibooks.com/books/new"))
+        assertEquals(
+            cancelled,
+            reduceRegistration(cancelled, RegistrationAction.MetadataFailed(10, "늦은 실패")),
+        )
+        val changed =
+            reduceRegistration(
+                cancelled,
+                RegistrationAction.LinkChanged(1, "https://ridibooks.com/books/new"),
+            )
         val newer = reduceRegistration(changed, RegistrationAction.MetadataStarted(1, 11))
-        assertEquals(newer, reduceRegistration(newer, RegistrationAction.MetadataFailed(10, "늦은 실패")))
+        assertEquals(
+            newer,
+            reduceRegistration(newer, RegistrationAction.MetadataFailed(10, "늦은 실패")),
+        )
         val failed = reduceRegistration(newer, RegistrationAction.MetadataFailed(11, "연결하지 못했어요."))
         assertFalse(failed.inputLocked)
         assertEquals(RegistrationMetadataState.Failed(1, "연결하지 못했어요."), failed.metadata)
         assertEquals(newer.title, failed.title)
         assertEquals(newer.items, failed.items)
         val removed = reduceRegistration(cancelled, RegistrationAction.RemoveItem(1))
-        assertEquals(removed, reduceRegistration(removed, RegistrationAction.MetadataFailed(10, "늦은 실패")))
+        assertEquals(
+            removed,
+            reduceRegistration(removed, RegistrationAction.MetadataFailed(10, "늦은 실패")),
+        )
     }
 
     @Test
     fun lateFailuresAlsoCheckTheRequestUrlAndPlatform() {
         val loading = reduceRegistration(linkedState(), RegistrationAction.MetadataStarted(1, 10))
         val otherUrl = loading.copy(items = loading.items.map { it.copy(rawLink = "https://ridibooks.com/books/other") })
-        assertEquals(otherUrl, reduceRegistration(otherUrl, RegistrationAction.MetadataFailed(10, "이전 링크 실패")))
+        assertEquals(
+            otherUrl,
+            reduceRegistration(otherUrl, RegistrationAction.MetadataFailed(10, "이전 링크 실패")),
+        )
         val otherPlatform = loading.copy(items = loading.items.map { it.copy(platform = Platform.NAVER_SERIES) })
-        assertEquals(otherPlatform, reduceRegistration(otherPlatform, RegistrationAction.MetadataFailed(10, "이전 플랫폼 실패")))
+        assertEquals(
+            otherPlatform,
+            reduceRegistration(otherPlatform, RegistrationAction.MetadataFailed(10, "이전 플랫폼 실패")),
+        )
     }
 
     @Test
@@ -260,14 +300,21 @@ class RegistrationStateTest {
         val confirmed = reduceRegistration(state, RegistrationAction.ConfirmClose)
         assertTrue(confirmed.closeRequested)
         assertFalse(confirmed.showDiscardConfirmation)
-        assertEquals(confirmed, reduceRegistration(confirmed, RegistrationAction.TitleChanged("닫힌 화면")))
+        assertEquals(
+            confirmed,
+            reduceRegistration(confirmed, RegistrationAction.TitleChanged("닫힌 화면")),
+        )
     }
 
     @Test
     fun draftRoundTripPreservesRawInputsStableIdsAndExplicitlyClearedFields() {
         var state = reduceRegistration(rangeState("1", "3"), RegistrationAction.TitleChanged(""))
         state = reduceRegistration(state, RegistrationAction.AuthorChanged(""))
-        state = reduceRegistration(state, RegistrationAction.LinkChanged(1, "$kakaoUrl\n[카카오페이지] 제목 | 작가"))
+        state =
+            reduceRegistration(
+                state,
+                RegistrationAction.LinkChanged(1, "$kakaoUrl\n[카카오페이지] 제목 | 작가"),
+            )
         state = reduceRegistration(state, RegistrationAction.AddItem)
         state = reduceRegistration(state, RegistrationAction.AddRange(1))
         val restored = registrationStateFromSavedValues(state.toSavedValues())
@@ -288,7 +335,10 @@ class RegistrationStateTest {
         assertFalse(restored.inputLocked)
         assertFalse(restored.showDiscardConfirmation)
         assertFalse(restored.closeRequested)
-        assertEquals(restored, reduceRegistration(restored, RegistrationAction.MetadataFailed(10, "이전 인스턴스")))
+        assertEquals(
+            restored,
+            reduceRegistration(restored, RegistrationAction.MetadataFailed(10, "이전 인스턴스")),
+        )
     }
 
     @Test
@@ -297,10 +347,27 @@ class RegistrationStateTest {
         assertNull(registrationStateFromSavedValues(emptyList()))
         assertNull(registrationStateFromSavedValues(values.dropLast(1)))
         assertNull(registrationStateFromSavedValues(values + "trailing"))
-        assertNull(registrationStateFromSavedValues(values.toMutableList().apply { this[0] = "unknown-version" }))
-        assertNull(registrationStateFromSavedValues(values.toMutableList().apply { this[3] = "not-a-kind" }))
-        assertNull(registrationStateFromSavedValues(values.toMutableList().apply { this[8] = Int.MAX_VALUE.toString() }))
-        val duplicateIds = linkedState().copy(items = listOf(linkedState().items.single().copy(ranges = listOf(RegistrationRange(1)))))
+        assertNull(
+            registrationStateFromSavedValues(values.toMutableList().apply { this[0] = "unknown-version" }),
+        )
+        assertNull(
+            registrationStateFromSavedValues(values.toMutableList().apply { this[3] = "not-a-kind" }),
+        )
+        assertNull(
+            registrationStateFromSavedValues(values.toMutableList().apply { this[8] = Int.MAX_VALUE.toString() }),
+        )
+        val duplicateIds =
+            linkedState().copy(
+                items =
+                    listOf(
+                        linkedState().items.single().copy(
+                            ranges =
+                                listOf(
+                                    RegistrationRange(1),
+                                ),
+                        ),
+                    ),
+            )
         assertNull(registrationStateFromSavedValues(duplicateIds.toSavedValues()))
     }
 
@@ -309,7 +376,11 @@ class RegistrationStateTest {
         val current = linkedState()
         val values = current.toSavedValues()
         assertTrue(registrationDraftFitsSavedState(values))
-        val longText = reduceRegistration(current, RegistrationAction.AuthorChanged("가".repeat(70_000))).toSavedValues()
+        val longText =
+            reduceRegistration(
+                current,
+                RegistrationAction.AuthorChanged("가".repeat(70_000)),
+            ).toSavedValues()
         assertFalse(registrationDraftFitsSavedState(longText))
         assertNull(registrationStateFromSavedValues(longText))
         assertFalse(registrationDraftFitsSavedState(List(10_000) { "" }))
@@ -325,7 +396,15 @@ class RegistrationStateTest {
     private fun linkedState() =
         RegistrationUiState(
             title = "수동 작품",
-            items = listOf(RegistrationItem(1, Platform.RIDI, ridiUrl, ranges = listOf(RegistrationRange(2)))),
+            items =
+                listOf(
+                    RegistrationItem(
+                        1,
+                        Platform.RIDI,
+                        ridiUrl,
+                        ranges = listOf(RegistrationRange(2)),
+                    ),
+                ),
         )
 
     private fun rangeState(
@@ -335,7 +414,12 @@ class RegistrationStateTest {
         title = "수동 작품",
         items =
             listOf(
-                RegistrationItem(1, Platform.RIDI, unit = RegistrationUnit.VOLUME, ranges = listOf(RegistrationRange(2, start, end))),
+                RegistrationItem(
+                    1,
+                    Platform.RIDI,
+                    unit = RegistrationUnit.VOLUME,
+                    ranges = listOf(RegistrationRange(2, start, end)),
+                ),
             ),
     )
 }

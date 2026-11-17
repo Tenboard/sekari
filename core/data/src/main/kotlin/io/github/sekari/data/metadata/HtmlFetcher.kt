@@ -120,23 +120,14 @@ class HtmlFetcher internal constructor(
             return HtmlFetchResult.Failure(originalUrl, reason, response.code)
         }
 
-        val httpFailure = when (response.code) {
-            in 200..299 -> null
-            401 -> HtmlFetchFailureReason.AUTHENTICATION_REQUIRED
-            403 -> HtmlFetchFailureReason.ACCESS_DENIED
-            429 -> HtmlFetchFailureReason.RATE_LIMITED
-            else -> HtmlFetchFailureReason.HTTP_ERROR
-        }
+        val httpFailure = httpFailureReason(response.code)
         if (httpFailure != null) return reject(httpFailure)
 
         val body = response.body
         val contentType = body.contentType()
         val isHtml = (contentType?.type == "text" && contentType.subtype == "html") ||
             (contentType?.type == "application" && contentType.subtype == "xhtml+xml")
-        val contentEncoding = response.header("Content-Encoding")
-        if (!isHtml || (contentEncoding != null && !contentEncoding.equals("identity", ignoreCase = true))) {
-            return reject(HtmlFetchFailureReason.NON_HTML_RESPONSE)
-        }
+        if (!isHtml) return reject(HtmlFetchFailureReason.NON_HTML_RESPONSE)
         if (body.contentLength() > MAX_HTML_BYTES) return reject(HtmlFetchFailureReason.RESPONSE_TOO_LARGE)
 
         val output = ByteArrayOutputStream()
@@ -149,6 +140,7 @@ class HtmlFetcher internal constructor(
             if (output.size() + count > MAX_HTML_BYTES) return reject(HtmlFetchFailureReason.RESPONSE_TOO_LARGE)
             output.write(buffer, 0, count)
         }
+        if (output.size() == 0) return reject(HtmlFetchFailureReason.EMPTY_RESPONSE)
         return HtmlFetchResult.Success(
             originalUrl = originalUrl,
             finalUrl = response.request.url.toString(),
@@ -163,7 +155,7 @@ class HtmlFetcher internal constructor(
         httpStatusCode: Int? = null,
     ): HtmlFetchResult.Failure =
         when (error) {
-            is HttpStatusException -> HtmlFetchResult.Failure(originalUrl, HtmlFetchFailureReason.HTTP_ERROR, error.statusCode)
+            is HtmlResponseException -> HtmlFetchResult.Failure(originalUrl, error.reason, error.statusCode)
             is InterruptedIOException -> HtmlFetchResult.Failure(originalUrl, HtmlFetchFailureReason.TIMEOUT, httpStatusCode)
             else -> HtmlFetchResult.Failure(originalUrl, HtmlFetchFailureReason.NETWORK_ERROR, httpStatusCode)
         }

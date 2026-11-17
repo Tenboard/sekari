@@ -103,12 +103,21 @@ class HtmlFetcherTest {
     @Test
     fun xhtmlWithoutADeclaredCharsetDoesNotInventOne() =
         runBlocking {
-            server.enqueue(htmlResponse("<html/>", "application/xhtml+xml"))
+            for (status in listOf(200, 201)) {
+                server.enqueue(
+                    MockResponse
+                        .Builder()
+                        .code(status)
+                        .addHeader("Content-Type", "application/xhtml+xml")
+                        .body("<html/>")
+                        .build(),
+                )
 
-            val result = success(HtmlFetcher(client()).fetch(originalUrl))
+                val result = success(HtmlFetcher(client()).fetch(originalUrl))
 
-            assertArrayEquals("<html/>".toByteArray(), result.body)
-            assertNull(result.charsetName)
+                assertArrayEquals("<html/>".toByteArray(), result.body)
+                assertNull(result.charsetName)
+            }
         }
 
     @Test
@@ -141,7 +150,10 @@ class HtmlFetcherTest {
                 403 to HtmlFetchFailureReason.ACCESS_DENIED,
                 429 to HtmlFetchFailureReason.RATE_LIMITED,
                 404 to HtmlFetchFailureReason.HTTP_ERROR,
-                503 to HtmlFetchFailureReason.HTTP_ERROR,
+                500 to HtmlFetchFailureReason.SERVER_ERROR,
+                502 to HtmlFetchFailureReason.SERVER_ERROR,
+                503 to HtmlFetchFailureReason.SERVER_ERROR,
+                504 to HtmlFetchFailureReason.SERVER_ERROR,
                 421 to HtmlFetchFailureReason.HTTP_ERROR,
                 408 to HtmlFetchFailureReason.HTTP_ERROR,
             )
@@ -171,20 +183,14 @@ class HtmlFetcherTest {
         }
 
     @Test
-    fun missingOrNonHtmlTypesAndUnsupportedContentEncodingCloseTheResponse() =
+    fun missingOrNonHtmlTypesCloseTheResponse() =
         runBlocking {
             val responses = listOf(
                 MockResponse.Builder().body("<html/>").build(),
                 htmlResponse("{}", "application/json"),
                 htmlResponse("<html/>", "text/plain"),
-                MockResponse
-                    .Builder()
-                    .addHeader("Content-Type", "text/html")
-                    .addHeader("Content-Encoding", "br")
-                    .body("unsupported encoding")
-                    .build(),
             )
-            for (response in responses) {
+            for ((index, response) in responses.withIndex()) {
                 val probe = CallProbe()
                 val client = client(probe)
                 server.enqueue(response)
@@ -193,8 +199,182 @@ class HtmlFetcherTest {
                 assertTrue("Expected rejection for headers ${response.headers}", actual is HtmlFetchResult.Failure)
                 val result = failure(actual, HtmlFetchFailureReason.NON_HTML_RESPONSE)
 
+                assertEquals(originalUrl, result.originalUrl)
                 assertEquals(200, result.httpStatusCode)
                 assertSettled(client, probe)
+                assertEquals(index + 1, server.requestCount)
+            }
+        }
+
+    @Test
+    fun unsupportedAndCombinedContentEncodingsAreRejectedBeforeTransparentGzipCanHideThem() =
+        runBlocking {
+            val cases = listOf(
+                listOf("br"),
+                listOf("br", "identity"),
+                listOf("br", "gzip"),
+                listOf("gzip", "gzip"),
+                listOf("gzip", "identity"),
+                listOf("identity", "identity"),
+                listOf("br, gzip"),
+                listOf("gzip, gzip"),
+            )
+            val compressed = gzip("<html>synthetic</html>".toByteArray())
+            for ((index, encodings) in cases.withIndex()) {
+                val probe = CallProbe()
+                val client = client(probe)
+                val response = MockResponse.Builder().addHeader("Content-Type", "text/html")
+                for (encoding in encodings) response.addHeader("Content-Encoding", encoding)
+                server.enqueue(response.body(Buffer().write(compressed)).build())
+
+                val result = failure(
+                    HtmlFetcher(client).fetch(originalUrl),
+                    HtmlFetchFailureReason.UNSUPPORTED_CONTENT_ENCODING,
+                    context = "Content-Encoding headers: $encodings",
+                )
+
+                assertEquals(originalUrl, result.originalUrl)
+                assertEquals(200, result.httpStatusCode)
+                assertSettled(client, probe)
+                assertEquals(encodings.toString(), index + 1, server.requestCount)
+            }
+        }
+
+    @Test
+    fun partialAndEmptyResponsesHaveDistinctFailuresAndReleaseTheirConnections() =
+        runBlocking {
+            val cases = listOf(
+                MockResponse
+                    .Builder()
+                    .code(206)
+                    .addHeader("Content-Type", "text/html")
+                    .addHeader("Content-Range", "bytes 0-5/100")
+                    .body("<html>")
+                    .build() to HtmlFetchFailureReason.HTTP_ERROR,
+                MockResponse.Builder().code(204).build() to HtmlFetchFailureReason.EMPTY_RESPONSE,
+                MockResponse.Builder().code(205).build() to HtmlFetchFailureReason.EMPTY_RESPONSE,
+                htmlResponse("") to HtmlFetchFailureReason.EMPTY_RESPONSE,
+                MockResponse
+                    .Builder()
+                    .addHeader("Content-Type", "text/html")
+                    .chunkedBody(Buffer(), maxChunkSize = 8_192)
+                    .build() to HtmlFetchFailureReason.EMPTY_RESPONSE,
+                MockResponse
+                    .Builder()
+                    .addHeader("Content-Type", "text/html")
+                    .addHeader("Content-Encoding", "gzip")
+                    .body(Buffer().write(gzip(byteArrayOf())))
+                    .build() to HtmlFetchFailureReason.EMPTY_RESPONSE,
+                MockResponse
+                    .Builder()
+                    .code(201)
+                    .addHeader("Content-Type", "text/html")
+                    .body("")
+                    .build() to HtmlFetchFailureReason.EMPTY_RESPONSE,
+            )
+            for ((index, case) in cases.withIndex()) {
+                val (response, reason) = case
+                val probe = CallProbe()
+                val client = client(probe)
+                server.enqueue(response)
+
+                val result = failure(
+                    HtmlFetcher(client).fetch(originalUrl),
+                    reason,
+                    context = "Response $index: HTTP ${response.code}, ${response.headers}",
+                )
+
+                assertEquals(originalUrl, result.originalUrl)
+                assertEquals(response.code, result.httpStatusCode)
+                assertSettled(client, probe)
+                assertEquals(index + 1, server.requestCount)
+            }
+        }
+
+    @Test
+    fun redirectAndErrorStatusesTakePriorityOverTheirUnsupportedOrMalformedEncodedBodies() =
+        runBlocking {
+            val cases = listOf(
+                401 to HtmlFetchFailureReason.AUTHENTICATION_REQUIRED,
+                403 to HtmlFetchFailureReason.ACCESS_DENIED,
+                429 to HtmlFetchFailureReason.RATE_LIMITED,
+                500 to HtmlFetchFailureReason.SERVER_ERROR,
+                502 to HtmlFetchFailureReason.SERVER_ERROR,
+                503 to HtmlFetchFailureReason.SERVER_ERROR,
+                504 to HtmlFetchFailureReason.SERVER_ERROR,
+            )
+            var expectedRequests = 0
+            for ((status, reason) in cases) {
+                for (encoding in listOf("gzip", "br")) {
+                    val probes = CopyOnWriteArrayList<CallProbe>()
+                    val client = client { eventListenerFactory { CallProbe().also(probes::add) } }
+                    server.enqueue(
+                        MockResponse
+                            .Builder()
+                            .code(302)
+                            .addHeader("Location", "https://series.naver.com/comic/detail.series?productNo=1")
+                            .addHeader("Content-Encoding", encoding)
+                            .body("not a valid encoded body")
+                            .build(),
+                    )
+                    server.enqueue(
+                        MockResponse
+                            .Builder()
+                            .code(status)
+                            .addHeader("Content-Type", "text/html")
+                            .addHeader("Content-Encoding", encoding)
+                            .addHeader("Retry-After", "0")
+                            .body("not a valid encoded body")
+                            .build(),
+                    )
+
+                    val result = failure(
+                        HtmlFetcher(client).fetch(originalUrl),
+                        reason,
+                        context = "HTTP $status with Content-Encoding: $encoding",
+                    )
+
+                    assertEquals(originalUrl, result.originalUrl)
+                    assertEquals(status, result.httpStatusCode)
+                    assertEquals(2, probes.size)
+                    for (probe in probes) {
+                        assertTrue(probe.finished.await(3, TimeUnit.SECONDS))
+                        assertTrue(probe.released.await(3, TimeUnit.SECONDS))
+                    }
+                    repeat(2) { assertNotNull(server.takeRequest(3, TimeUnit.SECONDS)) }
+                    expectedRequests += 2
+                    assertEquals("HTTP $status with $encoding must not retry", expectedRequests, server.requestCount)
+                }
+            }
+        }
+
+    @Test
+    fun successfulHttpLoginHomeAndCaptchaPagesRemainRawHtmlForTheLaterParser() =
+        runBlocking {
+            val pages = listOf(
+                "<html><title>Login</title><form><input type='password'></form></html>",
+                "<html><title>Home</title><main>Welcome to the platform</main></html>",
+                "<html><title>CAPTCHA</title><p>Verify that you are human</p></html>",
+            )
+            for ((index, page) in pages.withIndex()) {
+                val probe = CallProbe()
+                val client = client(probe)
+                server.enqueue(
+                    MockResponse
+                        .Builder()
+                        .addHeader("Content-Type", "text/html")
+                        .apply { if (index == 1) addHeader("Content-Encoding", "identity") }
+                        .body(page)
+                        .build(),
+                )
+
+                val result = success(HtmlFetcher(client).fetch(originalUrl))
+
+                assertEquals(originalUrl, result.originalUrl)
+                assertEquals(originalUrl, result.finalUrl)
+                assertArrayEquals(page.toByteArray(), result.body)
+                assertSettled(client, probe)
+                assertEquals(index + 1, server.requestCount)
             }
         }
 

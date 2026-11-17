@@ -1,6 +1,8 @@
 package io.github.sekari.data.metadata
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -11,6 +13,7 @@ import mockwebserver3.MockWebServer
 import mockwebserver3.SocketEffect
 import okhttp3.Call
 import okhttp3.Connection
+import okhttp3.Dispatcher
 import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -34,7 +37,9 @@ import java.net.UnknownHostException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPOutputStream
+import javax.net.ssl.SSLHandshakeException
 
 // 응답은 합성 자료이며 모든 HTTP 요청은 로컬 MockWebServer로만 전달합니다.
 class HtmlFetcherTest {
@@ -136,6 +141,50 @@ class HtmlFetcherTest {
                 assertNull(result.httpStatusCode)
             }
             assertNull(probe.call)
+            assertEquals(0, server.requestCount)
+        }
+
+    @Test
+    fun dnsFailureEndsWithoutAnHttpStatusOrRetry() =
+        runBlocking {
+            val probe = CallProbe()
+            val lookups = AtomicInteger()
+            val client = client(probe) {
+                dns {
+                    lookups.incrementAndGet()
+                    throw UnknownHostException("Synthetic DNS failure")
+                }
+            }
+
+            val result = failure(HtmlFetcher(client).fetch(originalUrl), HtmlFetchFailureReason.NETWORK_ERROR)
+
+            assertEquals(originalUrl, result.originalUrl)
+            assertNull(result.httpStatusCode)
+            assertCallFinished(client, probe)
+            assertTrue(probe.failure is UnknownHostException)
+            assertEquals(1, lookups.get())
+            assertEquals(0, server.requestCount)
+        }
+
+    @Test
+    fun untrustedServerCertificateEndsWithoutAnHttpStatusOrRetry() =
+        runBlocking {
+            val probe = CallProbe()
+            val unrelatedTrust = HandshakeCertificates
+                .Builder()
+                .addTrustedCertificate(HeldCertificate.Builder().build().certificate)
+                .build()
+            val client = client(probe) {
+                sslSocketFactory(unrelatedTrust.sslSocketFactory(), unrelatedTrust.trustManager)
+            }
+
+            val result = failure(HtmlFetcher(client).fetch(originalUrl), HtmlFetchFailureReason.NETWORK_ERROR)
+
+            assertEquals(originalUrl, result.originalUrl)
+            assertNull(result.httpStatusCode)
+            assertCallFinished(client, probe)
+            assertTrue("Expected a certificate handshake failure, received ${probe.failure}", probe.failure is SSLHandshakeException)
+            assertEquals(1, probe.secureConnectStarts.get())
             assertEquals(0, server.requestCount)
         }
 
@@ -379,6 +428,33 @@ class HtmlFetcherTest {
         }
 
     @Test
+    fun oversizedContentLengthIsRejectedWithoutWaitingForTheStalledBody() =
+        runBlocking {
+            val probe = CallProbe()
+            val client = client(probe)
+            server.enqueue(
+                MockResponse
+                    .Builder()
+                    .addHeader("Content-Type", "text/html")
+                    .body("unread")
+                    .setHeader("Content-Length", MAX_HTML_BYTES.toLong() + 1)
+                    .onResponseBody(SocketEffect.Stall)
+                    .build(),
+            )
+
+            val result = failure(
+                HtmlFetcher(client, timeoutMillis = 1_000).fetch(originalUrl),
+                HtmlFetchFailureReason.RESPONSE_TOO_LARGE,
+            )
+
+            assertEquals(originalUrl, result.originalUrl)
+            assertEquals(200, result.httpStatusCode)
+            assertTrue(checkNotNull(probe.call).isCanceled())
+            assertSettled(client, probe)
+            assertEquals(1, server.requestCount)
+        }
+
+    @Test
     fun chunkedBodiesAcceptTheExactByteLimitAndRejectOneExtraByte() =
         runBlocking {
             for (size in listOf(MAX_HTML_BYTES, MAX_HTML_BYTES + 1)) {
@@ -496,6 +572,57 @@ class HtmlFetcherTest {
             assertTrue(probe.bodyStarted.await(3, TimeUnit.SECONDS))
             assertTrue(checkNotNull(probe.call).isCanceled())
             assertSettled(client, probe)
+        }
+
+    @Test
+    fun queuedRequestTimesOutAndIsNeverSentWhenTheDispatcherResumes() =
+        runBlocking {
+            val probes = CopyOnWriteArrayList<CallProbe>()
+            val dispatcher = Dispatcher().apply {
+                maxRequests = 1
+                maxRequestsPerHost = 1
+            }
+            val client = client {
+                dispatcher(dispatcher)
+                eventListenerFactory { CallProbe().also(probes::add) }
+            }
+            val idle = CountDownLatch(1)
+            dispatcher.idleCallback = Runnable {
+                if (dispatcher.runningCallsCount() == 0 && dispatcher.queuedCallsCount() == 0) idle.countDown()
+            }
+            server.enqueue(stalledResponse(duringBody = true))
+            val blocker = async(Dispatchers.Default) { HtmlFetcher(client).fetch(originalUrl) }
+            var queuedJob: Job? = null
+            try {
+                assertNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+                assertTrue(probes.single().bodyStarted.await(3, TimeUnit.SECONDS))
+                val queuedUrl = "https://ridibooks.com/books/queued"
+                val pending = async(start = CoroutineStart.UNDISPATCHED) {
+                    HtmlFetcher(client, timeoutMillis = 500).fetch(queuedUrl)
+                }
+                queuedJob = pending
+                assertEquals(2, probes.size)
+                assertTrue(probes[1].queueStarted.await(3, TimeUnit.SECONDS))
+                assertEquals(1, dispatcher.queuedCallsCount())
+
+                val result = failure(withTimeout(3_000) { pending.await() }, HtmlFetchFailureReason.TIMEOUT)
+
+                assertEquals(queuedUrl, result.originalUrl)
+                assertNull(result.httpStatusCode)
+                assertTrue(checkNotNull(probes[1].call).isCanceled())
+                assertEquals(1, server.requestCount)
+            } finally {
+                queuedJob?.cancel()
+                blocker.cancelAndJoin()
+            }
+
+            assertTrue(probes[1].queueEnded.await(3, TimeUnit.SECONDS))
+            for (probe in probes) assertTrue(probe.finished.await(3, TimeUnit.SECONDS))
+            assertTrue(probes[0].released.await(3, TimeUnit.SECONDS))
+            assertTrue(idle.await(3, TimeUnit.SECONDS))
+            assertEquals(0, dispatcher.runningCallsCount())
+            assertEquals(0, dispatcher.queuedCallsCount())
+            assertEquals(1, server.requestCount)
         }
 
     @Test
@@ -868,8 +995,15 @@ class HtmlFetcherTest {
         client: OkHttpClient,
         probe: CallProbe,
     ) {
-        assertTrue("HTTP call did not finish", probe.finished.await(3, TimeUnit.SECONDS))
+        assertCallFinished(client, probe)
         assertTrue("HTTP connection was not released", probe.released.await(3, TimeUnit.SECONDS))
+    }
+
+    private fun assertCallFinished(
+        client: OkHttpClient,
+        probe: CallProbe,
+    ) {
+        assertTrue("HTTP call did not finish", probe.finished.await(3, TimeUnit.SECONDS))
         assertTrue("HTTP callback did not finish", probe.idle.await(3, TimeUnit.SECONDS))
         assertEquals(0, client.dispatcher.runningCallsCount())
         assertEquals(0, client.dispatcher.queuedCallsCount())
@@ -884,6 +1018,12 @@ class HtmlFetcherTest {
     private class CallProbe : EventListener() {
         @Volatile
         var call: Call? = null
+
+        @Volatile
+        var failure: IOException? = null
+        val secureConnectStarts = AtomicInteger()
+        val queueStarted = CountDownLatch(1)
+        val queueEnded = CountDownLatch(1)
         val bodyStarted = CountDownLatch(1)
         val cancelled = CountDownLatch(1)
         val released = CountDownLatch(1)
@@ -892,6 +1032,24 @@ class HtmlFetcherTest {
 
         override fun callStart(call: Call) {
             this.call = call
+        }
+
+        override fun dispatcherQueueStart(
+            call: Call,
+            dispatcher: Dispatcher,
+        ) {
+            queueStarted.countDown()
+        }
+
+        override fun dispatcherQueueEnd(
+            call: Call,
+            dispatcher: Dispatcher,
+        ) {
+            queueEnded.countDown()
+        }
+
+        override fun secureConnectStart(call: Call) {
+            secureConnectStarts.incrementAndGet()
         }
 
         override fun responseBodyStart(call: Call) {
@@ -917,6 +1075,7 @@ class HtmlFetcherTest {
             call: Call,
             ioe: IOException,
         ) {
+            failure = ioe
             finished.countDown()
         }
     }

@@ -21,7 +21,6 @@ data class ParsedShare(
     val urlPlatform: Platform = Platform.UNKNOWN,
     val sharedPlatformHint: Platform = Platform.UNKNOWN,
     val candidates: WorkMetadata = WorkMetadata(),
-    // This permits attempting a lookup; it does not confirm a work detail page.
     val canFetchMetadata: Boolean = false,
     val error: ShareInputError? = null,
 )

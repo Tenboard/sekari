@@ -19,7 +19,6 @@ data class WorkMetadata(
     val contentId: MetadataCandidate? = null,
 )
 
-// Constructed only after resolving and validating a public work detail page.
 data class WorkMetadataResult(
     val originalUrl: String,
     val finalUrl: String,

@@ -1,6 +1,7 @@
 package io.github.sekari.data.share
 
 import io.github.sekari.data.metadata.MetadataCandidate
+import io.github.sekari.data.metadata.MetadataUrlPolicy
 import io.github.sekari.data.metadata.WorkMetadata
 import io.github.sekari.data.model.ParsedShare
 import io.github.sekari.data.model.Platform
@@ -8,8 +9,7 @@ import io.github.sekari.data.model.ShareInputError
 import io.github.sekari.data.model.ValueSource
 import io.github.sekari.data.validation.MAX_SHARE_LENGTH
 import io.github.sekari.data.validation.WebUrl
-import java.net.URI
-import java.util.Locale
+import io.github.sekari.data.validation.platformFromHost
 
 private val urlPattern = Regex("https?://[^\\s\\p{Z}<>\"\\p{Cntrl}]*", RegexOption.IGNORE_CASE)
 private val seriesSource = Regex("출처\\s*:\\s*시리즈")
@@ -31,10 +31,9 @@ fun parseShareInput(rawText: String): ParsedShare {
     if (urls.isEmpty()) return ParsedShare(rawText, error = ShareInputError.MISSING_URL)
     if (urls.size > 1) return ParsedShare(rawText, error = ShareInputError.MULTIPLE_URLS)
     val originalUrl = urls.single()
-    if (!WebUrl.isValid(originalUrl)) return ParsedShare(rawText, error = ShareInputError.INVALID_URL)
+    val uri = WebUrl.parseOrNull(originalUrl) ?: return ParsedShare(rawText, error = ShareInputError.INVALID_URL)
 
-    val host = URI(originalUrl).host.lowercase(Locale.ROOT)
-    val urlPlatform = platformFromHost(host)
+    val urlPlatform = platformFromHost(uri.host)
     val textWithoutUrl = urlPattern.replace(rawText, "")
     val sharedCandidates = parseSharedTextCandidates(textWithoutUrl, urlPlatform)
 
@@ -44,17 +43,9 @@ fun parseShareInput(rawText: String): ParsedShare {
         urlPlatform = urlPlatform,
         sharedPlatformHint = platformHintFromText(textWithoutUrl),
         candidates = sharedCandidates,
-        canFetchMetadata = urlPlatform != Platform.UNKNOWN || host == "naver.me",
+        canFetchMetadata = MetadataUrlPolicy.validate(originalUrl) == null,
     )
 }
-
-private fun platformFromHost(host: String): Platform =
-    when (host) {
-        "link.ridi.com", "ridibooks.com", "www.ridibooks.com" -> Platform.RIDI
-        "series.naver.com", "m.series.naver.com" -> Platform.NAVER_SERIES
-        "link-page.kakao.com", "page.kakao.com" -> Platform.KAKAO_PAGE
-        else -> Platform.UNKNOWN
-    }
 
 private fun platformHintFromText(textWithoutUrl: String): Platform {
     val platformHints = buildSet {

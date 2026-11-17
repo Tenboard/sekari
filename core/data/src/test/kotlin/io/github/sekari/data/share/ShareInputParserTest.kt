@@ -132,6 +132,25 @@ class ShareInputParserTest {
     }
 
     @Test
+    fun validNonDefaultPortLinksKeepTheirOriginalUrlAndPlatformForManualInput() {
+        val cases = listOf(
+            "https://LiNk.RiDi.CoM:8443/m2btumd?keep=a%2Fb+Z#Part" to Platform.RIDI,
+            "http://series.naver.com:443/book" to Platform.NAVER_SERIES,
+            "https://page.kakao.com:80/content?series_id=52742170" to Platform.KAKAO_PAGE,
+            "https://NAVER.ME:8080/5FERtD2Z" to Platform.UNKNOWN,
+        )
+        for ((url, platform) in cases) {
+            val parsed = parseShareInput(url)
+            assertEquals(url, parsed.rawText)
+            assertEquals(url, parsed.originalUrl)
+            assertEquals(platform, parsed.urlPlatform)
+            assertEquals(WorkMetadata(), parsed.candidates)
+            assertNull(parsed.error)
+            assertFalse(parsed.canFetchMetadata)
+        }
+    }
+
+    @Test
     fun unsupportedHostsRemainManualLinksEvenWhenTheTextClaimsASupportedPlatform() {
         val urls = listOf(
             "https://example.com/book?series_id=52742170#keep",

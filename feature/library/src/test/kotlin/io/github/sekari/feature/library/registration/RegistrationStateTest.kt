@@ -1,6 +1,7 @@
 package io.github.sekari.feature.library.registration
 
 import io.github.sekari.data.model.Platform
+import io.github.sekari.data.validation.MAX_SHARE_LENGTH
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -16,6 +17,8 @@ class RegistrationStateTest {
 
     @Test
     fun shareInputsKeepExactUrlsWithoutGuessingShortLinkPlatformsOrTitles() {
+        assertEquals(RegistrationLinkInfo(), parseRegistrationLink(" \n "))
+        assertNotNull(parseRegistrationLink(" ".repeat(MAX_SHARE_LENGTH + 1)).error)
         val cases =
             listOf(
                 "마남 이치\n출처 : 시리즈\n$naverUrl" to naverUrl,
@@ -59,12 +62,50 @@ class RegistrationStateTest {
         assertEquals(Platform.UNKNOWN, unlisted.detectedPlatform)
         val manual = linkedState().copy(items = listOf(linkedState().items.single().copy(rawLink = unlisted.url!!)))
         assertTrue(manual.validation.isValid)
+        assertEquals(manual, reduceRegistration(manual, RegistrationAction.MetadataStarted(1, 10)))
         val mismatch = linkedState().copy(items = listOf(linkedState().items.single().copy(rawLink = kakaoUrl)))
         assertNotNull(
             mismatch.validation.items
                 .getValue(1)
                 .linkError,
         )
+    }
+
+    @Test
+    fun seriesSharedHintDoesNotBecomeAConfirmedPlatformOrMismatch() {
+        val shared = "마남 이치\n출처 : 시리즈\n$naverUrl"
+        val state = reduceRegistration(linkedState(), RegistrationAction.LinkChanged(1, shared))
+
+        assertEquals(Platform.UNKNOWN, parseRegistrationLink(shared).detectedPlatform)
+        assertEquals(naverUrl, parseRegistrationLink(shared).url)
+        assertEquals(Platform.RIDI, state.items.single().platform)
+        assertNull(
+            state.validation.items
+                .getValue(1)
+                .linkError,
+        )
+        assertEquals(shared, state.items.single().rawLink)
+    }
+
+    @Test
+    fun sharedCandidatesAndContentIdsDoNotOverwriteManualDraftValues() {
+        var initial = reduceRegistration(rangeState("1", "3"), RegistrationAction.TitleChanged("직접 수정한 제목"))
+        initial = reduceRegistration(initial, RegistrationAction.AuthorChanged(""))
+        initial = reduceRegistration(initial, RegistrationAction.PlatformChanged(1, Platform.KAKAO_PAGE))
+        val originalUrl = "$kakaoUrl&return=%2Fcontent%3Ftab%3D1#keep"
+        val shared = "$originalUrl [카카오페이지] 늑대와 향신료 | ISUNA HASEKURA,KEITO KOUME"
+
+        val changed = reduceRegistration(initial, RegistrationAction.LinkChanged(1, shared))
+
+        assertEquals(originalUrl, parseRegistrationLink(shared).url)
+        assertEquals(shared, changed.items.single().rawLink)
+        assertEquals(initial.title, changed.title)
+        assertEquals("", changed.author)
+        assertTrue(changed.titleEdited)
+        assertTrue(changed.authorEdited)
+        assertEquals(initial.items.single().ranges, changed.items.single().ranges)
+        assertEquals(RegistrationUnit.VOLUME, changed.items.single().unit)
+        assertTrue(changed.validation.isValid)
     }
 
     @Test

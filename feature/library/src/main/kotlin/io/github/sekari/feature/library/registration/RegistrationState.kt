@@ -1,10 +1,9 @@
 package io.github.sekari.feature.library.registration
 
 import io.github.sekari.data.model.Platform
+import io.github.sekari.data.model.ShareInputError
+import io.github.sekari.data.share.parseShareInput
 import io.github.sekari.data.validation.MAX_SHARE_LENGTH
-import io.github.sekari.data.validation.WebUrl
-import java.net.URI
-import java.util.Locale
 
 internal enum class RegistrationKind(
     val label: String,
@@ -83,25 +82,20 @@ internal data class RegistrationLinkInfo(
     val error: String? = null,
 )
 
-private val registrationUrlPattern = Regex("https?://[^\\s<>\"\\p{Cntrl}]+", RegexOption.IGNORE_CASE)
-
 internal fun parseRegistrationLink(rawLink: String): RegistrationLinkInfo {
-    if (rawLink.isBlank()) return RegistrationLinkInfo()
-    if (rawLink.length > MAX_SHARE_LENGTH) return RegistrationLinkInfo(error = "링크 또는 공유 내용은 ${MAX_SHARE_LENGTH}자 이내로 입력해 주세요.")
-    if (rawLink.any { it.isISOControl() && it !in "\r\n\t" }) return RegistrationLinkInfo(error = "올바른 http 또는 https 링크를 입력해 주세요.")
-    val matches = registrationUrlPattern.findAll(rawLink).take(2).toList()
-    if (matches.size != 1) return RegistrationLinkInfo(error = "http 또는 https 링크 하나를 입력해 주세요.")
-    val url = matches.single().value
-    if (!WebUrl.isValid(url)) return RegistrationLinkInfo(error = "올바른 http 또는 https 링크를 입력해 주세요.")
-    val host = URI(url).host.lowercase(Locale.ROOT)
-    val platform =
-        when (host) {
-            "link.ridi.com", "ridibooks.com", "www.ridibooks.com" -> Platform.RIDI
-            "series.naver.com", "m.series.naver.com" -> Platform.NAVER_SERIES
-            "link-page.kakao.com", "page.kakao.com" -> Platform.KAKAO_PAGE
-            else -> Platform.UNKNOWN
-        }
-    return RegistrationLinkInfo(url, platform, platform != Platform.UNKNOWN || host == "naver.me")
+    val parsed = parseShareInput(rawLink)
+    return RegistrationLinkInfo(
+        url = parsed.originalUrl,
+        detectedPlatform = parsed.urlPlatform,
+        supported = parsed.canFetchMetadata,
+        error =
+            when (parsed.error) {
+                ShareInputError.INPUT_TOO_LONG -> "링크 또는 공유 내용은 ${MAX_SHARE_LENGTH}자 이내로 입력해 주세요."
+                ShareInputError.MISSING_URL, ShareInputError.MULTIPLE_URLS -> "http 또는 https 링크 하나를 입력해 주세요."
+                ShareInputError.INVALID_URL -> "올바른 http 또는 https 링크를 입력해 주세요."
+                null -> null
+            },
+    )
 }
 
 internal data class RegistrationItemErrors(

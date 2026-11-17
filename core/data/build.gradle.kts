@@ -18,6 +18,7 @@ dependencies {
     implementation(libs.androidx.exifinterface)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp.client)
+    implementation(libs.jsoup)
 
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)

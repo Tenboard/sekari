@@ -92,6 +92,10 @@ class HtmlFetcherTest {
             assertEquals("ISO-8859-1", result.charsetName)
             assertEquals(sharedUrl, result.originalUrl)
             assertEquals(originalUrl, result.finalUrl)
+            val document = (HtmlDocumentParser().parse(result) as HtmlDocumentResult.Success).document
+            assertEquals("café", document.body().text())
+            assertEquals(originalUrl, document.location())
+            assertArrayEquals(bytes, result.body)
             val request = checkNotNull(server.takeRequest(3, TimeUnit.SECONDS))
             assertEquals("GET", request.method)
             assertEquals("/books/1?keep=a%2Fb+Z&empty=", request.target)

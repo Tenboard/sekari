@@ -17,8 +17,9 @@ fun SettingsRoute(
     // Keep pending settings writes alive when this navigation entry is removed.
     val model: SettingsViewModel = viewModel(viewModelStoreOwner = activityOwner)
     val mode by model.theme.collectAsStateWithLifecycle()
-    LaunchedEffect(key1 = model.message) {
-        model.message?.let {
+    val message by model.message.collectAsStateWithLifecycle()
+    LaunchedEffect(key1 = message) {
+        message?.let {
             onMessage(it)
             model.clearMessage()
         }

@@ -44,6 +44,7 @@ fun LibraryApp(
     onTheme: @Composable (Boolean) -> Unit,
 ) {
     val mode by appModel.theme.collectAsStateWithLifecycle()
+    val message by appModel.message.collectAsStateWithLifecycle()
     val dark =
         when (mode) {
             ThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -52,8 +53,8 @@ fun LibraryApp(
         }
     onTheme(dark)
     val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(key1 = appModel.message) {
-        appModel.message?.let {
+    LaunchedEffect(key1 = message) {
+        message?.let {
             snackbar.showSnackbar(it)
             appModel.clearMessage()
         }

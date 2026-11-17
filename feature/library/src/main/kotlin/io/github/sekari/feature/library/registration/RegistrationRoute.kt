@@ -6,7 +6,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
 fun RegistrationRoute(
@@ -15,23 +17,29 @@ fun RegistrationRoute(
     onClose: () -> Unit,
 ) {
     val model: RegistrationViewModel = hiltViewModel()
-    LaunchedEffect(key1 = model.message) {
-        model.message?.let {
+    val state by model.state.collectAsStateWithLifecycle()
+    val coverFile by model.coverFile.collectAsStateWithLifecycle()
+    val coverLoading by model.coverLoading.collectAsStateWithLifecycle()
+    val closing by model.closing.collectAsStateWithLifecycle()
+    val closed by model.closed.collectAsStateWithLifecycle()
+    val message by model.message.collectAsStateWithLifecycle()
+    LaunchedEffect(key1 = message) {
+        message?.let {
             onMessage(it)
             model.clearMessage()
         }
     }
-    LaunchedEffect(key1 = model.closed) {
-        if (model.closed) onClose()
+    LaunchedEffect(key1 = closed) {
+        if (closed) onClose()
     }
     val picker =
         rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocument()) { uri ->
             uri?.let(model::selectCover)
         }
     RegistrationScreen(
-        state = model.state,
-        coverFile = model.coverFile,
-        coverLoading = model.coverLoading || model.closing,
+        state = state,
+        coverFile = coverFile,
+        coverLoading = coverLoading || closing,
         snackbar = snackbar,
         onPickCover = {
             try {

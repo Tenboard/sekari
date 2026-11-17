@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">link.ridi.com</domain>
+        <domain includeSubdomains="false">ridibooks.com</domain>
+        <domain includeSubdomains="false">www.ridibooks.com</domain>
+        <domain includeSubdomains="false">series.naver.com</domain>
+        <domain includeSubdomains="false">m.series.naver.com</domain>
+        <domain includeSubdomains="false">link-page.kakao.com</domain>
+        <domain includeSubdomains="false">page.kakao.com</domain>
+        <domain includeSubdomains="false">naver.me</domain>
+    </domain-config>
+</network-security-config>

@@ -1,0 +1,482 @@
+package io.github.sekari.data.metadata
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.SocketEffect
+import okhttp3.Call
+import okhttp3.Connection
+import okhttp3.EventListener
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
+import okio.Buffer
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.InetAddress
+import java.net.Proxy
+import java.net.UnknownHostException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPOutputStream
+
+// 응답은 합성 자료이며 모든 HTTP 요청은 로컬 MockWebServer로만 전달합니다.
+class HtmlFetcherTest {
+    private val server = MockWebServer()
+    private val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+    private val serverCertificates = HandshakeCertificates.Builder().heldCertificate(certificate).build()
+    private val clientCertificates = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
+    private val clients = mutableListOf<OkHttpClient>()
+    private val originalUrl = "https://ridibooks.com/books/1?keep=a%2Fb+Z&empty=#fragment"
+
+    @Before
+    fun startServer() {
+        server.useHttps(serverCertificates.sslSocketFactory())
+        server.protocols = listOf(Protocol.HTTP_1_1)
+        server.start(InetAddress.getByAddress("localhost", byteArrayOf(127, 0, 0, 1)), 0)
+    }
+
+    @After
+    fun closeResources() {
+        try {
+            for (client in clients) {
+                client.dispatcher.cancelAll()
+                client.connectionPool.evictAll()
+                client.dispatcher.executorService.shutdownNow()
+                client.cache?.close()
+            }
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun htmlSuccessKeepsUndecodedBytesDeclaredCharsetAndOriginalUrl() =
+        runBlocking {
+            val sharedUrl = "HTTPS://RiDiBooks.com:443/a/../books/1?keep=a%2Fb+Z&empty=#fragment"
+            val probe = CallProbe()
+            val client = client(probe)
+            val bytes = "<html><p>café</p></html>".toByteArray(Charsets.ISO_8859_1)
+            server.enqueue(
+                MockResponse
+                    .Builder()
+                    .addHeader("Content-Type", "text/html; charset=ISO-8859-1")
+                    .body(Buffer().write(bytes))
+                    .build(),
+            )
+
+            val result = success(HtmlFetcher(client).fetch(sharedUrl))
+
+            assertArrayEquals(bytes, result.body)
+            assertEquals("ISO-8859-1", result.charsetName)
+            assertEquals(sharedUrl, result.originalUrl)
+            assertEquals(originalUrl, result.finalUrl)
+            val request = checkNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+            assertEquals("GET", request.method)
+            assertEquals("/books/1?keep=a%2Fb+Z&empty=", request.target)
+            assertEquals("text/html, application/xhtml+xml", request.headers["Accept"])
+            assertEquals(5_000, client.connectTimeoutMillis)
+            assertEquals(10_000, client.readTimeoutMillis)
+            assertEquals(15_000, client.callTimeoutMillis)
+            assertFalse(client.followRedirects)
+            assertFalse(client.followSslRedirects)
+            assertFalse(client.retryOnConnectionFailure)
+            assertSettled(client, probe)
+        }
+
+    @Test
+    fun xhtmlWithoutADeclaredCharsetDoesNotInventOne() =
+        runBlocking {
+            server.enqueue(htmlResponse("<html/>", "application/xhtml+xml"))
+
+            val result = success(HtmlFetcher(client()).fetch(originalUrl))
+
+            assertArrayEquals("<html/>".toByteArray(), result.body)
+            assertNull(result.charsetName)
+        }
+
+    @Test
+    fun rejectedUrlsNeverCreateAnHttpCall() =
+        runBlocking {
+            val probe = CallProbe()
+            val fetcher = HtmlFetcher(client(probe), timeoutMillis = 1_000)
+            val cases = listOf(
+                "https://user@ridibooks.com/books/1" to HtmlFetchFailureReason.INVALID_URL,
+                "https://example.com/book" to HtmlFetchFailureReason.UNSUPPORTED_URL,
+                "https://ridibooks.com:8443/books/1" to HtmlFetchFailureReason.UNSUPPORTED_URL,
+            )
+            for ((url, reason) in cases) {
+                val result = failure(fetcher.fetch(url), reason)
+                assertEquals(url, result.originalUrl)
+                assertNull(result.httpStatusCode)
+            }
+            assertNull(probe.call)
+            assertEquals(0, server.requestCount)
+        }
+
+    @Test
+    fun redirectsAndHttpFailuresStopAfterOneRequestIncludingRetryAfterZero() =
+        runBlocking {
+            val cases = listOf(
+                302 to HtmlFetchFailureReason.REDIRECT_FAILED,
+                307 to HtmlFetchFailureReason.REDIRECT_FAILED,
+                401 to HtmlFetchFailureReason.AUTHENTICATION_REQUIRED,
+                403 to HtmlFetchFailureReason.ACCESS_DENIED,
+                429 to HtmlFetchFailureReason.RATE_LIMITED,
+                404 to HtmlFetchFailureReason.HTTP_ERROR,
+                503 to HtmlFetchFailureReason.HTTP_ERROR,
+                421 to HtmlFetchFailureReason.HTTP_ERROR,
+                408 to HtmlFetchFailureReason.HTTP_ERROR,
+            )
+            for ((index, case) in cases.withIndex()) {
+                val (status, reason) = case
+                val probe = CallProbe()
+                val client = client(probe)
+                server.enqueue(
+                    MockResponse
+                        .Builder()
+                        .code(status)
+                        .addHeader("Content-Type", "text/html")
+                        .addHeader("Location", server.url("/must-not-follow"))
+                        .addHeader("Retry-After", "0")
+                        .body("<html>unavailable</html>")
+                        .build(),
+                )
+
+                val result = failure(HtmlFetcher(client, timeoutMillis = 2_000).fetch(originalUrl), reason)
+
+                assertEquals(originalUrl, result.originalUrl)
+                assertEquals(status, result.httpStatusCode)
+                assertSettled(client, probe)
+                assertNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+                assertEquals("HTTP $status must not trigger another request", index + 1, server.requestCount)
+            }
+        }
+
+    @Test
+    fun missingOrNonHtmlTypesAndUnsupportedContentEncodingCloseTheResponse() =
+        runBlocking {
+            val responses = listOf(
+                MockResponse.Builder().body("<html/>").build(),
+                htmlResponse("{}", "application/json"),
+                htmlResponse("<html/>", "text/plain"),
+                MockResponse
+                    .Builder()
+                    .addHeader("Content-Type", "text/html")
+                    .addHeader("Content-Encoding", "br")
+                    .body("unsupported encoding")
+                    .build(),
+            )
+            for (response in responses) {
+                val probe = CallProbe()
+                val client = client(probe)
+                server.enqueue(response)
+
+                val actual = HtmlFetcher(client).fetch(originalUrl)
+                assertTrue("Expected rejection for headers ${response.headers}", actual is HtmlFetchResult.Failure)
+                val result = failure(actual, HtmlFetchFailureReason.NON_HTML_RESPONSE)
+
+                assertEquals(200, result.httpStatusCode)
+                assertSettled(client, probe)
+            }
+        }
+
+    @Test
+    fun chunkedBodiesAcceptTheExactByteLimitAndRejectOneExtraByte() =
+        runBlocking {
+            for (size in listOf(MAX_HTML_BYTES, MAX_HTML_BYTES + 1)) {
+                val bytes = ByteArray(size) { 'a'.code.toByte() }
+                val probe = CallProbe()
+                val client = client(probe)
+                server.enqueue(
+                    MockResponse
+                        .Builder()
+                        .addHeader("Content-Type", "text/html")
+                        .chunkedBody(Buffer().write(bytes), maxChunkSize = 8_192)
+                        .build(),
+                )
+
+                val result = HtmlFetcher(client).fetch(originalUrl)
+
+                if (size == MAX_HTML_BYTES) {
+                    assertArrayEquals(bytes, success(result).body)
+                } else {
+                    failure(result, HtmlFetchFailureReason.RESPONSE_TOO_LARGE)
+                }
+                assertSettled(client, probe)
+            }
+        }
+
+    @Test
+    fun gzipIsDecodedAndLimitedByExpandedBytesRatherThanContentLength() =
+        runBlocking {
+            for (size in listOf(128, MAX_HTML_BYTES + 1)) {
+                val bytes = ByteArray(size) { 'a'.code.toByte() }
+                val compressed = gzip(bytes)
+                assertTrue(compressed.size < MAX_HTML_BYTES)
+                val probe = CallProbe()
+                val client = client(probe)
+                server.enqueue(
+                    MockResponse
+                        .Builder()
+                        .addHeader("Content-Type", "text/html")
+                        .addHeader("Content-Encoding", "gzip")
+                        .body(Buffer().write(compressed))
+                        .build(),
+                )
+
+                val result = HtmlFetcher(client).fetch(originalUrl)
+
+                if (size <= MAX_HTML_BYTES) {
+                    assertArrayEquals(bytes, success(result).body)
+                } else {
+                    failure(result, HtmlFetchFailureReason.RESPONSE_TOO_LARGE)
+                }
+                assertSettled(client, probe)
+            }
+        }
+
+    @Test
+    fun malformedGzipAndMidBodyDisconnectAreNetworkFailuresWithoutRetry() =
+        runBlocking {
+            val responses = listOf(
+                MockResponse
+                    .Builder()
+                    .addHeader("Content-Type", "text/html")
+                    .addHeader("Content-Encoding", "gzip")
+                    .body("not gzip data")
+                    .build(),
+                MockResponse
+                    .Builder()
+                    .addHeader("Content-Type", "text/html")
+                    .body("x".repeat(65_536))
+                    .onResponseBody(SocketEffect.CloseSocket())
+                    .build(),
+            )
+            for ((index, response) in responses.withIndex()) {
+                val probe = CallProbe()
+                val client = client(probe)
+                server.enqueue(response)
+
+                val actual = HtmlFetcher(client, timeoutMillis = 2_000).fetch(originalUrl)
+                assertTrue("Expected failure for response $index with headers ${response.headers}", actual is HtmlFetchResult.Failure)
+                failure(actual, HtmlFetchFailureReason.NETWORK_ERROR)
+
+                assertSettled(client, probe)
+                assertEquals(index + 1, server.requestCount)
+            }
+        }
+
+    @Test
+    fun aStalledBodyReachesTheReadTimeoutAndReleasesItsConnection() =
+        runBlocking {
+            val probe = CallProbe()
+            val client = client(probe) { readTimeout(200, TimeUnit.MILLISECONDS) }
+            server.enqueue(stalledResponse(duringBody = true))
+
+            failure(HtmlFetcher(client, timeoutMillis = 3_000).fetch(originalUrl), HtmlFetchFailureReason.TIMEOUT)
+
+            assertTrue(probe.bodyStarted.await(3, TimeUnit.SECONDS))
+            assertSettled(client, probe)
+        }
+
+    @Test
+    fun ongoingShortReadsStillStopAtTheOverallDeadline() =
+        runBlocking {
+            val probe = CallProbe()
+            val client = client(probe) { readTimeout(2, TimeUnit.SECONDS) }
+            server.enqueue(
+                MockResponse
+                    .Builder()
+                    .addHeader("Content-Type", "text/html")
+                    .body("x".repeat(100))
+                    .throttleBody(1, 50, TimeUnit.MILLISECONDS)
+                    .build(),
+            )
+
+            failure(HtmlFetcher(client, timeoutMillis = 500).fetch(originalUrl), HtmlFetchFailureReason.TIMEOUT)
+
+            assertTrue(probe.bodyStarted.await(3, TimeUnit.SECONDS))
+            assertTrue(checkNotNull(probe.call).isCanceled())
+            assertSettled(client, probe)
+        }
+
+    @Test
+    fun cancellationBeforeHeadersAndDuringBodyCancelsTheRealCallAndEndsItsWork() =
+        runBlocking {
+            for (duringBody in listOf(false, true)) {
+                val probe = CallProbe()
+                val client = client(probe)
+                server.enqueue(stalledResponse(duringBody))
+                val pending = async(Dispatchers.Default) { HtmlFetcher(client).fetch(originalUrl) }
+                assertNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+                if (duringBody) assertTrue(probe.bodyStarted.await(3, TimeUnit.SECONDS))
+                assertFalse(checkNotNull(probe.call).isCanceled())
+
+                withTimeout(3_000) { pending.cancelAndJoin() }
+
+                assertTrue(pending.isCancelled)
+                assertTrue(checkNotNull(probe.call).isCanceled())
+                assertTrue(probe.cancelled.await(3, TimeUnit.SECONDS))
+                assertSettled(client, probe)
+            }
+        }
+
+    @Test
+    fun callerTimeoutPropagatesCancellationInsteadOfReturningAFetchFailure() =
+        runBlocking {
+            val probe = CallProbe()
+            val client = client(probe)
+            server.enqueue(stalledResponse(duringBody = false))
+
+            val thrown = runCatching {
+                withTimeout(500) { HtmlFetcher(client, timeoutMillis = 5_000).fetch(originalUrl) }
+            }.exceptionOrNull()
+
+            assertTrue("Expected caller cancellation, received $thrown", thrown is TimeoutCancellationException)
+            assertNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+            assertTrue(checkNotNull(probe.call).isCanceled())
+            assertSettled(client, probe)
+        }
+
+    private fun client(
+        probe: CallProbe? = null,
+        configure: OkHttpClient.Builder.() -> Unit = {},
+    ): OkHttpClient {
+        val destination = server.url("/")
+        return createMetadataHttpClient()
+            .newBuilder()
+            .proxy(Proxy.NO_PROXY)
+            .sslSocketFactory(clientCertificates.sslSocketFactory(), clientCertificates.trustManager)
+            .dns { host ->
+                if (host != destination.host) throw UnknownHostException("External DNS is forbidden in this test: $host")
+                listOf(server.socketAddress.address)
+            }.addInterceptor { chain ->
+                val request = chain.request()
+                val routedUrl = request.url
+                    .newBuilder()
+                    .scheme(destination.scheme)
+                    .host(destination.host)
+                    .port(destination.port)
+                    .build()
+                chain
+                    .proceed(request.newBuilder().url(routedUrl).build())
+                    .newBuilder()
+                    .request(request)
+                    .build()
+            }.apply {
+                if (probe != null) {
+                    eventListener(probe)
+                }
+                configure()
+            }.build()
+            .also { client ->
+                clients += client
+                if (probe != null) client.dispatcher.idleCallback = Runnable { probe.idle.countDown() }
+            }
+    }
+
+    private fun htmlResponse(
+        body: String,
+        contentType: String = "text/html",
+    ): MockResponse =
+        MockResponse
+            .Builder()
+            .addHeader("Content-Type", contentType)
+            .body(body)
+            .build()
+
+    private fun stalledResponse(duringBody: Boolean): MockResponse =
+        MockResponse
+            .Builder()
+            .addHeader("Content-Type", "text/html")
+            .body("x".repeat(65_536))
+            .apply {
+                if (duringBody) onResponseBody(SocketEffect.Stall) else onResponseStart(SocketEffect.Stall)
+            }.build()
+
+    private fun success(result: HtmlFetchResult): HtmlFetchResult.Success {
+        assertTrue("Expected HTML success, received $result", result is HtmlFetchResult.Success)
+        return result as HtmlFetchResult.Success
+    }
+
+    private fun failure(
+        result: HtmlFetchResult,
+        reason: HtmlFetchFailureReason,
+    ): HtmlFetchResult.Failure {
+        assertTrue("Expected $reason, received $result", result is HtmlFetchResult.Failure)
+        return (result as HtmlFetchResult.Failure).also { assertEquals(reason, it.reason) }
+    }
+
+    private fun assertSettled(
+        client: OkHttpClient,
+        probe: CallProbe,
+    ) {
+        assertTrue("HTTP call did not finish", probe.finished.await(3, TimeUnit.SECONDS))
+        assertTrue("HTTP connection was not released", probe.released.await(3, TimeUnit.SECONDS))
+        assertTrue("HTTP callback did not finish", probe.idle.await(3, TimeUnit.SECONDS))
+        assertEquals(0, client.dispatcher.runningCallsCount())
+        assertEquals(0, client.dispatcher.queuedCallsCount())
+    }
+
+    private fun gzip(bytes: ByteArray): ByteArray {
+        val output = ByteArrayOutputStream()
+        GZIPOutputStream(output).use { it.write(bytes) }
+        return output.toByteArray()
+    }
+
+    private class CallProbe : EventListener() {
+        @Volatile
+        var call: Call? = null
+        val bodyStarted = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val released = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        val idle = CountDownLatch(1)
+
+        override fun callStart(call: Call) {
+            this.call = call
+        }
+
+        override fun responseBodyStart(call: Call) {
+            bodyStarted.countDown()
+        }
+
+        override fun canceled(call: Call) {
+            cancelled.countDown()
+        }
+
+        override fun connectionReleased(
+            call: Call,
+            connection: Connection,
+        ) {
+            released.countDown()
+        }
+
+        override fun callEnd(call: Call) {
+            finished.countDown()
+        }
+
+        override fun callFailed(
+            call: Call,
+            ioe: IOException,
+        ) {
+            finished.countDown()
+        }
+    }
+}

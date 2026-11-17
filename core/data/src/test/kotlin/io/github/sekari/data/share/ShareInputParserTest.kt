@@ -171,8 +171,52 @@ class ShareInputParserTest {
     }
 
     @Test
+    fun identicalUrlsAreOneLinkWhileKeepingTheOriginalInput() {
+        val urls = listOf(ridiUrl, naverUrl, kakaoUrl, "HTTPs://LiNk.RiDi.CoM/m2bTuMd?token=A%2fb+Z#Part")
+        for (url in urls) {
+            val rawText = "$url\n$url\t$url"
+            val parsed = parseShareInput(rawText)
+
+            assertEquals(rawText, parsed.rawText)
+            assertEquals(url, parsed.originalUrl)
+            assertEquals(WorkMetadata(), parsed.candidates)
+            assertNull(parsed.error)
+            assertTrue(parsed.canFetchMetadata)
+        }
+    }
+
+    @Test
+    fun duplicateUrlsDoNotRemainInTitleOrAuthorCandidates() {
+        val cases = listOf(
+            "$naverUrl\n마남 이치\n출처 : 시리즈\n$naverUrl" to
+                WorkMetadata(title = MetadataCandidate("마남 이치", ValueSource.SHARED_TEXT)),
+            "$kakaoUrl [카카오페이지] 늑대와 향신료 | ISUNA HASEKURA,KEITO KOUME\n$kakaoUrl" to
+                WorkMetadata(
+                    title = MetadataCandidate("늑대와 향신료", ValueSource.SHARED_TEXT),
+                    authorDisplay = MetadataCandidate("ISUNA HASEKURA,KEITO KOUME", ValueSource.SHARED_TEXT),
+                ),
+        )
+        for ((rawText, candidates) in cases) {
+            val parsed = parseShareInput(rawText)
+
+            assertEquals(rawText, parsed.rawText)
+            assertEquals(candidates, parsed.candidates)
+            assertNull(parsed.error)
+        }
+    }
+
+    @Test
     fun multipleUrlsRejectTheWholeInputInsteadOfChoosingTheFirst() {
-        for (rawText in listOf("$ridiUrl\n$naverUrl", "$ridiUrl $ridiUrl", "https:///bad $ridiUrl", "https://example.com/book $ridiUrl")) {
+        for (rawText in listOf(
+            "$ridiUrl\n$naverUrl",
+            "$ridiUrl $ridiUrl $naverUrl",
+            "$ridiUrl $naverUrl $ridiUrl",
+            "https:///bad $ridiUrl",
+            "https://example.com/book $ridiUrl",
+            "$ridiUrl?keep=1 $ridiUrl?keep=2",
+            "$ridiUrl#one $ridiUrl#two",
+            "$ridiUrl HTTPS://link.ridi.com/m2btumd",
+        )) {
             assertRejected(rawText, ShareInputError.MULTIPLE_URLS)
         }
     }
@@ -181,6 +225,7 @@ class ShareInputParserTest {
     fun invalidUrisCredentialsAndControlCharactersCannotBecomeLookupUrls() {
         for (rawText in listOf(
             "https:///missing-host",
+            "https:///missing-host https:///missing-host",
             "https://link.ridi.com/%GG",
             "https://link.ridi.com:0/path",
             "https://link.ridi.com:65536/path",

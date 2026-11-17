@@ -22,16 +22,20 @@ fun parseShareInput(rawText: String): ParsedShare {
     }
     if (rawText.isBlank()) return ParsedShare(rawText)
 
-    val matches = urlPattern.findAll(rawText).take(2).toList()
-    if (matches.isEmpty()) return ParsedShare(rawText, error = ShareInputError.MISSING_URL)
-    if (matches.size > 1) return ParsedShare(rawText, error = ShareInputError.MULTIPLE_URLS)
-    val match = matches.single()
-    val originalUrl = match.value
+    val urls = urlPattern
+        .findAll(rawText)
+        .map { it.value }
+        .distinct()
+        .take(2)
+        .toList()
+    if (urls.isEmpty()) return ParsedShare(rawText, error = ShareInputError.MISSING_URL)
+    if (urls.size > 1) return ParsedShare(rawText, error = ShareInputError.MULTIPLE_URLS)
+    val originalUrl = urls.single()
     if (!WebUrl.isValid(originalUrl)) return ParsedShare(rawText, error = ShareInputError.INVALID_URL)
 
     val host = URI(originalUrl).host.lowercase(Locale.ROOT)
     val urlPlatform = platformFromHost(host)
-    val textWithoutUrl = rawText.removeRange(match.range)
+    val textWithoutUrl = urlPattern.replace(rawText, "")
     val sharedCandidates = parseSharedTextCandidates(textWithoutUrl, urlPlatform)
 
     return ParsedShare(

@@ -23,6 +23,7 @@ class RegistrationStateTest {
             listOf(
                 "마남 이치\n출처 : 시리즈\n$naverUrl" to naverUrl,
                 ridiUrl to ridiUrl,
+                "$ridiUrl\n$ridiUrl" to ridiUrl,
                 "$kakaoUrl [카카오페이지] 늑대와 향신료 | ISUNA HASEKURA,KEITO KOUME" to kakaoUrl,
             )
         for ((input, url) in cases) {

@@ -31,6 +31,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.Proxy
 import java.net.UnknownHostException
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPOutputStream
@@ -130,11 +131,12 @@ class HtmlFetcherTest {
         }
 
     @Test
-    fun redirectsAndHttpFailuresStopAfterOneRequestIncludingRetryAfterZero() =
+    fun httpFailuresStopAfterOneRequestIncludingRetryAfterZero() =
         runBlocking {
             val cases = listOf(
-                302 to HtmlFetchFailureReason.REDIRECT_FAILED,
-                307 to HtmlFetchFailureReason.REDIRECT_FAILED,
+                300 to HtmlFetchFailureReason.HTTP_ERROR,
+                304 to HtmlFetchFailureReason.HTTP_ERROR,
+                305 to HtmlFetchFailureReason.HTTP_ERROR,
                 401 to HtmlFetchFailureReason.AUTHENTICATION_REQUIRED,
                 403 to HtmlFetchFailureReason.ACCESS_DENIED,
                 429 to HtmlFetchFailureReason.RATE_LIMITED,
@@ -154,7 +156,7 @@ class HtmlFetcherTest {
                         .addHeader("Content-Type", "text/html")
                         .addHeader("Location", server.url("/must-not-follow"))
                         .addHeader("Retry-After", "0")
-                        .body("<html>unavailable</html>")
+                        .body(if (status == 304) "" else "<html>unavailable</html>")
                         .build(),
                 )
 
@@ -354,6 +356,254 @@ class HtmlFetcherTest {
             assertSettled(client, probe)
         }
 
+    @Test
+    fun fiveRedirectsResolveRelativeQueriesAndSupportedHostsWithoutChangingTheOriginalUrl() =
+        runBlocking {
+            val redirects = listOf(
+                301 to "../catalog/item?keep=A%2fb+Z",
+                302 to "?edition=2&keep=b%2Fc+Y&empty=",
+                303 to "//series.naver.com/comic/detail.series?productNo=1&keep=a%2Fb+Z",
+                307 to "HTTPS://PAGE.KAKAO.COM:443/content/52742170?from=shared",
+                308 to "/content/52742171?edition=2#detail",
+            )
+            for ((status, location) in redirects) server.enqueue(redirectResponse(location, status))
+            server.enqueue(htmlResponse("<html>final</html>"))
+
+            val result = success(HtmlFetcher(client()).fetch(originalUrl))
+
+            assertEquals(originalUrl, result.originalUrl)
+            assertEquals("https://page.kakao.com/content/52742171?edition=2#detail", result.finalUrl)
+            assertArrayEquals("<html>final</html>".toByteArray(), result.body)
+            val expectedTargets = listOf(
+                "/books/1?keep=a%2Fb+Z&empty=",
+                "/catalog/item?keep=A%2fb+Z",
+                "/catalog/item?edition=2&keep=b%2Fc+Y&empty=",
+                "/comic/detail.series?productNo=1&keep=a%2Fb+Z",
+                "/content/52742170?from=shared",
+                "/content/52742171?edition=2",
+            )
+            for (target in expectedTargets) {
+                val request = checkNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+                assertEquals(target, request.target)
+                assertEquals("GET", request.method)
+                assertEquals("text/html, application/xhtml+xml", request.headers["Accept"])
+            }
+            assertEquals(6, server.requestCount)
+        }
+
+    @Test
+    fun missingAmbiguousOrMalformedLocationsStopBeforeAnotherRequest() =
+        runBlocking {
+            val locations = listOf(
+                emptyList(),
+                listOf(""),
+                listOf(" "),
+                listOf("/next", "/other"),
+                listOf("/next", "/next"),
+                listOf("https:///books/2"),
+                listOf("https://ridibooks.com/books/with space"),
+                listOf("https://ridibooks.com/books/with\u0001control"),
+                listOf("https://ridibooks.com/books/%zz"),
+                listOf("https://ridibooks.com\\@example.com/books/2"),
+                listOf("///ridibooks.com/books/2"),
+                listOf("file:///books/2"),
+                listOf("https://reader@ridibooks.com/books/2"),
+                listOf("https://@ridibooks.com/books/2"),
+                listOf("//@ridibooks.com/books/2"),
+                listOf("https://%72idibooks.com/books/2"),
+            )
+            for ((index, headers) in locations.withIndex()) {
+                val response = MockResponse.Builder().code(302)
+                for (location in headers) response.addHeaderLenient("Location", location)
+                server.enqueue(response.build())
+
+                val result = failure(
+                    HtmlFetcher(client(), timeoutMillis = 2_000).fetch(originalUrl),
+                    HtmlFetchFailureReason.REDIRECT_FAILED,
+                    context = "Location headers: $headers",
+                )
+
+                assertEquals("Location headers: $headers", originalUrl, result.originalUrl)
+                assertEquals(302, result.httpStatusCode)
+                assertNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+                assertEquals("Location headers: $headers", index + 1, server.requestCount)
+            }
+        }
+
+    @Test
+    fun unsupportedRedirectHostsAndPortsCannotSendASecondRequest() =
+        runBlocking {
+            val locations = listOf(
+                "https://example.com/books/2",
+                "https://ridibooks.com.example.com/books/2",
+                "https://example.com/ridibooks.com/books/2",
+                "https://localhost/books/2",
+                "https://127.0.0.1/books/2",
+                "https://ridibooks.com:8443/books/2",
+                "//page.kakao.com.example.com/content/1",
+            )
+            for ((index, location) in locations.withIndex()) {
+                server.enqueue(redirectResponse(location))
+
+                val result = failure(
+                    HtmlFetcher(client(), timeoutMillis = 2_000).fetch(originalUrl),
+                    HtmlFetchFailureReason.UNSUPPORTED_URL,
+                    context = "Location: $location",
+                )
+
+                assertEquals(originalUrl, result.originalUrl)
+                assertEquals(302, result.httpStatusCode)
+                assertNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+                assertEquals(location, index + 1, server.requestCount)
+            }
+        }
+
+    @Test
+    fun fragmentNormalizedAndTwoNodeLoopsStopWithoutRequestingAVisitedUrlAgain() =
+        runBlocking {
+            val loops = listOf(
+                listOf("#another"),
+                listOf("HTTPS://RIDIBOOKS.COM:443/books/./1?keep=a%2Fb+Z&empty=#another"),
+                listOf("/other", originalUrl),
+            )
+            var expectedRequests = 0
+            for (locations in loops) {
+                for (location in locations) server.enqueue(redirectResponse(location))
+
+                val result = failure(
+                    HtmlFetcher(client(), timeoutMillis = 2_000).fetch(originalUrl),
+                    HtmlFetchFailureReason.REDIRECT_FAILED,
+                    context = "Redirect chain: $locations",
+                )
+
+                assertEquals(originalUrl, result.originalUrl)
+                repeat(locations.size) { assertNotNull(server.takeRequest(3, TimeUnit.SECONDS)) }
+                expectedRequests += locations.size
+                assertEquals(locations.toString(), expectedRequests, server.requestCount)
+            }
+        }
+
+    @Test
+    fun sixthRedirectIsRejectedBeforeSendingASeventhRequest() =
+        runBlocking {
+            repeat(6) { server.enqueue(redirectResponse("/step/${it + 1}")) }
+
+            val result = failure(
+                HtmlFetcher(client()).fetch(originalUrl),
+                HtmlFetchFailureReason.TOO_MANY_REDIRECTS,
+            )
+
+            assertEquals(originalUrl, result.originalUrl)
+            assertEquals(302, result.httpStatusCode)
+            repeat(6) { assertNotNull(server.takeRequest(3, TimeUnit.SECONDS)) }
+            assertEquals(6, server.requestCount)
+        }
+
+    @Test
+    fun redirectsShareOneDeadlineEvenWhenEachHopIsWithinItsReadTimeout() =
+        runBlocking {
+            val probes = CopyOnWriteArrayList<CallProbe>()
+            val client = client {
+                readTimeout(2, TimeUnit.SECONDS)
+                eventListenerFactory { CallProbe().also(probes::add) }
+            }
+            for (step in 1..3) {
+                server.enqueue(
+                    MockResponse
+                        .Builder()
+                        .code(if (step < 3) 302 else 200)
+                        .addHeader("Location", "/step/$step")
+                        .addHeader("Content-Type", "text/html")
+                        .headersDelay(600, TimeUnit.MILLISECONDS)
+                        .body("<html>final</html>")
+                        .build(),
+                )
+            }
+
+            val result = failure(
+                HtmlFetcher(client, timeoutMillis = 1_500).fetch(originalUrl),
+                HtmlFetchFailureReason.TIMEOUT,
+            )
+
+            assertEquals(originalUrl, result.originalUrl)
+            assertTrue("The deadline must cover multiple hops", server.requestCount in 2..3)
+            assertTrue(checkNotNull(probes.last().call).isCanceled())
+            for (probe in probes) {
+                assertTrue(probe.finished.await(3, TimeUnit.SECONDS))
+                assertTrue(probe.released.await(3, TimeUnit.SECONDS))
+            }
+        }
+
+    @Test
+    fun redirectBodyIsIgnoredAndCancellationInTheNextHopReleasesEveryCall() =
+        runBlocking {
+            val probes = CopyOnWriteArrayList<CallProbe>()
+            val client = client { eventListenerFactory { CallProbe().also(probes::add) } }
+            server.enqueue(
+                MockResponse
+                    .Builder()
+                    .code(302)
+                    .addHeader("Location", "/middle")
+                    .body("x".repeat(65_536))
+                    .onResponseBody(SocketEffect.Stall)
+                    .build(),
+            )
+            server.enqueue(stalledResponse(duringBody = true))
+            val pending = async(Dispatchers.Default) { HtmlFetcher(client).fetch(originalUrl) }
+            assertNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+            assertEquals("/middle", checkNotNull(server.takeRequest(3, TimeUnit.SECONDS)).target)
+            assertEquals(2, probes.size)
+            assertTrue(probes.last().bodyStarted.await(3, TimeUnit.SECONDS))
+            val idle = CountDownLatch(1)
+            client.dispatcher.idleCallback = Runnable { idle.countDown() }
+
+            withTimeout(3_000) { pending.cancelAndJoin() }
+
+            assertTrue(pending.isCancelled)
+            for (probe in probes) {
+                assertTrue(checkNotNull(probe.call).isCanceled())
+                assertTrue(probe.cancelled.await(3, TimeUnit.SECONDS))
+                assertTrue(probe.finished.await(3, TimeUnit.SECONDS))
+                assertTrue(probe.released.await(3, TimeUnit.SECONDS))
+            }
+            assertTrue(idle.await(3, TimeUnit.SECONDS))
+            assertEquals(0, client.dispatcher.runningCallsCount())
+            assertEquals(0, client.dispatcher.queuedCallsCount())
+            assertEquals(2, server.requestCount)
+        }
+
+    @Test
+    fun finalHtmlDoesNotFollowMarkupAndStillEnforcesTheBodyLimitAfterRedirects() =
+        runBlocking {
+            val markup = "<html><meta http-equiv='refresh' content='0;url=https://ridibooks.com/next'>" +
+                "<script>location.href='https://series.naver.com/next'</script></html>"
+            server.enqueue(redirectResponse("/final"))
+            server.enqueue(htmlResponse(markup))
+
+            val result = success(HtmlFetcher(client()).fetch(originalUrl))
+
+            assertEquals(originalUrl, result.originalUrl)
+            assertEquals("https://ridibooks.com/final", result.finalUrl)
+            assertArrayEquals(markup.toByteArray(), result.body)
+            repeat(2) { assertNotNull(server.takeRequest(3, TimeUnit.SECONDS)) }
+            assertEquals(2, server.requestCount)
+
+            server.enqueue(redirectResponse("/oversized"))
+            server.enqueue(
+                MockResponse
+                    .Builder()
+                    .addHeader("Content-Type", "text/html")
+                    .chunkedBody(Buffer().write(ByteArray(MAX_HTML_BYTES + 1)), 8_192)
+                    .build(),
+            )
+
+            val oversized = failure(HtmlFetcher(client()).fetch(originalUrl), HtmlFetchFailureReason.RESPONSE_TOO_LARGE)
+
+            assertEquals(originalUrl, oversized.originalUrl)
+            repeat(2) { assertNotNull(server.takeRequest(3, TimeUnit.SECONDS)) }
+            assertEquals(4, server.requestCount)
+        }
+
     private fun client(
         probe: CallProbe? = null,
         configure: OkHttpClient.Builder.() -> Unit = {},
@@ -401,6 +651,16 @@ class HtmlFetcherTest {
             .body(body)
             .build()
 
+    private fun redirectResponse(
+        location: String,
+        status: Int = 302,
+    ): MockResponse =
+        MockResponse
+            .Builder()
+            .code(status)
+            .addHeader("Location", location)
+            .build()
+
     private fun stalledResponse(duringBody: Boolean): MockResponse =
         MockResponse
             .Builder()
@@ -418,9 +678,10 @@ class HtmlFetcherTest {
     private fun failure(
         result: HtmlFetchResult,
         reason: HtmlFetchFailureReason,
+        context: String = "",
     ): HtmlFetchResult.Failure {
-        assertTrue("Expected $reason, received $result", result is HtmlFetchResult.Failure)
-        return (result as HtmlFetchResult.Failure).also { assertEquals(reason, it.reason) }
+        assertTrue("$context Expected $reason, received $result", result is HtmlFetchResult.Failure)
+        return (result as HtmlFetchResult.Failure).also { assertEquals(context, reason, it.reason) }
     }
 
     private fun assertSettled(

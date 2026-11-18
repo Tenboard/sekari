@@ -3,6 +3,8 @@ package io.github.sekari.data.metadata
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.validation.WebUrl
 import io.github.sekari.data.validation.platformFromHost
+import java.net.URI
+import java.net.URLDecoder
 
 object MetadataUrlPolicy {
     fun validate(url: String): HtmlFetchFailureReason? {
@@ -17,4 +19,12 @@ object MetadataUrlPolicy {
         }
         return null
     }
+}
+
+internal fun URI.singleQueryParameter(name: String): String? {
+    val matches = rawQuery?.split('&')?.mapNotNull { parameter ->
+        val key = URLDecoder.decode(parameter.substringBefore('='), "UTF-8")
+        if (key == name) URLDecoder.decode(parameter.substringAfter('=', ""), "UTF-8") else null
+    }
+    return matches?.singleOrNull()
 }

@@ -2,7 +2,6 @@ package io.github.sekari.data.metadata
 
 import io.github.sekari.data.validation.WebUrl
 import java.net.URI
-import java.net.URLDecoder
 
 private val detailPath = Regex("/content/([0-9]+)/?")
 private val ogHomePath = Regex("/home/[^/]+/([0-9]+)/?")
@@ -37,12 +36,4 @@ private fun kakaoUri(
     return uri.takeIf {
         it.scheme.equals("https", ignoreCase = true) && it.host.equals(host, ignoreCase = true) && MetadataUrlPolicy.validate(url) == null
     }
-}
-
-private fun URI.singleQueryParameter(name: String): String? {
-    val matches = rawQuery?.split('&')?.mapNotNull { parameter ->
-        val key = URLDecoder.decode(parameter.substringBefore('='), "UTF-8")
-        if (key == name) URLDecoder.decode(parameter.substringAfter('=', ""), "UTF-8") else null
-    }
-    return matches?.singleOrNull()
 }

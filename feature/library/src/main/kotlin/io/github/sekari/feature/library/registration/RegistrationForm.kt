@@ -405,8 +405,8 @@ private fun PlatformRegistration(
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(
-                        onClick = {},
-                        enabled = false,
+                        onClick = { onAction(RegistrationAction.FetchMetadata(item.id)) },
+                        enabled = enabled && canRequestRegistrationMetadata(item),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("fetchMetadata-${item.id}"),
@@ -608,9 +608,12 @@ private fun PlatformStatus(
     val message =
         when {
             metadata is RegistrationMetadataState.Loading && metadata.itemId == item.id -> "작품 정보를 불러오고 있어요."
+            metadata is RegistrationMetadataState.Succeeded && metadata.itemId == item.id -> "작품 정보를 확인했어요. 비어 있는 정보만 반영했어요."
             metadata is RegistrationMetadataState.Failed && metadata.itemId == item.id -> metadata.message + " 직접 입력할 수 있어요."
             metadata == RegistrationMetadataState.Cancelled -> "불러오기를 취소했어요. 이어서 직접 입력해 주세요."
-            else -> "정보 조회와 링크 열기는 준비 중이에요. 지금은 직접 입력해 주세요."
+            canRequestRegistrationMetadata(item) -> "정보 불러오기로 작품 정보를 확인할 수 있어요."
+            parseRegistrationLink(item.rawLink).supported -> "이 플랫폼의 정보 불러오기는 준비 중이에요. 직접 입력해 주세요."
+            else -> "작품 링크를 입력하거나 직접 입력해 주세요."
         }
     Text(
         text = message,

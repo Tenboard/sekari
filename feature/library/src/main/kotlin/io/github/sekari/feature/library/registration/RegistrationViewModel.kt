@@ -1,13 +1,23 @@
 package io.github.sekari.feature.library.registration
 
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.sekari.data.CoverStorage
+import io.github.sekari.data.metadata.KakaoPageResolveResult
+import io.github.sekari.data.metadata.KakaoPageResolver
+import io.github.sekari.data.metadata.WorkMetadataResult
+import io.github.sekari.data.model.Platform
+import io.github.sekari.feature.library.registration.metadata.KakaoWebViewFailureReason
+import io.github.sekari.feature.library.registration.metadata.KakaoWebViewResult
+import io.github.sekari.feature.library.registration.metadata.RegistrationWebViewRequest
+import io.github.sekari.feature.library.registration.metadata.metadataFailureMessage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -25,22 +35,36 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import javax.inject.Inject
+import kotlin.time.Duration.Companion.milliseconds
 
 @HiltViewModel
-internal class RegistrationViewModel @Inject constructor(
+internal class RegistrationViewModel internal constructor(
     private val covers: CoverStorage,
     private val saved: SavedStateHandle,
+    private val resolvePage: suspend (String) -> KakaoPageResolveResult,
+    private val metadataTimeoutMillis: Long = 15_000,
 ) : ViewModel() {
+    @Inject
+    constructor(covers: CoverStorage, saved: SavedStateHandle, resolver: KakaoPageResolver) : this(covers, saved, resolver::resolve)
+
     private var coverImport: Job? = null
     private var coverRequest = 0
+    private var metadataJob: Job? = null
+    private var metadataRequestId = 0L
+    private var metadataResult: CompletableDeferred<KakaoWebViewResult>? = null
+    private val metadataCache = mutableMapOf<String, WorkMetadataResult>()
     private val cleanupMutex = Mutex()
     private val savedDraft = saved.get<ArrayList<String>>("registrationDraft")
     private val restoredDraft = savedDraft?.let(::registrationStateFromSavedValues)
 
     private val _state = MutableStateFlow(restoredDraft ?: RegistrationUiState())
     val state: StateFlow<RegistrationUiState> = _state.asStateFlow()
+
+    private val _metadataWebViewRequest = MutableStateFlow<RegistrationWebViewRequest?>(null)
+    val metadataWebViewRequest: StateFlow<RegistrationWebViewRequest?> = _metadataWebViewRequest.asStateFlow()
 
     private val coverFileName = MutableStateFlow<String?>(saved["selectedCover"])
     val coverFile: StateFlow<File?> =
@@ -58,12 +82,14 @@ internal class RegistrationViewModel @Inject constructor(
     val message: StateFlow<String?> = _message.asStateFlow()
 
     init {
+        require(metadataTimeoutMillis > 0)
         // Entry removal clears this scope; configuration changes retain the ViewModel.
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
             } finally {
                 _closing.value = true
+                cancelMetadata()
                 coverRequest++
                 clearCover()
             }
@@ -97,24 +123,179 @@ internal class RegistrationViewModel @Inject constructor(
 
     fun onAction(action: RegistrationAction) {
         if (_closing.value) return
+        when (action) {
+            is RegistrationAction.FetchMetadata -> {
+                fetchMetadata(action.itemId)
+                return
+            }
+
+            RegistrationAction.CancelMetadata -> {
+                cancelMetadata()
+                return
+            }
+
+            RegistrationAction.RequestClose, RegistrationAction.ConfirmClose -> {
+                cancelMetadata()
+            }
+
+            else -> {}
+        }
         val updated =
             if (action == RegistrationAction.RequestClose && (coverFileName.value != null || _coverLoading.value)) {
                 _state.value.copy(showDiscardConfirmation = true)
             } else {
                 reduceRegistration(_state.value, action)
             }
+        if (publishState(updated) && updated.closeRequested) closeRegistration()
+    }
+
+    private fun publishState(updated: RegistrationUiState): Boolean {
         val values = updated.toSavedValues()
-        if (!registrationDraftFitsSavedState(values)) {
-            _message.value = "작성 내용이 너무 길어요. 입력을 줄이거나 불필요한 플랫폼·범위를 삭제해 주세요."
-            return
+        val fitsSavedState = registrationDraftFitsSavedState(values)
+        if (!fitsSavedState) {
+            val current = _state.value
+            val inputChanged = updated.copy(metadata = current.metadata).toSavedValues() != current.toSavedValues()
+            if (inputChanged) {
+                _message.value = "작성 내용이 너무 길어요. 입력을 줄이거나 불필요한 플랫폼·범위를 삭제해 주세요."
+                return false
+            }
         }
         _state.value = updated
-        saved["registrationDraft"] = values
-        if (updated.closeRequested) closeRegistration()
+        if (fitsSavedState) saved["registrationDraft"] = values
+        return true
     }
+
+    private fun fetchMetadata(itemId: Long) {
+        if (_state.value.inputLocked) return
+        val item = _state.value.items.find { it.id == itemId } ?: return
+        if (!canRequestRegistrationMetadata(item)) return
+        val requestId = ++metadataRequestId
+        if (!publishState(reduceRegistration(_state.value, RegistrationAction.MetadataStarted(itemId, requestId)))) return
+        val loading = _state.value.metadata as? RegistrationMetadataState.Loading ?: return
+        metadataCache[loading.url]?.let {
+            applyMetadata(requestId, it)
+            return
+        }
+        val deadline = SystemClock.elapsedRealtime() + metadataTimeoutMillis
+        metadataJob =
+            viewModelScope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val completed =
+                        withTimeoutOrNull(metadataTimeoutMillis.milliseconds) {
+                            when (val resolved = resolvePage(loading.url)) {
+                                is KakaoPageResolveResult.Failure -> {
+                                    failMetadata(requestId, resolved.metadataFailureMessage())
+                                }
+
+                                is KakaoPageResolveResult.Success -> {
+                                    if (!isCurrentMetadataRequest(requestId)) return@withTimeoutOrNull
+                                    val target = resolved.target
+                                    if (target.originalUrl != loading.url || !target.acceptsPage(target.pageUrl)) {
+                                        failMetadata(requestId, "작품 주소를 확인하지 못했어요.")
+                                        return@withTimeoutOrNull
+                                    }
+                                    val result = CompletableDeferred<KakaoWebViewResult>()
+                                    metadataResult = result
+                                    _metadataWebViewRequest.value = RegistrationWebViewRequest(requestId, target, deadline)
+                                    when (val rendered = result.await()) {
+                                        is KakaoWebViewResult.Success -> applyMetadata(requestId, rendered.metadata)
+                                        is KakaoWebViewResult.Failure -> failMetadata(requestId, rendered.metadataFailureMessage())
+                                    }
+                                }
+                            }
+                        }
+                    if (completed == null) failMetadata(requestId, metadataTimeoutMessage())
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    failMetadata(requestId, "작품 정보를 불러오지 못했어요.")
+                } finally {
+                    if (requestId == metadataRequestId) {
+                        _metadataWebViewRequest.value = null
+                        metadataResult?.cancel()
+                        metadataResult = null
+                        metadataJob = null
+                        if (!_closing.value && isCurrentMetadataRequest(requestId)) {
+                            publishState(reduceRegistration(_state.value, RegistrationAction.CancelMetadata))
+                        }
+                    }
+                }
+            }
+        metadataJob?.start()
+    }
+
+    fun onMetadataWebViewResult(
+        requestId: Long,
+        result: KakaoWebViewResult,
+    ) {
+        val request = _metadataWebViewRequest.value ?: return
+        if (request.requestId != requestId || !isCurrentMetadataRequest(requestId)) return
+        val checked =
+            when {
+                SystemClock.elapsedRealtime() >= request.deadlineElapsedRealtimeMillis -> {
+                    KakaoWebViewResult.Failure(KakaoWebViewFailureReason.TIMEOUT)
+                }
+
+                result is KakaoWebViewResult.Success &&
+                    (
+                        result.metadata.originalUrl != request.target.originalUrl ||
+                            result.metadata.resolvedPlatform != Platform.KAKAO_PAGE ||
+                            !request.target.acceptsPage(result.metadata.finalUrl)
+                    ) -> {
+                    KakaoWebViewResult.Failure(KakaoWebViewFailureReason.INVALID_SNAPSHOT)
+                }
+
+                else -> {
+                    result
+                }
+            }
+        metadataResult?.complete(checked)
+    }
+
+    fun cancelMetadata() {
+        metadataRequestId++
+        _metadataWebViewRequest.value = null
+        metadataResult?.cancel()
+        metadataResult = null
+        metadataJob?.cancel()
+        metadataJob = null
+        if (!_closing.value) publishState(reduceRegistration(_state.value, RegistrationAction.CancelMetadata))
+    }
+
+    private fun isCurrentMetadataRequest(requestId: Long): Boolean {
+        if (_closing.value || requestId != metadataRequestId) return false
+        val loading = _state.value.metadata as? RegistrationMetadataState.Loading ?: return false
+        if (loading.requestId != requestId) return false
+        val item = _state.value.items.find { it.id == loading.itemId } ?: return false
+        return parseRegistrationLink(item.rawLink).url == loading.url && item.platform == loading.platform
+    }
+
+    private fun applyMetadata(
+        requestId: Long,
+        result: WorkMetadataResult,
+    ) {
+        if (!isCurrentMetadataRequest(requestId)) return
+        val updated = reduceRegistration(_state.value, RegistrationAction.MetadataSucceeded(requestId, result))
+        if (updated.metadata is RegistrationMetadataState.Succeeded && publishState(updated)) {
+            metadataCache[result.originalUrl] = result
+        } else {
+            failMetadata(requestId, "불러온 정보를 입력란에 반영하지 못했어요.")
+        }
+    }
+
+    private fun failMetadata(
+        requestId: Long,
+        message: String,
+    ) {
+        if (isCurrentMetadataRequest(requestId)) {
+            publishState(reduceRegistration(_state.value, RegistrationAction.MetadataFailed(requestId, message)))
+        }
+    }
+
+    private fun metadataTimeoutMessage(): String = KakaoWebViewResult.Failure(KakaoWebViewFailureReason.TIMEOUT).metadataFailureMessage()
 
     fun closeRegistration() {
         if (_closing.value) return
+        cancelMetadata()
         _closing.value = true
         // Discard synchronously so process death during cover cleanup cannot restore this draft.
         saved.remove<ArrayList<String>>("registrationDraft")

@@ -1,6 +1,10 @@
 package io.github.sekari.feature.library.registration
 
+import io.github.sekari.data.metadata.MetadataCandidate
+import io.github.sekari.data.metadata.WorkMetadata
+import io.github.sekari.data.metadata.WorkMetadataResult
 import io.github.sekari.data.model.Platform
+import io.github.sekari.data.model.ValueSource
 import io.github.sekari.data.validation.MAX_SHARE_LENGTH
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -331,6 +335,187 @@ class RegistrationStateTest {
     }
 
     @Test
+    fun metadataRequestsAcceptKakaoLinksWithoutOtherRegistrationFields() {
+        val item = RegistrationItem(1, rawLink = kakaoUrl)
+        assertTrue(canRequestRegistrationMetadata(item))
+        assertTrue(canRequestRegistrationMetadata(item.copy(platform = Platform.KAKAO_PAGE)))
+        assertTrue(canRequestRegistrationMetadata(item.copy(rawLink = "https://page.kakao.com/content/52742170")))
+        for (invalid in listOf(
+            item.copy(platform = Platform.RIDI),
+            item.copy(platform = Platform.NAVER_SERIES),
+            item.copy(rawLink = ""),
+            item.copy(rawLink = "https://"),
+            item.copy(rawLink = "$kakaoUrl $ridiUrl"),
+            item.copy(rawLink = "https://page.kakao.com.evil.example/content/52742170"),
+            item.copy(rawLink = ridiUrl),
+            item.copy(rawLink = naverUrl),
+            item.copy(rawLink = "https://series.naver.com/comic/detail.series?productNo=123"),
+        )) {
+            assertFalse(invalid.toString(), canRequestRegistrationMetadata(invalid))
+        }
+        val state = RegistrationUiState(items = listOf(item))
+        assertEquals(state, reduceRegistration(state, RegistrationAction.FetchMetadata(item.id)))
+        assertTrue(reduceRegistration(state, RegistrationAction.MetadataStarted(item.id, 10)).inputLocked)
+    }
+
+    @Test
+    fun metadataSuccessFillsUneditedEmptyFieldsAndInfersPlatformWithoutChangingOwnership() {
+        val initial =
+            RegistrationUiState(
+                kind = RegistrationKind.COMIC,
+                items =
+                    listOf(
+                        RegistrationItem(
+                            1,
+                            rawLink = "$kakaoUrl [카카오페이지] 공유 제목 | 공유 작가",
+                            unit = RegistrationUnit.EPISODE,
+                            ranges = listOf(RegistrationRange(2, "4", "6")),
+                        ),
+                        RegistrationItem(3, Platform.RIDI, ridiUrl),
+                    ),
+                nextId = 4,
+            )
+        val loading = reduceRegistration(initial, RegistrationAction.MetadataStarted(1, 10))
+        val result = kakaoResult()
+        val succeeded = reduceRegistration(loading, RegistrationAction.MetadataSucceeded(10, result))
+
+        assertEquals(result.metadata.title!!.value, succeeded.title)
+        assertEquals(result.metadata.authorDisplay!!.value, succeeded.author)
+        assertFalse(succeeded.titleEdited)
+        assertFalse(succeeded.authorEdited)
+        assertFalse(succeeded.inputLocked)
+        assertEquals(RegistrationMetadataState.Succeeded(1), succeeded.metadata)
+        assertEquals(initial.kind, succeeded.kind)
+        assertEquals(initial.nextId, succeeded.nextId)
+        assertEquals(initial.items.first().copy(platform = Platform.KAKAO_PAGE, metadataResult = result), succeeded.items.first())
+        assertEquals(initial.items.last(), succeeded.items.last())
+    }
+
+    @Test
+    fun metadataSuccessPreservesExistingAndExplicitlyClearedFields() {
+        for (initial in listOf(
+            kakaoState().copy(title = "기존 제목", author = "기존 작가"),
+            kakaoState().copy(title = "직접 제목", author = "직접 작가", titleEdited = true, authorEdited = true),
+            kakaoState().copy(titleEdited = true, authorEdited = true),
+        )) {
+            val loading = reduceRegistration(initial, RegistrationAction.MetadataStarted(1, 10))
+            val succeeded = reduceRegistration(loading, RegistrationAction.MetadataSucceeded(10, kakaoResult()))
+            assertEquals(initial.title, succeeded.title)
+            assertEquals(initial.author, succeeded.author)
+            assertEquals(initial.titleEdited, succeeded.titleEdited)
+            assertEquals(initial.authorEdited, succeeded.authorEdited)
+            assertNotNull(succeeded.items.single().metadataResult)
+            assertFalse(succeeded.inputLocked)
+        }
+    }
+
+    @Test
+    fun missingAndOversizedCandidatesDoNotEnterTheForm() {
+        val loading = reduceRegistration(kakaoState(), RegistrationAction.MetadataStarted(1, 10))
+        for (metadata in listOf(
+            WorkMetadata(),
+            WorkMetadata(
+                title = MetadataCandidate("제".repeat(501), ValueSource.HTML),
+                authorDisplay = MetadataCandidate("작".repeat(MAX_SHARE_LENGTH + 1), ValueSource.HTML),
+            ),
+        )) {
+            val succeeded =
+                reduceRegistration(loading, RegistrationAction.MetadataSucceeded(10, kakaoResult().copy(metadata = metadata)))
+            assertEquals("", succeeded.title)
+            assertEquals("", succeeded.author)
+            assertFalse(succeeded.inputLocked)
+        }
+        val limits =
+            kakaoResult().copy(
+                metadata =
+                    WorkMetadata(
+                        title = MetadataCandidate("제".repeat(500), ValueSource.HTML),
+                        authorDisplay = MetadataCandidate("작".repeat(MAX_SHARE_LENGTH), ValueSource.HTML),
+                    ),
+            )
+        val succeeded = reduceRegistration(loading, RegistrationAction.MetadataSucceeded(10, limits))
+        assertEquals(500, succeeded.title.length)
+        assertEquals(MAX_SHARE_LENGTH, succeeded.author.length)
+    }
+
+    @Test
+    fun metadataSuccessIgnoresStaleCancelledAndMismatchedResults() {
+        val loading = reduceRegistration(kakaoState(), RegistrationAction.MetadataStarted(1, 10))
+        val success = RegistrationAction.MetadataSucceeded(10, kakaoResult())
+        for (stale in listOf(
+            reduceRegistration(loading, RegistrationAction.CancelMetadata),
+            reduceRegistration(loading, RegistrationAction.ConfirmClose),
+            loading.copy(items = emptyList()),
+            loading.copy(items = loading.items.map { it.copy(rawLink = "https://page.kakao.com/content/12345") }),
+            loading.copy(items = loading.items.map { it.copy(platform = Platform.RIDI) }),
+            loading.copy(metadata = RegistrationMetadataState.Loading(11, 1, kakaoUrl, Platform.UNKNOWN)),
+        )) {
+            assertEquals(stale, reduceRegistration(stale, success))
+        }
+        for (mismatched in listOf(
+            success.copy(requestId = 9),
+            success.copy(result = kakaoResult().copy(originalUrl = "https://page.kakao.com/content/12345")),
+            success.copy(result = kakaoResult().copy(resolvedPlatform = Platform.RIDI)),
+        )) {
+            assertEquals(loading, reduceRegistration(loading, mismatched))
+        }
+        val ridiLoading = reduceRegistration(linkedState(), RegistrationAction.MetadataStarted(1, 10))
+        assertEquals(
+            ridiLoading,
+            reduceRegistration(ridiLoading, success.copy(result = kakaoResult().copy(originalUrl = ridiUrl))),
+        )
+    }
+
+    @Test
+    fun changingAPlatformOrLinkClearsOnlyThatItemsMetadataCandidate() {
+        val result = kakaoResult()
+        val initial =
+            kakaoState().copy(
+                title = "수정한 제목",
+                author = "수정한 작가",
+                items =
+                    listOf(
+                        kakaoState().items.single().copy(metadataResult = result),
+                        RegistrationItem(3, Platform.KAKAO_PAGE, kakaoUrl, metadataResult = result),
+                    ),
+                metadata = RegistrationMetadataState.Succeeded(1),
+                nextId = 4,
+            )
+        for (action in listOf(
+            RegistrationAction.LinkChanged(1, "https://page.kakao.com/content/12345"),
+            RegistrationAction.PlatformChanged(1, Platform.RIDI),
+        )) {
+            val changed = reduceRegistration(initial, action)
+            assertNull(changed.items.first().metadataResult)
+            assertEquals(initial.items.last(), changed.items.last())
+            assertEquals(initial.title, changed.title)
+            assertEquals(initial.author, changed.author)
+            assertEquals(initial.items.first().ranges, changed.items.first().ranges)
+            assertEquals(RegistrationMetadataState.NotRequested, changed.metadata)
+        }
+    }
+
+    @Test
+    fun restoringSuccessfulDraftKeepsFieldsButDropsTransientMetadataAndStatuses() {
+        val loading = reduceRegistration(kakaoState(), RegistrationAction.MetadataStarted(1, 10))
+        val succeeded = reduceRegistration(loading, RegistrationAction.MetadataSucceeded(10, kakaoResult()))
+        val saved = succeeded.toSavedValues()
+        val restored = registrationStateFromSavedValues(saved)!!
+
+        assertEquals("1", saved.first())
+        assertEquals(succeeded.title, restored.title)
+        assertEquals(succeeded.author, restored.author)
+        assertEquals(succeeded.items.single().copy(metadataResult = null), restored.items.single())
+        assertEquals(RegistrationMetadataState.NotRequested, restored.metadata)
+        assertFalse(restored.inputLocked)
+        val retrying = reduceRegistration(succeeded, RegistrationAction.MetadataStarted(1, 11))
+        val restoredRetry = registrationStateFromSavedValues(retrying.toSavedValues())!!
+        assertNull(restoredRetry.items.single().metadataResult)
+        assertEquals(RegistrationMetadataState.Cancelled, restoredRetry.metadata)
+        assertEquals(restoredRetry, reduceRegistration(restoredRetry, RegistrationAction.MetadataSucceeded(11, kakaoResult())))
+    }
+
+    @Test
     fun closingPromptsForEnteredContentAndConfirmationEndsFurtherEditing() {
         assertTrue(reduceRegistration(RegistrationUiState(), RegistrationAction.RequestClose).closeRequested)
         val state = reduceRegistration(rangeState("1", "3"), RegistrationAction.RequestClose)
@@ -434,6 +619,22 @@ class RegistrationStateTest {
             )
         assertTrue(registrationDraftFitsSavedState(normalShareDraft.toSavedValues()))
     }
+
+    private fun kakaoState() =
+        RegistrationUiState(items = listOf(RegistrationItem(1, rawLink = kakaoUrl, ranges = listOf(RegistrationRange(2)))))
+
+    private fun kakaoResult() =
+        WorkMetadataResult(
+            originalUrl = kakaoUrl,
+            finalUrl = "https://page.kakao.com/content/52742170",
+            resolvedPlatform = Platform.KAKAO_PAGE,
+            metadata =
+                WorkMetadata(
+                    title = MetadataCandidate("늑대와 향신료", ValueSource.HTML),
+                    authorDisplay = MetadataCandidate("ISUNA HASEKURA,KEITO KOUME", ValueSource.HTML),
+                    coverImageUrl = MetadataCandidate("https://example.com/cover.jpg", ValueSource.HTML),
+                ),
+        )
 
     private fun linkedState() =
         RegistrationUiState(

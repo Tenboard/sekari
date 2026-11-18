@@ -1,5 +1,6 @@
 package io.github.sekari.feature.library.registration
 
+import io.github.sekari.data.metadata.WorkMetadataResult
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.ShareInputError
 import io.github.sekari.data.share.parseShareInput
@@ -34,6 +35,7 @@ internal data class RegistrationItem(
     val rawLink: String = "",
     val unit: RegistrationUnit? = null,
     val ranges: List<RegistrationRange> = emptyList(),
+    val metadataResult: WorkMetadataResult? = null,
 ) {
     val hasInput: Boolean
         get() = platform != Platform.UNKNOWN || rawLink.isNotBlank() || unit != null || ranges.any { it.hasInput }
@@ -47,6 +49,10 @@ internal sealed interface RegistrationMetadataState {
         val itemId: Long,
         val url: String,
         val platform: Platform,
+    ) : RegistrationMetadataState
+
+    data class Succeeded(
+        val itemId: Long,
     ) : RegistrationMetadataState
 
     data class Failed(
@@ -96,6 +102,12 @@ internal fun parseRegistrationLink(rawLink: String): RegistrationLinkInfo {
                 null -> null
             },
     )
+}
+
+internal fun canRequestRegistrationMetadata(item: RegistrationItem): Boolean {
+    val link = parseRegistrationLink(item.rawLink)
+    return link.url != null && link.error == null && link.supported && link.detectedPlatform == Platform.KAKAO_PAGE &&
+        (item.platform == Platform.UNKNOWN || item.platform == Platform.KAKAO_PAGE)
 }
 
 internal data class RegistrationItemErrors(
@@ -244,9 +256,18 @@ internal sealed interface RegistrationAction {
         val value: String,
     ) : RegistrationAction
 
+    data class FetchMetadata(
+        val itemId: Long,
+    ) : RegistrationAction
+
     data class MetadataStarted(
         val itemId: Long,
         val requestId: Long,
+    ) : RegistrationAction
+
+    data class MetadataSucceeded(
+        val requestId: Long,
+        val result: WorkMetadataResult,
     ) : RegistrationAction
 
     data class MetadataFailed(
@@ -289,6 +310,45 @@ internal fun reduceRegistration(
             } else {
                 state
             }
+        }
+
+        is RegistrationAction.FetchMetadata -> {
+            return state
+        }
+
+        is RegistrationAction.MetadataSucceeded -> {
+            val loading = state.metadata as? RegistrationMetadataState.Loading ?: return state
+            val item = state.items.firstOrNull { it.id == loading.itemId } ?: return state
+            val result = action.result
+            if (loading.requestId != action.requestId || parseRegistrationLink(item.rawLink).url != loading.url ||
+                item.platform != loading.platform || !canRequestRegistrationMetadata(item) ||
+                result.originalUrl != loading.url || result.resolvedPlatform != Platform.KAKAO_PAGE
+            ) {
+                return state
+            }
+            return state.copy(
+                title =
+                    if (state.title.isEmpty() && !state.titleEdited) {
+                        result.metadata.title
+                            ?.value
+                            ?.takeIf { it.length <= 500 } ?: state.title
+                    } else {
+                        state.title
+                    },
+                author =
+                    if (state.author.isEmpty() && !state.authorEdited) {
+                        result.metadata.authorDisplay
+                            ?.value
+                            ?.takeIf { it.length <= MAX_SHARE_LENGTH } ?: state.author
+                    } else {
+                        state.author
+                    },
+                items =
+                    state.items.map {
+                        if (it.id == item.id) it.copy(platform = result.resolvedPlatform, metadataResult = result) else it
+                    },
+                metadata = RegistrationMetadataState.Succeeded(item.id),
+            )
         }
 
         is RegistrationAction.MetadataFailed -> {
@@ -344,11 +404,15 @@ internal fun reduceRegistration(
         }
 
         is RegistrationAction.PlatformChanged -> {
-            changeItem(action.itemId) { it.copy(platform = action.platform) }.copy(metadata = RegistrationMetadataState.NotRequested)
+            changeItem(action.itemId) {
+                it.copy(platform = action.platform, metadataResult = null)
+            }.copy(metadata = RegistrationMetadataState.NotRequested)
         }
 
         is RegistrationAction.LinkChanged -> {
-            changeItem(action.itemId) { it.copy(rawLink = action.value) }.copy(metadata = RegistrationMetadataState.NotRequested)
+            changeItem(action.itemId) {
+                it.copy(rawLink = action.value, metadataResult = null)
+            }.copy(metadata = RegistrationMetadataState.NotRequested)
         }
 
         is RegistrationAction.UnitChanged -> {

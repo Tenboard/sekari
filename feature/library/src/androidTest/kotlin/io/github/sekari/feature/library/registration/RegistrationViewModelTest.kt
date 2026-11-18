@@ -1,12 +1,32 @@
 package io.github.sekari.feature.library.registration
 
+import android.os.SystemClock
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.CoverStorage
+import io.github.sekari.data.metadata.HtmlFetchFailureReason
+import io.github.sekari.data.metadata.HtmlFetchResult
+import io.github.sekari.data.metadata.KakaoPageResolveFailureReason
+import io.github.sekari.data.metadata.KakaoPageResolveResult
+import io.github.sekari.data.metadata.KakaoPageTarget
+import io.github.sekari.data.metadata.MetadataCandidate
+import io.github.sekari.data.metadata.RenderedMetadataHtml
+import io.github.sekari.data.metadata.WorkMetadata
+import io.github.sekari.data.metadata.WorkMetadataResult
+import io.github.sekari.data.model.Platform
+import io.github.sekari.data.model.ValueSource
+import io.github.sekari.data.validation.MAX_SHARE_LENGTH
+import io.github.sekari.feature.library.registration.metadata.KakaoWebViewFailureReason
+import io.github.sekari.feature.library.registration.metadata.KakaoWebViewResult
+import io.github.sekari.feature.library.registration.metadata.RegistrationWebViewRequest
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -53,6 +73,425 @@ class RegistrationViewModelTest {
         }
 
     @Test
+    fun duplicateRequestsAreIgnoredAndSuccessfulResultsAreReusedForAnotherItem() =
+        runBlocking {
+            var resolveCount = 0
+            val saved = SavedStateHandle()
+            val model =
+                createModel(saved, resolvePage = { url ->
+                    resolveCount++
+                    KakaoPageResolveResult.Success(target.copy(originalUrl = url))
+                })
+            instrumentation.runOnMainSync {
+                model.onAction(RegistrationAction.LinkChanged(1, target.originalUrl))
+                model.onAction(RegistrationAction.FetchMetadata(1))
+                model.onAction(RegistrationAction.FetchMetadata(1))
+            }
+            val request = model.awaitWebViewRequest()
+            assertTrue(model.state.value.inputLocked)
+            assertEquals(1, resolveCount)
+            instrumentation.runOnMainSync { model.onMetadataWebViewResult(request.requestId, success()) }
+            model.awaitSucceeded()
+
+            var secondItemId = 0L
+            instrumentation.runOnMainSync {
+                model.onAction(RegistrationAction.AddItem)
+                secondItemId = model.state.value.items
+                    .last()
+                    .id
+                model.onAction(RegistrationAction.LinkChanged(secondItemId, target.originalUrl))
+                model.onAction(RegistrationAction.FetchMetadata(secondItemId))
+            }
+            assertEquals(1, resolveCount)
+            assertNull(model.metadataWebViewRequest.value)
+            assertEquals(RegistrationMetadataState.Succeeded(secondItemId), model.state.value.metadata)
+            assertEquals(
+                success().metadata,
+                model.state.value.items
+                    .last()
+                    .metadataResult,
+            )
+            assertEquals(
+                target.originalUrl,
+                model.state.value.items
+                    .first()
+                    .rawLink,
+            )
+
+            var draft: ArrayList<String>? = null
+            instrumentation.runOnMainSync { draft = saved["registrationDraft"] }
+            val restored = createModel(SavedStateHandle(mapOf("registrationDraft" to requireNotNull(draft))))
+            assertEquals("HTML 작품", restored.state.value.title)
+            assertEquals("HTML 작가", restored.state.value.author)
+            assertTrue(
+                restored.state.value.items
+                    .all { it.metadataResult == null },
+            )
+            assertNull(restored.metadataWebViewRequest.value)
+
+            instrumentation.runOnMainSync {
+                model.onAction(RegistrationAction.LinkChanged(secondItemId, "${target.originalUrl}&utm_source=other"))
+                model.onAction(RegistrationAction.FetchMetadata(secondItemId))
+            }
+            model.awaitWebViewRequest()
+            assertEquals(2, resolveCount)
+        }
+
+    @Test
+    fun httpAndWebViewShareOneDeadline() =
+        runBlocking<Unit> {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val budgetMillis = 2_000L
+            val model =
+                createModel(
+                    resolvePage = {
+                        entered.complete(Unit)
+                        release.await()
+                        KakaoPageResolveResult.Success(target)
+                    },
+                    metadataTimeoutMillis = budgetMillis,
+                )
+            var startedAt = 0L
+            instrumentation.runOnMainSync {
+                model.onAction(RegistrationAction.LinkChanged(1, target.originalUrl))
+                startedAt = SystemClock.elapsedRealtime()
+                model.onAction(RegistrationAction.FetchMetadata(1))
+            }
+            withTimeout(5_000) { entered.await() }
+            delay(1_000)
+            release.complete(Unit)
+            val request = model.awaitWebViewRequest()
+            val remaining = request.deadlineElapsedRealtimeMillis - SystemClock.elapsedRealtime()
+            assertTrue(remaining in 1 until budgetMillis - 800)
+            assertTrue(request.deadlineElapsedRealtimeMillis <= startedAt + budgetMillis + 100)
+
+            val failed = withTimeout(1_500) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+            assertFalse(failed.inputLocked)
+            assertTrue((failed.metadata as RegistrationMetadataState.Failed).message.contains("초과"))
+            withTimeout(5_000) { model.metadataWebViewRequest.first { it == null } }
+        }
+
+    @Test
+    fun cancellingDuringHttpCancelsTheResolverAndReleasesInput() =
+        runBlocking {
+            val entered = CompletableDeferred<Unit>()
+            val cancelled = CompletableDeferred<Unit>()
+            val model =
+                createModel(resolvePage = {
+                    entered.complete(Unit)
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        cancelled.complete(Unit)
+                    }
+                })
+            startLookup(model)
+            withTimeout(5_000) { entered.await() }
+            instrumentation.runOnMainSync { model.onAction(RegistrationAction.CancelMetadata) }
+            withTimeout(5_000) { cancelled.await() }
+            assertEquals(RegistrationMetadataState.Cancelled, model.state.value.metadata)
+            assertFalse(model.state.value.inputLocked)
+            assertNull(model.metadataWebViewRequest.value)
+        }
+
+    @Test
+    fun timeoutDuringHttpCancelsTheResolverAndAllowsManualInput() =
+        runBlocking {
+            val cancelled = CompletableDeferred<Unit>()
+            val model =
+                createModel(
+                    resolvePage = {
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            cancelled.complete(Unit)
+                        }
+                    },
+                    metadataTimeoutMillis = 100,
+                )
+            startLookup(model)
+            withTimeout(5_000) {
+                cancelled.await()
+                model.state.first { it.metadata is RegistrationMetadataState.Failed }
+            }
+            assertFalse(model.state.value.inputLocked)
+            assertNull(model.metadataWebViewRequest.value)
+            instrumentation.runOnMainSync { model.onAction(RegistrationAction.TitleChanged("직접 입력")) }
+            assertEquals("직접 입력", model.state.value.title)
+        }
+
+    @Test
+    fun cancelledWebViewCannotApplyOrCacheItsLateResultAfterTheUrlChanges() =
+        runBlocking {
+            var resolveCount = 0
+            val otherTarget =
+                KakaoPageTarget(
+                    originalUrl = "https://page.kakao.com/content/12345678",
+                    pageUrl = "https://page.kakao.com/content/12345678",
+                    contentId = "12345678",
+                )
+            val model =
+                createModel(resolvePage = { url ->
+                    resolveCount++
+                    KakaoPageResolveResult.Success(if (url == target.originalUrl) target else otherTarget)
+                })
+            startLookup(model)
+            val oldRequest = model.awaitWebViewRequest()
+            instrumentation.runOnMainSync {
+                model.cancelMetadata()
+                assertNull(model.metadataWebViewRequest.value)
+                model.onAction(RegistrationAction.LinkChanged(1, otherTarget.originalUrl))
+                model.onAction(RegistrationAction.FetchMetadata(1))
+            }
+            val currentRequest = model.awaitWebViewRequest()
+            instrumentation.runOnMainSync { model.onMetadataWebViewResult(oldRequest.requestId, success()) }
+            assertEquals(currentRequest.requestId, (model.state.value.metadata as RegistrationMetadataState.Loading).requestId)
+            assertEquals("", model.state.value.title)
+            instrumentation.runOnMainSync {
+                model.onMetadataWebViewResult(currentRequest.requestId, success(otherTarget, "다른 작품"))
+            }
+            model.awaitSucceeded()
+            assertEquals("다른 작품", model.state.value.title)
+
+            startLookup(model)
+            model.awaitWebViewRequest()
+            assertEquals(3, resolveCount)
+        }
+
+    @Test
+    fun previouslyEditedFieldsAndOwnershipInputsSurviveMetadataCompletion() =
+        runBlocking {
+            val model = createModel()
+            instrumentation.runOnMainSync {
+                model.onAction(RegistrationAction.TitleChanged("사용자 제목"))
+                model.onAction(RegistrationAction.AuthorChanged(""))
+                model.onAction(RegistrationAction.UnitChanged(1, RegistrationUnit.VOLUME))
+                model.onAction(RegistrationAction.RangeStartChanged(1, 2, "1"))
+                model.onAction(RegistrationAction.RangeEndChanged(1, 2, "3"))
+            }
+            startLookup(model)
+            val request = model.awaitWebViewRequest()
+            instrumentation.runOnMainSync {
+                model.onAction(RegistrationAction.TitleChanged("조회 중 입력"))
+                model.onAction(RegistrationAction.LinkChanged(1, "https://ridibooks.com/books/1"))
+                model.onMetadataWebViewResult(request.requestId, success())
+            }
+            model.awaitSucceeded()
+            val state = model.state.value
+            assertEquals("사용자 제목", state.title)
+            assertEquals("", state.author)
+            assertEquals(Platform.KAKAO_PAGE, state.items.single().platform)
+            assertEquals(target.originalUrl, state.items.single().rawLink)
+            assertEquals(RegistrationUnit.VOLUME, state.items.single().unit)
+            assertEquals(
+                RegistrationRange(2, "1", "3"),
+                state.items
+                    .single()
+                    .ranges
+                    .single(),
+            )
+        }
+
+    @Test
+    fun resolverFailuresAndUnexpectedExceptionsKeepTheDraftEditable() =
+        runBlocking {
+            val failures: List<suspend (String) -> KakaoPageResolveResult> =
+                listOf(
+                    {
+                        KakaoPageResolveResult.Failure(
+                            KakaoPageResolveFailureReason.FETCH_FAILED,
+                            HtmlFetchResult.Failure(it, HtmlFetchFailureReason.NETWORK_ERROR),
+                        )
+                    },
+                    { throw IllegalStateException("Synthetic resolver failure") },
+                )
+            for (resolve in failures) {
+                val model = createModel(resolvePage = resolve)
+                instrumentation.runOnMainSync { model.onAction(RegistrationAction.TitleChanged("보존할 제목")) }
+                startLookup(model)
+                withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+                assertFalse(model.state.value.inputLocked)
+                assertEquals("보존할 제목", model.state.value.title)
+                assertEquals(
+                    target.originalUrl,
+                    model.state.value.items
+                        .single()
+                        .rawLink,
+                )
+                assertNull(model.metadataWebViewRequest.value)
+                instrumentation.runOnMainSync { model.onAction(RegistrationAction.AuthorChanged("직접 입력한 작가")) }
+                assertEquals("직접 입력한 작가", model.state.value.author)
+            }
+        }
+
+    @Test
+    fun webViewFailureDoesNotCreateASuccessCache() =
+        runBlocking {
+            var resolveCount = 0
+            val model =
+                createModel(resolvePage = {
+                    resolveCount++
+                    KakaoPageResolveResult.Success(target)
+                })
+            startLookup(model)
+            val request = model.awaitWebViewRequest()
+            instrumentation.runOnMainSync {
+                model.onMetadataWebViewResult(
+                    request.requestId,
+                    KakaoWebViewResult.Failure(KakaoWebViewFailureReason.AUTHENTICATION_OR_BLOCK),
+                )
+            }
+            val failed = withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+            assertFalse(failed.inputLocked)
+            assertTrue((failed.metadata as RegistrationMetadataState.Failed).message.contains("로그인"))
+            assertNull(failed.items.single().metadataResult)
+            startLookup(model)
+            model.awaitWebViewRequest()
+            assertEquals(2, resolveCount)
+        }
+
+    @Test
+    fun aResultForAnotherWorkIsRejectedAndNotCached() =
+        runBlocking {
+            var resolveCount = 0
+            val model =
+                createModel(resolvePage = {
+                    resolveCount++
+                    KakaoPageResolveResult.Success(target)
+                })
+            startLookup(model)
+            val request = model.awaitWebViewRequest()
+            val wrongResult = success().let { it.copy(metadata = it.metadata.copy(finalUrl = "https://page.kakao.com/content/12345678")) }
+            instrumentation.runOnMainSync { model.onMetadataWebViewResult(request.requestId, wrongResult) }
+            withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+            assertEquals("", model.state.value.title)
+            assertNull(
+                model.state.value.items
+                    .single()
+                    .metadataResult,
+            )
+            assertFalse(model.state.value.inputLocked)
+            startLookup(model)
+            model.awaitWebViewRequest()
+            assertEquals(2, resolveCount)
+        }
+
+    @Test
+    fun metadataThatWouldOverflowTheSavedDraftFailsWithoutLeavingInputLocked() =
+        runBlocking {
+            val draft =
+                RegistrationUiState(
+                    items =
+                        listOf(RegistrationItem(1, rawLink = target.originalUrl)) +
+                            (2L..5L).map { RegistrationItem(it, rawLink = "x".repeat(15_000)) },
+                    nextId = 6,
+                ).toSavedValues()
+            assertTrue(registrationDraftFitsSavedState(draft))
+            val model = createModel(SavedStateHandle(mapOf("registrationDraft" to draft)))
+            startLookup(model)
+            val request = model.awaitWebViewRequest()
+            val result =
+                success().let {
+                    it.copy(
+                        metadata =
+                            it.metadata.copy(
+                                metadata = it.metadata.metadata.copy(
+                                    authorDisplay = MetadataCandidate("작".repeat(16_000), ValueSource.HTML),
+                                ),
+                            ),
+                    )
+                }
+            instrumentation.runOnMainSync { model.onMetadataWebViewResult(request.requestId, result) }
+            withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+            assertFalse(model.state.value.inputLocked)
+            assertEquals("", model.state.value.title)
+            assertEquals("", model.state.value.author)
+            assertNull(
+                model.state.value.items
+                    .first()
+                    .metadataResult,
+            )
+            assertEquals(
+                draft,
+                model.state.value
+                    .copy(metadata = RegistrationMetadataState.NotRequested)
+                    .toSavedValues(),
+            )
+        }
+
+    @Test
+    fun cachedMetadataAtTheSavedDraftBoundarySucceedsWithoutLeavingInputLocked() =
+        runBlocking {
+            assertCachedMetadataAtSavedStateBoundary(
+                platform = Platform.KAKAO_PAGE,
+                expectedMetadata = RegistrationMetadataState.Succeeded(2),
+            )
+        }
+
+    @Test
+    fun cachedPlatformChangeThatOverflowsTheSavedDraftFailsWithoutLeavingInputLocked() =
+        runBlocking {
+            assertCachedMetadataAtSavedStateBoundary(
+                platform = Platform.UNKNOWN,
+                expectedMetadata = RegistrationMetadataState.Failed(2, "불러온 정보를 입력란에 반영하지 못했어요."),
+            )
+        }
+
+    @Test
+    fun anInterruptedDraftRestoresAsCancelledWithoutRestartingTheRequest() =
+        runBlocking {
+            val saved = SavedStateHandle()
+            val model = createModel(saved)
+            startLookup(model)
+            model.awaitWebViewRequest()
+            var draft: ArrayList<String>? = null
+            instrumentation.runOnMainSync { draft = saved["registrationDraft"] }
+            var restoreResolveCount = 0
+            val restored =
+                createModel(
+                    SavedStateHandle(mapOf("registrationDraft" to requireNotNull(draft))),
+                    resolvePage = {
+                        restoreResolveCount++
+                        KakaoPageResolveResult.Success(target)
+                    },
+                )
+            assertEquals(RegistrationMetadataState.Cancelled, restored.state.value.metadata)
+            assertFalse(restored.state.value.inputLocked)
+            assertEquals(
+                target.originalUrl,
+                restored.state.value.items
+                    .single()
+                    .rawLink,
+            )
+            assertNull(restored.metadataWebViewRequest.value)
+            assertEquals(0, restoreResolveCount)
+        }
+
+    @Test
+    fun requestingCloseCancelsTheLookupBeforeDiscardConfirmation() =
+        runBlocking {
+            val saved = SavedStateHandle()
+            val model = createModel(saved)
+            startLookup(model)
+            val request = model.awaitWebViewRequest()
+            instrumentation.runOnMainSync {
+                model.onAction(RegistrationAction.RequestClose)
+                model.onMetadataWebViewResult(request.requestId, success())
+            }
+            assertTrue(model.state.value.showDiscardConfirmation)
+            assertEquals(RegistrationMetadataState.Cancelled, model.state.value.metadata)
+            assertNull(model.metadataWebViewRequest.value)
+            assertEquals("", model.state.value.title)
+            assertFalse(model.closed.value)
+            instrumentation.runOnMainSync {
+                model.onAction(RegistrationAction.ConfirmClose)
+            }
+            withTimeout(5_000) { model.closed.first { it } }
+            instrumentation.runOnMainSync { assertNull(saved.get<ArrayList<String>>("registrationDraft")) }
+        }
+
+    @Test
     fun restoredCoverIsPublishedAndClearedWhenDiscardIsConfirmed() =
         runBlocking {
             val fileName = "${UUID.randomUUID()}.jpg"
@@ -87,13 +526,144 @@ class RegistrationViewModelTest {
             }
         }
 
-    private fun createModel(saved: SavedStateHandle): RegistrationViewModel {
+    private suspend fun assertCachedMetadataAtSavedStateBoundary(
+        platform: Platform,
+        expectedMetadata: RegistrationMetadataState,
+    ) {
+        val draft =
+            RegistrationUiState(
+                items =
+                    listOf(
+                        RegistrationItem(1, platform = Platform.KAKAO_PAGE, rawLink = target.originalUrl),
+                        RegistrationItem(2, platform = platform, rawLink = target.originalUrl),
+                        RegistrationItem(3, platform = Platform.KAKAO_PAGE, rawLink = "${target.originalUrl}&source=second"),
+                    ) +
+                        (4L..7L).map {
+                            RegistrationItem(
+                                it,
+                                platform = Platform.KAKAO_PAGE,
+                                rawLink = "${target.originalUrl}&padding=${"x".repeat(13_000)}",
+                            )
+                        },
+                nextId = 8,
+            ).toSavedValues()
+        assertTrue(registrationDraftFitsSavedState(draft))
+        val saved = SavedStateHandle(mapOf("registrationDraft" to draft))
+        var resolveCount = 0
+        val model =
+            createModel(saved, resolvePage = { url ->
+                resolveCount++
+                KakaoPageResolveResult.Success(target.copy(originalUrl = url))
+            })
+        instrumentation.runOnMainSync { model.onAction(RegistrationAction.FetchMetadata(1)) }
+        val request = model.awaitWebViewRequest()
+        instrumentation.runOnMainSync { model.onMetadataWebViewResult(request.requestId, success()) }
+        model.awaitSucceeded()
+
+        instrumentation.runOnMainSync { model.onAction(RegistrationAction.FetchMetadata(3)) }
+        model.awaitWebViewRequest()
+        instrumentation.runOnMainSync { model.onAction(RegistrationAction.CancelMetadata) }
+        val cancelled = model.state.value
+        assertEquals(RegistrationMetadataState.Cancelled, cancelled.metadata)
+
+        var minimum = 0
+        var maximum = MAX_SHARE_LENGTH
+        while (minimum < maximum) {
+            val candidate = (minimum + maximum + 1) / 2
+            val values = cancelled.copy(author = "가".repeat(candidate), authorEdited = true).toSavedValues()
+            if (registrationDraftFitsSavedState(values)) minimum = candidate else maximum = candidate - 1
+        }
+        assertTrue(minimum in 1 until MAX_SHARE_LENGTH)
+        val boundaryAuthor = "가".repeat(minimum)
+        instrumentation.runOnMainSync { model.onAction(RegistrationAction.AuthorChanged(boundaryAuthor)) }
+        val boundary = model.state.value
+        val lastValidDraft = boundary.toSavedValues()
+        assertEquals(boundaryAuthor, boundary.author)
+        assertTrue(registrationDraftFitsSavedState(lastValidDraft))
+        assertFalse(registrationDraftFitsSavedState(boundary.copy(author = boundaryAuthor + "가").toSavedValues()))
+        assertFalse(registrationDraftFitsSavedState(boundary.copy(metadata = expectedMetadata).toSavedValues()))
+
+        instrumentation.runOnMainSync { model.onAction(RegistrationAction.FetchMetadata(2)) }
+        val completed = model.state.value
+        assertEquals(expectedMetadata, completed.metadata)
+        assertFalse(completed.inputLocked)
+        assertEquals(2, resolveCount)
+        assertNull(model.metadataWebViewRequest.value)
+        assertEquals(lastValidDraft, completed.copy(metadata = RegistrationMetadataState.Cancelled).toSavedValues())
+        val cachedItem = completed.items.single { it.id == 2L }
+        assertEquals(platform, cachedItem.platform)
+        assertEquals(if (expectedMetadata is RegistrationMetadataState.Succeeded) success().metadata else null, cachedItem.metadataResult)
+        instrumentation.runOnMainSync { assertEquals(lastValidDraft, saved.get<ArrayList<String>>("registrationDraft")) }
+
+        val restored = createModel(SavedStateHandle(mapOf("registrationDraft" to lastValidDraft)))
+        assertEquals(lastValidDraft, restored.state.value.toSavedValues())
+        assertFalse(restored.state.value.inputLocked)
+        assertNull(restored.metadataWebViewRequest.value)
+        assertTrue(
+            restored.state.value.items
+                .all { it.metadataResult == null },
+        )
+
+        instrumentation.runOnMainSync { model.onAction(RegistrationAction.RequestClose) }
+        assertTrue(model.state.value.showDiscardConfirmation)
+        instrumentation.runOnMainSync { model.onAction(RegistrationAction.ConfirmClose) }
+        withTimeout(5_000) { model.closed.first { it } }
+        instrumentation.runOnMainSync { assertNull(saved.get<ArrayList<String>>("registrationDraft")) }
+    }
+
+    private fun createModel(
+        saved: SavedStateHandle = SavedStateHandle(),
+        resolvePage: suspend (String) -> KakaoPageResolveResult = { KakaoPageResolveResult.Success(target) },
+        metadataTimeoutMillis: Long = 15_000,
+    ): RegistrationViewModel {
         lateinit var model: RegistrationViewModel
         instrumentation.runOnMainSync {
-            model = RegistrationViewModel(covers, saved)
+            model = RegistrationViewModel(covers, saved, resolvePage, metadataTimeoutMillis)
             store.put(models.size.toString(), model)
             models += model
         }
         return model
     }
+
+    private fun startLookup(model: RegistrationViewModel) {
+        instrumentation.runOnMainSync {
+            model.onAction(RegistrationAction.LinkChanged(1, target.originalUrl))
+            model.onAction(RegistrationAction.FetchMetadata(1))
+        }
+    }
+
+    private suspend fun RegistrationViewModel.awaitWebViewRequest(): RegistrationWebViewRequest =
+        withTimeout(5_000) { metadataWebViewRequest.filterNotNull().first() }
+
+    private suspend fun RegistrationViewModel.awaitSucceeded(): RegistrationUiState =
+        withTimeout(5_000) { state.first { it.metadata is RegistrationMetadataState.Succeeded } }
+
+    private fun success(
+        target: KakaoPageTarget = this.target,
+        title: String = "HTML 작품",
+    ): KakaoWebViewResult.Success =
+        KakaoWebViewResult.Success(
+            metadata =
+                WorkMetadataResult(
+                    originalUrl = target.originalUrl,
+                    finalUrl = target.pageUrl,
+                    resolvedPlatform = Platform.KAKAO_PAGE,
+                    metadata =
+                        WorkMetadata(
+                            title = MetadataCandidate(title, ValueSource.HTML),
+                            authorDisplay = MetadataCandidate("HTML 작가", ValueSource.HTML),
+                            coverImageUrl = MetadataCandidate("https://example.com/cover.jpg", ValueSource.HTML),
+                            contentId = MetadataCandidate(target.contentId, ValueSource.HTML),
+                        ),
+                ),
+            snapshot = RenderedMetadataHtml(target, target.pageUrl, "<head></head>"),
+            elapsedMillis = 1,
+        )
+
+    private val target =
+        KakaoPageTarget(
+            originalUrl = "https://link-page.kakao.com/open/content?series_id=52742170",
+            pageUrl = "https://page.kakao.com/content/52742170",
+            contentId = "52742170",
+        )
 }

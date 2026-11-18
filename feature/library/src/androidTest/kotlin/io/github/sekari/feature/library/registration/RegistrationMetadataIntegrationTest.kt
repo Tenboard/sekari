@@ -1,0 +1,395 @@
+package io.github.sekari.feature.library.registration
+
+import android.graphics.Bitmap
+import android.os.SystemClock
+import android.view.View
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.sekari.data.CoverStorage
+import io.github.sekari.data.metadata.KakaoPageResolveResult
+import io.github.sekari.data.metadata.KakaoPageTarget
+import io.github.sekari.feature.library.registration.metadata.KakaoMetadataWebView
+import io.github.sekari.feature.library.registration.metadata.KakaoWebViewResult
+import io.github.sekari.ui.theme.SekariTheme
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+
+@RunWith(AndroidJUnit4::class)
+class RegistrationMetadataIntegrationTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val store = ViewModelStore()
+    private var session: Session? = null
+
+    @After
+    fun closeSession() =
+        runBlocking<Unit> {
+            instrumentation.runOnMainSync {
+                session?.runtime?.close()
+                store.clear()
+            }
+            withTimeout(5_000) {
+                session
+                    ?.model
+                    ?.viewModelScope
+                    ?.coroutineContext
+                    ?.get(Job)
+                    ?.join()
+            }
+        }
+
+    @Test
+    fun buttonResolvesSharedUrlParsesRenderedHtmlAndReusesTheSuccessfulResult() {
+        val resolved = CompletableDeferred<Unit>()
+        val session = showRegistration { originalUrl ->
+            resolved.await()
+            target(originalUrl)
+        }
+        val sharedText = "$ORIGINAL_URL [카카오페이지] 공유 제목 | 공유 작가"
+        startFetch(sharedText)
+
+        assertInputsLocked()
+        compose.runOnIdle {
+            assertNull(session.runtime)
+            assertEquals(listOf(ORIGINAL_URL), session.resolvedUrls)
+        }
+        resolved.complete(Unit)
+        awaitJavascriptReady(session)
+        assertInputsLocked()
+        compose.runOnIdle {
+            val webView = checkNotNull(session.runtime).view
+            assertTrue(webView.width > 0 && webView.height > 0)
+            assertFalse(webView.isFocusable)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, webView.importantForAccessibility)
+            assertTrue(session.webViewTimeout in 1L until 15_000L)
+            assertEquals("", session.model.state.value.title)
+        }
+        compose.onNodeWithTag("metadataStatus").performScrollTo()
+        captureScreenshot("registration-metadata-loading.png")
+        publishMetadata(session)
+        compose.waitUntil(8_000) { session.model.state.value.metadata is RegistrationMetadataState.Succeeded }
+
+        compose
+            .onNodeWithTag("registrationTitle")
+            .performScrollTo()
+            .assertIsEnabled()
+            .assertTextContains("합성 검증 작품")
+        compose.onNodeWithTag("registrationAuthor").assertTextContains("합성 작가")
+        compose.runOnIdle {
+            val item = session.model.state.value.items
+                .single()
+            val result = checkNotNull(item.metadataResult)
+            assertEquals(sharedText, item.rawLink)
+            assertEquals(ORIGINAL_URL, result.originalUrl)
+            assertEquals(TARGET_URL, result.finalUrl)
+            assertEquals("https://dn-img-page.kakao.com/synthetic-cover.jpg", result.metadata.coverImageUrl?.value)
+            assertTrue(checkNotNull(session.runtime).closed)
+            assertFalse(session.model.state.value.inputLocked)
+        }
+        captureScreenshot("registration-metadata-success.png")
+        compose.onNodeWithTag("fetchMetadata-1").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(1, session.resolvedUrls.size)
+            assertEquals(1, session.createdCount)
+            assertEquals(1, session.callbackCount)
+        }
+        assertEquals(1, session.requests.count { it == TARGET_URL })
+    }
+
+    @Test
+    fun cancellingDuringRenderingClosesTheWebViewAndKeepsManualInput() {
+        val session = showRegistration()
+        compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement("직접 입력한 제목")
+        startFetch()
+        awaitJavascriptReady(session)
+
+        compose.onNodeWithTag("cancelMetadata").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.runOnUiThread { session.runtime?.closed == true } }
+
+        compose.onNodeWithTag("registrationTitle").assertIsEnabled().assertTextContains("직접 입력한 제목")
+        compose.onNodeWithTag("link-1").assertIsEnabled()
+        compose.runOnIdle {
+            assertEquals(RegistrationMetadataState.Cancelled, session.model.state.value.metadata)
+            assertEquals(
+                ORIGINAL_URL,
+                session.model.state.value.items
+                    .single()
+                    .rawLink,
+            )
+            assertNull(
+                session.model.state.value.items
+                    .single()
+                    .metadataResult,
+            )
+            assertEquals(0, session.callbackCount)
+        }
+    }
+
+    @Test
+    fun stoppingTheScreenCancelsTheHttpPhaseBeforeAWebViewExists() {
+        val cancelled = AtomicBoolean(false)
+        val session = showRegistration {
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled.set(true)
+            }
+        }
+        startFetch()
+        assertInputsLocked()
+
+        try {
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            instrumentation.runOnMainSync { assertTrue(cancelled.get()) }
+        } finally {
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        }
+
+        compose.onNodeWithTag("registrationTitle").assertIsEnabled()
+        compose.runOnIdle {
+            assertEquals(RegistrationMetadataState.Cancelled, session.model.state.value.metadata)
+            assertNull(session.model.metadataWebViewRequest.value)
+            assertNull(session.runtime)
+            assertEquals(1, session.resolvedUrls.size)
+        }
+    }
+
+    @Test
+    fun stoppingTheScreenClosesTheWebViewWithoutRestartingOnResume() {
+        val session = showRegistration()
+        startFetch()
+        awaitJavascriptReady(session)
+
+        try {
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            instrumentation.runOnMainSync { assertTrue(checkNotNull(session.runtime).closed) }
+        } finally {
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        }
+
+        compose.onNodeWithTag("registrationTitle").assertIsEnabled()
+        compose.runOnIdle {
+            assertEquals(RegistrationMetadataState.Cancelled, session.model.state.value.metadata)
+            assertNull(session.model.metadataWebViewRequest.value)
+            assertEquals(1, session.createdCount)
+            assertEquals(0, session.callbackCount)
+        }
+    }
+
+    @Test
+    fun aMissingWebViewProviderReturnsToManualInput() {
+        val session = showRegistration(webViewUnavailable = true)
+        startFetch()
+        compose.waitUntil(5_000) { session.model.state.value.metadata is RegistrationMetadataState.Failed }
+
+        compose.onNodeWithTag("registrationTitle").assertIsEnabled()
+        compose.onNodeWithTag("link-1").assertIsEnabled().assertTextContains(ORIGINAL_URL)
+        compose.runOnIdle {
+            assertFalse(session.model.state.value.inputLocked)
+            assertNull(session.model.metadataWebViewRequest.value)
+            assertNull(
+                session.model.state.value.items
+                    .single()
+                    .metadataResult,
+            )
+        }
+    }
+
+    @Test
+    fun creationPastTheDeadlineClosesWithoutLoadingAndKeepsManualInput() {
+        val session = showRegistration(expireDuringWebViewCreation = true, metadataTimeoutMillis = 2_000)
+        compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement("시간 초과 후에도 유지할 제목")
+        startFetch()
+        compose.waitUntil(5_000) { session.model.state.value.metadata is RegistrationMetadataState.Failed }
+
+        compose.onNodeWithTag("registrationTitle").assertIsEnabled().assertTextContains("시간 초과 후에도 유지할 제목")
+        compose.onNodeWithTag("link-1").assertIsEnabled().assertTextContains(ORIGINAL_URL)
+        compose.runOnIdle {
+            val state = session.model.state.value
+            assertTrue((state.metadata as RegistrationMetadataState.Failed).message.contains("초과"))
+            assertFalse(state.inputLocked)
+            assertEquals(1, session.createdCount)
+            assertTrue(session.webViewTimeout > 0)
+            assertEquals(0, session.loadCount)
+            assertEquals(1, session.callbackCount)
+            assertTrue(checkNotNull(session.runtime).closed)
+            assertNull(session.model.metadataWebViewRequest.value)
+            assertNull(state.items.single().metadataResult)
+        }
+    }
+
+    private fun showRegistration(
+        webViewUnavailable: Boolean = false,
+        expireDuringWebViewCreation: Boolean = false,
+        metadataTimeoutMillis: Long = 15_000,
+        resolvePage: suspend (String) -> KakaoPageResolveResult = ::target,
+    ): Session {
+        val html = instrumentation.context.assets
+            .open("metadata/webview/delayed-og.synthetic.html")
+            .use { it.readBytes() }
+        lateinit var created: Session
+        instrumentation.runOnMainSync {
+            val model = RegistrationViewModel(
+                covers = CoverStorage(instrumentation.targetContext),
+                saved = SavedStateHandle(),
+                resolvePage = { url ->
+                    created.resolvedUrls += url
+                    resolvePage(url)
+                },
+                metadataTimeoutMillis = metadataTimeoutMillis,
+            )
+            created = Session(model)
+            store.put("registration", model)
+        }
+        session = created
+        compose.setContent {
+            SekariTheme(darkTheme = false) {
+                RegistrationContent(
+                    model = created.model,
+                    snackbar = remember { SnackbarHostState() },
+                    onMessage = {},
+                    onClose = {},
+                    createMetadataWebView = { context, target, timeout, onResult ->
+                        check(!webViewUnavailable) { "Synthetic missing WebView provider" }
+                        created.createdCount++
+                        created.webViewTimeout = timeout
+                        KakaoMetadataWebView(
+                            context = context,
+                            target = target,
+                            timeoutMillis = timeout,
+                            intercept = { request ->
+                                created.requests += request.url.toString()
+                                val body = if (request.isForMainFrame && request.url.toString() == TARGET_URL) html else ByteArray(0)
+                                WebResourceResponse("text/html", "UTF-8", ByteArrayInputStream(body))
+                            },
+                            createView = { viewContext ->
+                                if (expireDuringWebViewCreation) {
+                                    object : WebView(viewContext) {
+                                        override fun loadUrl(url: String) {
+                                            created.loadCount++
+                                        }
+                                    }
+                                } else {
+                                    WebView(viewContext)
+                                }
+                            },
+                            onResult = { result: KakaoWebViewResult ->
+                                created.callbackCount++
+                                onResult(result)
+                            },
+                        ).also {
+                            created.runtime = it
+                            if (expireDuringWebViewCreation) SystemClock.sleep(timeout + 50)
+                        }
+                    },
+                )
+            }
+        }
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand)).performSemanticsAction(SemanticsActions.Expand)
+        return created
+    }
+
+    private fun startFetch(rawLink: String = ORIGINAL_URL) {
+        compose.onNodeWithTag("link-1").performScrollTo().performTextReplacement(rawLink)
+        compose
+            .onNodeWithTag("fetchMetadata-1")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+    }
+
+    private fun assertInputsLocked() {
+        compose.onNodeWithTag("registrationTitle").assertIsNotEnabled()
+        compose.onNodeWithTag("registrationAuthor").assertIsNotEnabled()
+        compose.onNodeWithTag("link-1").assertIsNotEnabled()
+        compose.onNodeWithTag("pickCover").assertIsNotEnabled()
+        compose.onNodeWithTag("metadataStatus").assertExists()
+    }
+
+    private fun awaitJavascriptReady(session: Session) {
+        val ready = AtomicBoolean(false)
+        compose.waitUntil(8_000) {
+            instrumentation.runOnMainSync {
+                session.runtime?.takeUnless { it.closed }?.view?.evaluateJavascript("typeof window.publishMetadata === 'function'") {
+                    if (it == "true") ready.set(true)
+                }
+            }
+            ready.get()
+        }
+    }
+
+    private fun publishMetadata(session: Session) {
+        compose.runOnIdle { checkNotNull(session.runtime).view.evaluateJavascript("window.publishMetadata();", null) }
+    }
+
+    private fun captureScreenshot(fileName: String) {
+        compose.waitForIdle()
+        val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        val directory = File(checkNotNull(instrumentation.targetContext.getExternalFilesDir(null)), "registration-metadata")
+        check(directory.isDirectory || directory.mkdirs())
+        try {
+            File(directory, fileName).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private class Session(
+        val model: RegistrationViewModel,
+    ) {
+        val resolvedUrls = CopyOnWriteArrayList<String>()
+        val requests = CopyOnWriteArrayList<String>()
+
+        @Volatile
+        var runtime: KakaoMetadataWebView? = null
+        var createdCount = 0
+        var callbackCount = 0
+        var webViewTimeout = 0L
+        var loadCount = 0
+    }
+
+    private companion object {
+        const val ORIGINAL_URL = "https://link-page.kakao.com/open/content?utm_source=sh_more&series_id=52742170&keep=a%2Fb+Z#shared"
+        const val TARGET_URL = "https://page.kakao.com/content/52742170"
+
+        fun target(originalUrl: String): KakaoPageResolveResult =
+            KakaoPageResolveResult.Success(KakaoPageTarget(originalUrl, TARGET_URL, "52742170"))
+    }
+}

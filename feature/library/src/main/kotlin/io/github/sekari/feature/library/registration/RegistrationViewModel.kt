@@ -143,6 +143,11 @@ internal class RegistrationViewModel internal constructor(
                 return
             }
 
+            RegistrationAction.Reset -> {
+                resetState()
+                return
+            }
+
             RegistrationAction.CancelMetadata -> {
                 cancelMetadata()
                 return
@@ -427,6 +432,21 @@ internal class RegistrationViewModel internal constructor(
                 Log.w("Sekari", "Temporary cover cleanup failed", error)
             }
         }
+    }
+
+    private fun resetState() {
+        val previousCover = coverFileName.value
+        coverRequest++
+        coverFileName.value = null
+        updateCoverPreview(null)
+        lastDecodedCover = null
+        _coverLoading.value = false
+        cancelMetadata()
+        _state.value = RegistrationUiState()
+        saved.remove<ArrayList<String>>("registrationDraft")
+        saved.remove<String>("selectedCover")
+        coverImport?.cancel()
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { discardCover(previousCover) }
     }
 
     fun notify(value: String) {

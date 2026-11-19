@@ -273,6 +273,8 @@ internal sealed interface RegistrationAction {
         val message: String,
     ) : RegistrationAction
 
+    data object Reset : RegistrationAction
+
     data object CancelMetadata : RegistrationAction
 
     data object RequestClose : RegistrationAction
@@ -469,5 +471,7 @@ internal fun reduceRegistration(
                 state.copy(metadata = RegistrationMetadataState.Loading(action.requestId, item.id, link.url, item.platform))
             }
         }
+
+        RegistrationAction.Reset -> RegistrationUiState()
     }
 }

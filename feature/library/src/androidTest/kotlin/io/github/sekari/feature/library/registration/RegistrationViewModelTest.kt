@@ -607,6 +607,35 @@ class RegistrationViewModelTest {
             }
         }
 
+    @Test
+    fun resetImmediatelyClearsBothCoverSourcesAndDiscardsTheDraft() =
+        runBlocking {
+            val fileName = "${UUID.randomUUID()}.jpg"
+            val file = requireNotNull(covers.fileFor(fileName))
+            val directory = requireNotNull(file.parentFile)
+            check(directory.isDirectory || directory.mkdirs())
+            assertTrue(file.createNewFile())
+            val saved = SavedStateHandle(mapOf("selectedCover" to fileName))
+            val model = createModel(saved, loadCoverPreview = { byteArrayOf(1) })
+            startLookup(model)
+            val request = model.awaitWebViewRequest()
+            instrumentation.runOnMainSync { model.onMetadataWebViewResult(request.requestId, success()) }
+            withTimeout(5_000) { model.coverPreview.first { it is RegistrationCoverPreview.Ready } }
+
+            instrumentation.runOnMainSync {
+                assertEquals(file, model.coverFile.value)
+                model.onAction(RegistrationAction.Reset)
+                assertEquals(RegistrationUiState(), model.state.value)
+                assertEquals(RegistrationCoverPreview.None, model.coverPreview.value)
+                assertNull(saved.get<String>("selectedCover"))
+                assertNull(saved.get<ArrayList<String>>("registrationDraft"))
+            }
+            withTimeout(5_000) {
+                model.coverFile.first { it == null }
+                while (file.exists()) delay(10)
+            }
+        }
+
     private suspend fun assertCachedMetadataAtSavedStateBoundary(
         platform: Platform,
         expectedMetadata: RegistrationMetadataState,

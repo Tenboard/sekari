@@ -103,6 +103,11 @@ internal fun RegistrationScreen(
                 },
                 actions = {
                     TextButton(
+                        onClick = { onAction(RegistrationAction.Reset) },
+                        modifier = Modifier.padding(end = 8.dp),
+                    ) { Text(text = "초기화") }
+
+                    TextButton(
                         onClick = { onAction(RegistrationAction.RequestClose) },
                         modifier = Modifier.padding(end = 8.dp).semantics { contentDescription = "작품 추가 닫기" },
                     ) { Text(text = "닫기") }

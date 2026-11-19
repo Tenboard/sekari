@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -190,6 +191,8 @@ private fun RegistrationField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     placeholder: String? = null,
 ) {
+    var isFocused by remember { mutableStateOf(false) }
+
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -230,7 +233,10 @@ private fun RegistrationField(
                         MaterialTheme.colorScheme.outline
                     },
                     RoundedCornerShape(8.dp),
-                ).padding(12.dp),
+                ).padding(12.dp)
+                .onFocusChanged { focusState ->
+                    isFocused = focusState.isFocused
+                },
             decorationBox = { innerTextField ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (loading && value.isEmpty()) {
@@ -239,7 +245,7 @@ private fun RegistrationField(
                                 .fillMaxWidth(0.66f)
                                 .height(16.dp),
                         )
-                    } else if (value.isEmpty() && placeholder != null) {
+                    } else if (value.isEmpty() && placeholder != null && !isFocused) {
                         Text(
                             text = placeholder,
                             style =

@@ -4,9 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -107,10 +105,8 @@ internal fun RegistrationCoverPicker(
                 textAlign = TextAlign.Center,
             )
         }
-        if (display == CoverDisplay.LOADING && inputLocked && file == null) {
+        if (coverLoading || (display == CoverDisplay.LOADING && file == null)) {
             RegistrationSkeleton(modifier = Modifier.fillMaxSize())
-        } else if (display == CoverDisplay.LOADING || coverLoading) {
-            CircularProgressIndicator(modifier = Modifier.size(24.dp))
         }
     }
 }

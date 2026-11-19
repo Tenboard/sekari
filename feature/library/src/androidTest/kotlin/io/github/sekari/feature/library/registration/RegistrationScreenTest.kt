@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.DeviceConfigurationOverride
@@ -25,6 +26,7 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -189,6 +191,33 @@ class RegistrationScreenTest {
         assertEquals(entered.items, current().items)
         compose.onNodeWithTag("link-${item.id}").assertIsEnabled()
         assertEquals(0, pickedCovers)
+    }
+
+    @Test
+    fun loadingAnimatesEmptyTitleAuthorAndCover() {
+        val item = populated().items.single()
+        val initial = RegistrationUiState(
+            items = listOf(item),
+            metadata = RegistrationMetadataState.Loading(1, item.id, item.rawLink, item.platform),
+        )
+        compose.mainClock.autoAdvance = false
+        compose.setContent { Registration(initial = initial) }
+        compose.mainClock.advanceTimeBy(400)
+        val tags = listOf("registrationTitle", "registrationAuthor", "pickCover")
+        val firstFrame = tags.associateWith {
+            compose
+                .onNodeWithTag(it)
+                .assertIsDisplayed()
+                .captureToImage()
+                .asAndroidBitmap()
+        }
+
+        compose.mainClock.advanceTimeBy(480)
+
+        for (tag in tags) {
+            val nextFrame = compose.onNodeWithTag(tag).captureToImage().asAndroidBitmap()
+            assertFalse("$tag should shimmer during lookup", firstFrame.getValue(tag).sameAs(nextFrame))
+        }
     }
 
     @Test

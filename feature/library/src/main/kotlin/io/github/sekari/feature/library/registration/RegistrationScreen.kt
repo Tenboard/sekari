@@ -1,12 +1,18 @@
 package io.github.sekari.feature.library.registration
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,6 +45,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -177,7 +190,7 @@ internal fun RegistrationScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp),
+                                .heightIn(min = 64.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -185,8 +198,9 @@ internal fun RegistrationScreen(
                                 style = MaterialTheme.typography.titleLarge,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (coverInSheet) coverPicker(Modifier.size(48.dp, 64.dp).padding(bottom = 8.dp))
+                            if (coverInSheet) coverPicker(Modifier.size(48.dp, 64.dp))
                         }
+                        Spacer(Modifier.height(4.dp))
                         RegistrationForm(
                             state = state,
                             fetchEnabled = !coverLoading,
@@ -249,12 +263,29 @@ internal fun RegistrationScreen(
 
 @Composable
 internal fun RegistrationSkeleton(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "Registration shimmer")
+    val progress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(durationMillis = 1000, easing = LinearEasing)),
+        label = "Band position",
+    )
+    val surface = MaterialTheme.colorScheme.surfaceContainerHighest
+    val base = lerp(surface, MaterialTheme.colorScheme.onSurface, 0.08f)
+    val highlight = lerp(surface, Color.White, 0.18f)
     Box(
         modifier = modifier
-            .background(
-                MaterialTheme.colorScheme.surfaceContainerHighest,
-                MaterialTheme.shapes.small,
-            ).clearAndSetSemantics {},
+            .clip(MaterialTheme.shapes.small)
+            .background(base)
+            .drawWithCache {
+                val band = Size(size.width * 0.65f, size.height)
+                val brush = Brush.horizontalGradient(listOf(base, highlight, base))
+                onDrawBehind {
+                    translate(left = (size.width + band.width) * progress - band.width) {
+                        drawRect(brush = brush, size = band)
+                    }
+                }
+            }.clearAndSetSemantics {},
     )
 }
 

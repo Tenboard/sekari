@@ -74,6 +74,7 @@ class RegistrationStateTest {
                 .getValue(1)
                 .linkError,
         )
+        assertEquals(mismatch, reduceRegistration(mismatch, RegistrationAction.MetadataStarted(1, 10)))
     }
 
     @Test
@@ -90,6 +91,10 @@ class RegistrationStateTest {
                 .linkError,
         )
         assertEquals(shared, state.items.single().rawLink)
+        assertEquals(
+            RegistrationMetadataState.Loading(10, 1, naverUrl, Platform.RIDI),
+            reduceRegistration(state, RegistrationAction.MetadataStarted(1, 10)).metadata,
+        )
     }
 
     @Test
@@ -337,9 +342,9 @@ class RegistrationStateTest {
     @Test
     fun metadataRequestsAcceptKakaoLinksWithoutOtherRegistrationFields() {
         val item = RegistrationItem(1, rawLink = kakaoUrl)
-        assertTrue(canRequestRegistrationMetadata(item))
-        assertTrue(canRequestRegistrationMetadata(item.copy(platform = Platform.KAKAO_PAGE)))
-        assertTrue(canRequestRegistrationMetadata(item.copy(rawLink = "https://page.kakao.com/content/52742170")))
+        assertTrue(canRequestKakaoMetadata(item))
+        assertTrue(canRequestKakaoMetadata(item.copy(platform = Platform.KAKAO_PAGE)))
+        assertTrue(canRequestKakaoMetadata(item.copy(rawLink = "https://page.kakao.com/content/52742170")))
         for (invalid in listOf(
             item.copy(platform = Platform.RIDI),
             item.copy(platform = Platform.NAVER_SERIES),
@@ -351,11 +356,72 @@ class RegistrationStateTest {
             item.copy(rawLink = naverUrl),
             item.copy(rawLink = "https://series.naver.com/comic/detail.series?productNo=123"),
         )) {
-            assertFalse(invalid.toString(), canRequestRegistrationMetadata(invalid))
+            assertFalse(invalid.toString(), canRequestKakaoMetadata(invalid))
         }
         val state = RegistrationUiState(items = listOf(item))
         assertEquals(state, reduceRegistration(state, RegistrationAction.FetchMetadata(item.id)))
         assertTrue(reduceRegistration(state, RegistrationAction.MetadataStarted(item.id, 10)).inputLocked)
+    }
+
+    @Test
+    fun staticResultsFillAnUnknownPlatformAndAcceptAMatchingSelection() {
+        val metadata = WorkMetadata(title = MetadataCandidate("마남 이치", ValueSource.HTML))
+        for ((resolvedPlatform, detailUrl) in listOf(
+            Platform.RIDI to "https://ridibooks.com/books/1019109406",
+            Platform.NAVER_SERIES to "https://series.naver.com/comic/detail.series?productNo=13278059",
+        )) {
+            for (originalUrl in listOf(naverUrl, detailUrl)) {
+                val result = WorkMetadataResult(originalUrl, detailUrl, resolvedPlatform, metadata)
+                for (selection in listOf(Platform.UNKNOWN, resolvedPlatform)) {
+                    val item = RegistrationItem(1, platform = selection, rawLink = originalUrl)
+                    val initial = RegistrationUiState(items = listOf(item))
+                    val loading = reduceRegistration(initial, RegistrationAction.MetadataStarted(1, 10))
+                    val succeeded = reduceRegistration(loading, RegistrationAction.MetadataSucceeded(10, result))
+
+                    assertEquals(RegistrationMetadataState.Succeeded(1), succeeded.metadata)
+                    assertEquals("마남 이치", succeeded.title)
+                    assertEquals(item.copy(platform = resolvedPlatform, metadataResult = result), succeeded.items.single())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun finalShortLinkPlatformConflictPreservesTheDraftUntilTheUserCorrectsTheirSelection() {
+        val state = reduceRegistration(rangeState("4", "6"), RegistrationAction.LinkChanged(1, naverUrl))
+        val loading = reduceRegistration(state, RegistrationAction.MetadataStarted(1, 10))
+        val seriesResult = WorkMetadataResult(
+            originalUrl = naverUrl,
+            finalUrl = "https://series.naver.com/comic/detail.series?productNo=13278059",
+            resolvedPlatform = Platform.NAVER_SERIES,
+            metadata = WorkMetadata(authorDisplay = MetadataCandidate("HTML 작가", ValueSource.HTML)),
+        )
+        val success = RegistrationAction.MetadataSucceeded(10, seriesResult)
+        for (invalid in listOf(
+            success.copy(requestId = 9),
+            success.copy(result = seriesResult.copy(originalUrl = ridiUrl)),
+            success.copy(result = seriesResult.copy(resolvedPlatform = Platform.UNKNOWN)),
+        )) {
+            assertEquals(loading, reduceRegistration(loading, invalid))
+        }
+        val cancelled = reduceRegistration(loading, RegistrationAction.CancelMetadata)
+        assertEquals(cancelled, reduceRegistration(cancelled, success))
+
+        val failed = reduceRegistration(loading, success)
+        val failure = failed.metadata as RegistrationMetadataState.Failed
+        assertEquals(1L, failure.itemId)
+        assertTrue(failure.message.contains(Platform.RIDI.label))
+        assertTrue(failure.message.contains(Platform.NAVER_SERIES.label))
+        assertEquals(state.copy(metadata = failure), failed)
+        assertFalse(failed.inputLocked)
+
+        val corrected = reduceRegistration(failed, RegistrationAction.PlatformChanged(1, Platform.NAVER_SERIES))
+        val retry = reduceRegistration(corrected, RegistrationAction.MetadataStarted(1, 11))
+        val succeeded = reduceRegistration(retry, success.copy(requestId = 11))
+        assertEquals(RegistrationMetadataState.Succeeded(1), succeeded.metadata)
+        assertEquals(corrected.items.single().copy(metadataResult = seriesResult), succeeded.items.single())
+        assertEquals(state.title, succeeded.title)
+        assertEquals("HTML 작가", succeeded.author)
     }
 
     @Test

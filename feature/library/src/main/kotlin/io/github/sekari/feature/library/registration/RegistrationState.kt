@@ -86,7 +86,12 @@ internal data class RegistrationLinkInfo(
     val detectedPlatform: Platform = Platform.UNKNOWN,
     val supported: Boolean = false,
     val error: String? = null,
-)
+) {
+    fun canLookupMetadata(selected: Platform): Boolean =
+        url != null && error == null && supported && !selected.conflictsWith(detectedPlatform)
+}
+
+private fun Platform.conflictsWith(other: Platform): Boolean = this != Platform.UNKNOWN && other != Platform.UNKNOWN && this != other
 
 internal fun parseRegistrationLink(rawLink: String): RegistrationLinkInfo {
     val parsed = parseShareInput(rawLink)
@@ -104,10 +109,9 @@ internal fun parseRegistrationLink(rawLink: String): RegistrationLinkInfo {
     )
 }
 
-internal fun canRequestRegistrationMetadata(item: RegistrationItem): Boolean {
+internal fun canRequestKakaoMetadata(item: RegistrationItem): Boolean {
     val link = parseRegistrationLink(item.rawLink)
-    return link.url != null && link.error == null && link.supported && link.detectedPlatform == Platform.KAKAO_PAGE &&
-        (item.platform == Platform.UNKNOWN || item.platform == Platform.KAKAO_PAGE)
+    return link.detectedPlatform == Platform.KAKAO_PAGE && link.canLookupMetadata(item.platform)
 }
 
 internal data class RegistrationItemErrors(
@@ -159,8 +163,7 @@ private fun validateRegistration(state: RegistrationUiState): RegistrationValida
         val link = parseRegistrationLink(item.rawLink)
         val rangeErrors = item.ranges.mapNotNull { range -> rangeError(range)?.let { range.id to it } }.toMap()
         val hasRange = item.ranges.any { it.start.isNotBlank() || it.end.isNotBlank() }
-        val mismatch =
-            item.platform != Platform.UNKNOWN && link.detectedPlatform != Platform.UNKNOWN && item.platform != link.detectedPlatform
+        val mismatch = item.platform.conflictsWith(link.detectedPlatform)
         errors[item.id] =
             RegistrationItemErrors(
                 platformError = if (item.platform == Platform.UNKNOWN && (item.rawLink.isNotBlank() || hasRange)) "플랫폼을 선택해 주세요." else null,
@@ -320,11 +323,21 @@ internal fun reduceRegistration(
             val loading = state.metadata as? RegistrationMetadataState.Loading ?: return state
             val item = state.items.firstOrNull { it.id == loading.itemId } ?: return state
             val result = action.result
-            if (loading.requestId != action.requestId || parseRegistrationLink(item.rawLink).url != loading.url ||
-                item.platform != loading.platform || !canRequestRegistrationMetadata(item) ||
-                result.originalUrl != loading.url || result.resolvedPlatform != Platform.KAKAO_PAGE
+            val link = parseRegistrationLink(item.rawLink)
+            if (loading.requestId != action.requestId || link.url != loading.url ||
+                item.platform != loading.platform || result.originalUrl != loading.url ||
+                !link.canLookupMetadata(item.platform) || result.resolvedPlatform == Platform.UNKNOWN ||
+                link.detectedPlatform.conflictsWith(result.resolvedPlatform)
             ) {
                 return state
+            }
+            if (item.platform.conflictsWith(result.resolvedPlatform)) {
+                return state.copy(
+                    metadata = RegistrationMetadataState.Failed(
+                        item.id,
+                        "선택한 플랫폼은 ${item.platform.label}이고 링크에서 확인된 플랫폼은 ${result.resolvedPlatform.label}예요. 플랫폼이나 링크를 수정해 주세요.",
+                    ),
+                )
             }
             return state.copy(
                 title =
@@ -455,7 +468,7 @@ internal fun reduceRegistration(
         is RegistrationAction.MetadataStarted -> {
             val item = state.items.firstOrNull { it.id == action.itemId } ?: return state
             val link = parseRegistrationLink(item.rawLink)
-            if (link.url == null || link.error != null || !link.supported || state.validation.items[item.id]?.linkError != null) {
+            if (link.url == null || !link.canLookupMetadata(item.platform)) {
                 state
             } else {
                 state.copy(metadata = RegistrationMetadataState.Loading(action.requestId, item.id, link.url, item.platform))

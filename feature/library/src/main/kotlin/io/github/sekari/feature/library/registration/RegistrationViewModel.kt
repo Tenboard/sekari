@@ -168,7 +168,7 @@ internal class RegistrationViewModel internal constructor(
     private fun fetchMetadata(itemId: Long) {
         if (_state.value.inputLocked) return
         val item = _state.value.items.find { it.id == itemId } ?: return
-        if (!canRequestRegistrationMetadata(item)) return
+        if (!canRequestKakaoMetadata(item)) return
         val requestId = ++metadataRequestId
         if (!publishState(reduceRegistration(_state.value, RegistrationAction.MetadataStarted(itemId, requestId)))) return
         val loading = _state.value.metadata as? RegistrationMetadataState.Loading ?: return
@@ -275,11 +275,11 @@ internal class RegistrationViewModel internal constructor(
     ) {
         if (!isCurrentMetadataRequest(requestId)) return
         val updated = reduceRegistration(_state.value, RegistrationAction.MetadataSucceeded(requestId, result))
-        if (updated.metadata is RegistrationMetadataState.Succeeded && publishState(updated)) {
-            metadataCache[result.originalUrl] = result
-        } else {
+        if (updated.metadata is RegistrationMetadataState.Loading || !publishState(updated)) {
             failMetadata(requestId, "불러온 정보를 입력란에 반영하지 못했어요.")
+            return
         }
+        metadataCache[result.originalUrl] = result
     }
 
     private fun failMetadata(

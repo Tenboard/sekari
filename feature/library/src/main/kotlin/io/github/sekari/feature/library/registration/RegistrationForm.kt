@@ -67,6 +67,7 @@ internal fun RegistrationForm(
     state: RegistrationUiState,
     onAction: (RegistrationAction) -> Unit,
     modifier: Modifier = Modifier,
+    fetchEnabled: Boolean = true,
 ) {
     val enabled = !state.inputLocked
     val validation = state.validation
@@ -139,6 +140,7 @@ internal fun RegistrationForm(
                     errors = validation.items[item.id],
                     metadata = state.metadata,
                     enabled = enabled,
+                    fetchEnabled = enabled && fetchEnabled,
                     onAction = onAction,
                 )
             }
@@ -324,6 +326,7 @@ private fun PlatformRegistration(
     errors: RegistrationItemErrors?,
     metadata: RegistrationMetadataState,
     enabled: Boolean,
+    fetchEnabled: Boolean,
     onAction: (RegistrationAction) -> Unit,
 ) {
     var expanded by rememberSaveable(item.id) { mutableStateOf(true) }
@@ -408,7 +411,7 @@ private fun PlatformRegistration(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(
                         onClick = { onAction(RegistrationAction.FetchMetadata(item.id)) },
-                        enabled = enabled && canLookup,
+                        enabled = fetchEnabled && canLookup,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("fetchMetadata-${item.id}"),

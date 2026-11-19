@@ -24,11 +24,14 @@ import io.github.sekari.feature.library.registration.metadata.KakaoWebViewResult
 import io.github.sekari.feature.library.registration.metadata.RegistrationWebViewRequest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -521,6 +524,41 @@ class RegistrationViewModelTest {
         }
 
     @Test
+    fun changingTheLinkDiscardsALateCoverEvenIfTheLoaderReturnsAfterCancellation() =
+        runBlocking {
+            val previewJob = CompletableDeferred<Job>()
+            val release = CompletableDeferred<Unit>()
+            val model = createModel(
+                loadCoverPreview = {
+                    previewJob.complete(requireNotNull(currentCoroutineContext()[Job]))
+                    withContext(NonCancellable) { release.await() }
+                    byteArrayOf(1)
+                },
+            )
+            try {
+                startLookup(model)
+                val request = model.awaitWebViewRequest()
+                instrumentation.runOnMainSync { model.onMetadataWebViewResult(request.requestId, success()) }
+                val job = withTimeout(5_000) { previewJob.await() }
+                assertEquals(RegistrationCoverPreview.Loading, model.coverPreview.value)
+                assertFalse(model.state.value.inputLocked)
+
+                instrumentation.runOnMainSync { model.onAction(RegistrationAction.LinkChanged(1, "")) }
+                release.complete(Unit)
+                withTimeout(5_000) { job.join() }
+                assertTrue(job.isCancelled)
+                assertEquals(RegistrationCoverPreview.None, model.coverPreview.value)
+                assertNull(
+                    model.state.value.items
+                        .single()
+                        .metadataResult,
+                )
+            } finally {
+                release.complete(Unit)
+            }
+        }
+
+    @Test
     fun restoredCoverIsPublishedAndClearedWhenDiscardIsConfirmed() =
         runBlocking {
             val fileName = "${UUID.randomUUID()}.jpg"
@@ -535,7 +573,21 @@ class RegistrationViewModelTest {
                         "registrationDraft" to RegistrationUiState(title = "임시 작품").toSavedValues(),
                     ),
                 )
-            val model = createModel(saved)
+            val previewUrls = mutableListOf<String>()
+            val model = createModel(
+                saved,
+                loadCoverPreview = {
+                    previewUrls.add(it)
+                    null
+                },
+            )
+            assertTrue(previewUrls.isEmpty())
+            startLookup(model)
+            val request = model.awaitWebViewRequest()
+            instrumentation.runOnMainSync { model.onMetadataWebViewResult(request.requestId, success()) }
+            model.awaitSucceeded()
+            withTimeout(5_000) { model.coverPreview.first { it == RegistrationCoverPreview.Failed } }
+            assertEquals(listOf("https://example.com/cover.jpg"), previewUrls)
             assertEquals(file, model.coverFile.value)
 
             instrumentation.runOnMainSync { model.onAction(RegistrationAction.RequestClose) }
@@ -644,10 +696,11 @@ class RegistrationViewModelTest {
         saved: SavedStateHandle = SavedStateHandle(),
         lookupMetadata: suspend (String) -> MetadataLookupResult = { MetadataLookupResult.RequiresWebView(target) },
         metadataTimeoutMillis: Long = 15_000,
+        loadCoverPreview: suspend (String) -> ByteArray? = { null },
     ): RegistrationViewModel {
         lateinit var model: RegistrationViewModel
         instrumentation.runOnMainSync {
-            model = RegistrationViewModel(covers, saved, lookupMetadata, metadataTimeoutMillis)
+            model = RegistrationViewModel(covers, saved, lookupMetadata, metadataTimeoutMillis, loadCoverPreview)
             store.put(models.size.toString(), model)
             models += model
         }

@@ -151,6 +151,7 @@ class RegistrationMetadataTimingTest {
             val model = RegistrationViewModel(
                 covers = CoverStorage(instrumentation.targetContext),
                 saved = SavedStateHandle(),
+                loadCoverPreview = { null },
                 lookupMetadata = { originalUrl ->
                     sample.resolveCount++
                     sample.resolveStarted = now()

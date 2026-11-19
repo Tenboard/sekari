@@ -2,7 +2,6 @@ package io.github.sekari.feature.library.registration
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetScaffold
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -41,20 +39,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.sekari.ui.component.BookCover
 import io.github.sekari.ui.theme.SekariTheme
 import kotlinx.coroutines.launch
 import java.io.File
@@ -67,6 +61,8 @@ internal fun RegistrationScreen(
     coverLoading: Boolean,
     snackbar: SnackbarHostState,
     onPickCover: () -> Unit,
+    coverPreview: RegistrationCoverPreview = RegistrationCoverPreview.None,
+    onCoverPreviewDecoded: (RegistrationCoverPreview.Ready, Boolean) -> Unit = { _, _ -> },
     onAction: (RegistrationAction) -> Unit,
 ) {
     val sheetState =
@@ -129,8 +125,21 @@ internal fun RegistrationScreen(
             ) { mutableIntStateOf(0) }
             val measuredCoverHeight = if (coverAreaHeight == 0) 152.dp else with(density) { coverAreaHeight.toDp() }
             val compactWindow = contentHeight < measuredCoverHeight + 160.dp
+            val coverInSheet = compactWindow || sheetState.currentValue == SheetValue.Expanded
             val coverHeight = if (compactWindow) 0.dp else measuredCoverHeight
             val peekHeight = (contentHeight - coverHeight).coerceAtLeast(0.dp)
+            val coverPicker: @Composable (Modifier) -> Unit = { modifier ->
+                RegistrationCoverPicker(
+                    file = coverFile,
+                    title = state.title,
+                    preview = coverPreview,
+                    inputLocked = state.inputLocked,
+                    coverLoading = coverLoading,
+                    onPickCover = onPickCover,
+                    onCoverPreviewDecoded = onCoverPreviewDecoded,
+                    modifier = modifier,
+                )
+            }
             BottomSheetScaffold(
                 scaffoldState = scaffoldState,
                 sheetPeekHeight = peekHeight,
@@ -157,28 +166,32 @@ internal fun RegistrationScreen(
                             .height((contentHeight - 24.dp).coerceAtLeast(0.dp))
                             .testTag("registrationSheet")
                             .semantics {
-                                stateDescription =
-                                    if (compactWindow || sheetState.currentValue == SheetValue.Expanded) "펼쳐짐" else "반쯤 열림"
+                                stateDescription = if (coverInSheet) "펼쳐짐" else "반쯤 열림"
                             }.padding(horizontal = horizontalPadding),
                     ) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            contentAlignment = Alignment.CenterStart,
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = "작품 정보",
                                 style = MaterialTheme.typography.titleLarge,
+                                modifier = Modifier.weight(1f),
                             )
+                            if (coverInSheet) coverPicker(Modifier.size(48.dp, 64.dp))
                         }
                         RegistrationForm(
                             state = state,
+                            fetchEnabled = !coverLoading,
                             onAction = onAction,
                             modifier = Modifier.weight(1f),
                         )
                     }
                 },
             ) {
-                if (!compactWindow) {
+                if (!coverInSheet) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -188,43 +201,7 @@ internal fun RegistrationScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(80.dp, 120.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .testTag("pickCover")
-                                .semantics { contentDescription = if (coverFile == null) "표지 선택" else "표지 바꾸기" }
-                                .clickable(
-                                    enabled = !state.inputLocked && !coverLoading,
-                                    role = Role.Button,
-                                    onClickLabel = "표지 선택",
-                                    onClick = onPickCover,
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (state.inputLocked && coverFile == null) {
-                                RegistrationSkeleton(modifier = Modifier.fillMaxSize())
-                            } else if (coverFile == null) {
-                                Box(
-                                    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "표지\n미확인",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                }
-                            } else {
-                                BookCover(
-                                    file = coverFile,
-                                    title = state.title.ifBlank { "표지 미리보기" },
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                            if (coverLoading) CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                        }
+                        coverPicker(Modifier.size(80.dp, 120.dp))
                         Column(modifier = Modifier.weight(1f, fill = false)) {
                             Text(
                                 text = if (coverLoading) "표지를 준비하고 있어요" else "표지는 없어도 등록할 수 있어요.",
@@ -235,7 +212,9 @@ internal fun RegistrationScreen(
                                 onClick = onPickCover,
                                 enabled = !state.inputLocked && !coverLoading,
                                 modifier = Modifier.testTag("pickCoverButton"),
-                            ) { Text(text = if (coverFile == null) "표지 선택" else "표지 바꾸기") }
+                            ) {
+                                Text(text = if (coverFile != null || coverPreview is RegistrationCoverPreview.Ready) "표지 바꾸기" else "표지 선택")
+                            }
                         }
                     }
                 }

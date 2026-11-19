@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.sekari.data.CoverStorage
+import io.github.sekari.data.metadata.CoverPreviewLoader
 import io.github.sekari.data.metadata.KakaoPageTarget
 import io.github.sekari.data.metadata.MetadataLookupResult
 import io.github.sekari.data.metadata.WorkMetadataLookup
@@ -47,11 +48,20 @@ internal class RegistrationViewModel internal constructor(
     private val saved: SavedStateHandle,
     private val lookupMetadata: suspend (String) -> MetadataLookupResult,
     private val metadataTimeoutMillis: Long = 15_000,
+    private val loadCoverPreview: suspend (String) -> ByteArray?,
 ) : ViewModel() {
     @Inject
-    constructor(covers: CoverStorage, saved: SavedStateHandle, lookup: WorkMetadataLookup) : this(covers, saved, lookup::lookup)
+    constructor(
+        covers: CoverStorage,
+        saved: SavedStateHandle,
+        lookup: WorkMetadataLookup,
+        previewLoader: CoverPreviewLoader,
+    ) : this(covers, saved, lookup::lookup, loadCoverPreview = previewLoader::load)
 
     private var coverImport: Job? = null
+    private var coverPreviewJob: Job? = null
+    private var coverPreviewUrl: String? = null
+    private var lastDecodedCover: RegistrationCoverPreview.Ready? = null
     private var coverRequest = 0
     private var metadataJob: Job? = null
     private var metadataRequestId = 0L
@@ -72,6 +82,8 @@ internal class RegistrationViewModel internal constructor(
         coverFileName
             .map { it?.let(covers::fileFor) }
             .stateIn(viewModelScope, SharingStarted.Eagerly, coverFileName.value?.let(covers::fileFor))
+    private val _coverPreview = MutableStateFlow<RegistrationCoverPreview>(RegistrationCoverPreview.None)
+    val coverPreview = _coverPreview.asStateFlow()
     private val _coverLoading = MutableStateFlow(false)
     val coverLoading: StateFlow<Boolean> = _coverLoading.asStateFlow()
     private val _closing = MutableStateFlow(false)
@@ -111,6 +123,7 @@ internal class RegistrationViewModel internal constructor(
                     }
                     val previous = coverFileName.value
                     coverFileName.value = imported
+                    updateCoverPreview(null)
                     saved["selectedCover"] = imported
                     discardCover(previous)
                 } catch (error: Exception) {
@@ -163,11 +176,21 @@ internal class RegistrationViewModel internal constructor(
         }
         _state.value = updated
         if (fitsSavedState) saved["registrationDraft"] = values
+        val previewUrl = coverPreviewUrl
+        if (previewUrl != null && updated.items.none {
+                it.metadataResult
+                    ?.metadata
+                    ?.coverImageUrl
+                    ?.value == previewUrl
+            }
+        ) {
+            updateCoverPreview(null)
+        }
         return true
     }
 
     private fun fetchMetadata(itemId: Long) {
-        if (_state.value.inputLocked) return
+        if (_state.value.inputLocked || _coverLoading.value) return
         val requestId = ++metadataRequestId
         val started = reduceRegistration(_state.value, RegistrationAction.MetadataStarted(itemId, requestId))
         val loading = started.metadata as? RegistrationMetadataState.Loading ?: return
@@ -260,6 +283,10 @@ internal class RegistrationViewModel internal constructor(
     }
 
     fun cancelMetadata() {
+        val preview = _coverPreview.value
+        if (preview is RegistrationCoverPreview.Loading || (preview is RegistrationCoverPreview.Ready && coverFileName.value != null)) {
+            updateCoverPreview(null)
+        }
         metadataRequestId++
         _metadataWebViewRequest.value = null
         metadataResult?.cancel()
@@ -288,6 +315,66 @@ internal class RegistrationViewModel internal constructor(
             return
         }
         metadataCache[result.originalUrl] = result
+        if (updated.metadata is RegistrationMetadataState.Succeeded) {
+            result.metadata.coverImageUrl
+                ?.value
+                ?.let(::updateCoverPreview)
+        }
+    }
+
+    private fun updateCoverPreview(url: String?) {
+        if (url == coverPreviewUrl && _coverPreview.value != RegistrationCoverPreview.Failed) return
+        coverPreviewJob?.cancel()
+        coverPreviewJob = null
+        coverPreviewUrl = url
+        if (url == null) {
+            _coverPreview.value = RegistrationCoverPreview.None
+            return
+        }
+        val cached = lastDecodedCover
+        if (cached?.url == url) {
+            _coverPreview.value = RegistrationCoverPreview.Ready(url, cached.bytes)
+            return
+        }
+        lastDecodedCover = null
+        _coverPreview.value = RegistrationCoverPreview.Loading
+        coverPreviewJob = viewModelScope.launch {
+            val bytes = try {
+                loadCoverPreview(url)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            currentCoroutineContext().ensureActive()
+            if (bytes == null) {
+                failCoverPreview()
+            } else {
+                _coverPreview.value = RegistrationCoverPreview.Ready(url, bytes)
+            }
+        }
+    }
+
+    fun onCoverPreviewDecoded(
+        preview: RegistrationCoverPreview.Ready,
+        success: Boolean,
+    ) {
+        if (_closing.value || _coverPreview.value !== preview) return
+        if (!success) {
+            lastDecodedCover = null
+            failCoverPreview()
+            return
+        }
+        lastDecodedCover = preview
+        val previous = coverFileName.value ?: return
+        coverFileName.value = null
+        saved.remove<String>("selectedCover")
+        viewModelScope.launch { discardCover(previous) }
+    }
+
+    private fun failCoverPreview() {
+        _coverPreview.value = RegistrationCoverPreview.Failed
+        if (coverFileName.value != null) notify("링크 표지를 불러오지 못해 직접 선택한 표지를 유지했어요.")
     }
 
     private fun failMetadata(
@@ -304,6 +391,8 @@ internal class RegistrationViewModel internal constructor(
     fun closeRegistration() {
         if (_closing.value) return
         cancelMetadata()
+        updateCoverPreview(null)
+        lastDecodedCover = null
         _closing.value = true
         // Discard synchronously so process death during cover cleanup cannot restore this draft.
         saved.remove<ArrayList<String>>("registrationDraft")

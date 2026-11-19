@@ -1,7 +1,10 @@
 package io.github.sekari.feature.library.registration
 
+import android.content.ContentValues
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.view.View
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -9,10 +12,13 @@ import androidx.activity.ComponentActivity
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -24,6 +30,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.CoverStorage
 import io.github.sekari.data.metadata.KakaoPageTarget
@@ -47,6 +54,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
@@ -175,6 +183,7 @@ class RegistrationMetadataIntegrationTest {
                 .assertIsEnabled()
                 .performClick()
             compose.waitUntil(5_000) { session.model.state.value.metadata is RegistrationMetadataState.Succeeded }
+            awaitCover("표지를 불러오지 못했어요")
             compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
             compose.onNodeWithTag("registrationAuthor").assertTextContains("Osamu Nishi, Shiro Usazaki")
             compose.runOnIdle {
@@ -192,13 +201,18 @@ class RegistrationMetadataIntegrationTest {
     }
 
     @Test
-    fun ridiButtonFillsCandidatesAndInfersPlatformWithoutCreatingAWebView() {
+    fun ridiButtonShowsTheParsedCoverAndReusesItOnAnotherClick() {
         val detail = "https://ridibooks.com/books/1019109406"
         LocalMetadataServer().use { server ->
             server.html(publicHtml("ridi-detail.html"))
-            val session = showRegistration(lookupMetadata = server.lookup::lookup)
+            server.image(syntheticCoverPng())
+            val session = showRegistration(
+                loadCoverPreview = server.coverLoader::load,
+                lookupMetadata = server.lookup::lookup,
+            )
             startFetch(detail)
             compose.waitUntil(8_000) { session.model.state.value.metadata is RegistrationMetadataState.Succeeded }
+            awaitCover("불러온 표지")
 
             compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
             compose.onNodeWithTag("registrationAuthor").assertTextContains("우사자키 시로 그림, 니시 오사무 글")
@@ -208,8 +222,138 @@ class RegistrationMetadataIntegrationTest {
                 assertEquals(Platform.RIDI, item.platform)
                 assertEquals(detail, item.metadataResult?.finalUrl)
                 assertEquals(0, session.createdCount)
+                assertNull(session.model.coverFile.value)
             }
-            assertEquals(1, server.requestCount)
+            compose.onNodeWithTag("fetchMetadata-1").performScrollTo().performClick()
+            awaitCover("불러온 표지")
+            compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Collapse)).performSemanticsAction(SemanticsActions.Collapse)
+            compose.onNodeWithTag("pickCoverButton").assertIsDisplayed().assertTextContains("표지 바꾸기")
+            awaitCover("불러온 표지")
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun fetchingAfterChoosingAnotherCoverRestoresTheCachedRidiCover() {
+        val detail = "https://ridibooks.com/books/1019109406"
+        LocalMetadataServer().use { server ->
+            server.html(publicHtml("ridi-detail.html"))
+            server.image(syntheticCoverPng())
+            val session = showRegistration(
+                loadCoverPreview = server.coverLoader::load,
+                lookupMetadata = server.lookup::lookup,
+            )
+            compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement("직접 수정한 제목")
+            startFetch(detail)
+            awaitCover("불러온 표지")
+
+            val previousPreview = session.model.coverPreview.value as RegistrationCoverPreview.Ready
+            val manualFile = selectManualCover(session)
+            compose.runOnIdle { session.model.onCoverPreviewDecoded(previousPreview, success = true) }
+            awaitCover("직접 선택한 표지")
+            assertEquals(manualFile, session.model.coverFile.value)
+            compose
+                .onNodeWithTag("fetchMetadata-1")
+                .performScrollTo()
+                .assertIsEnabled()
+                .performClick()
+
+            awaitCover("불러온 표지")
+            compose.waitUntil(5_000) { session.model.coverFile.value == null && !manualFile.exists() }
+            compose.onNodeWithTag("registrationTitle").assertTextContains("직접 수정한 제목")
+            assertEquals(listOf(detail), session.resolvedUrls)
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun anUndecodableLinkCoverKeepsTheManualImageUntilRetrySucceeds() {
+        val detail = "https://ridibooks.com/books/1019109406"
+        LocalMetadataServer().use { server ->
+            server.html(publicHtml("ridi-detail.html"))
+            server.image("invalid png".encodeToByteArray())
+            server.image(syntheticCoverPng())
+            val session = showRegistration(
+                loadCoverPreview = server.coverLoader::load,
+                lookupMetadata = server.lookup::lookup,
+            )
+            val manualFile = selectManualCover(session)
+            startFetch(detail)
+
+            compose.waitUntil(8_000) { session.model.coverPreview.value == RegistrationCoverPreview.Failed }
+            awaitCover("직접 선택한 표지")
+            assertEquals(manualFile, session.model.coverFile.value)
+            assertTrue(manualFile.isFile)
+            compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
+
+            compose.onNodeWithTag("fetchMetadata-1").performScrollTo().performClick()
+            awaitCover("불러온 표지")
+            assertEquals(3, server.requestCount)
+        }
+    }
+
+    @Test
+    fun retryingAnUndecodableCoverReusesTheMetadataAndLoadsNewImageBytes() {
+        val detail = "https://ridibooks.com/books/1019109406"
+        LocalMetadataServer().use { server ->
+            server.html(publicHtml("ridi-detail.html"))
+            server.image("invalid png".encodeToByteArray())
+            server.image(syntheticCoverPng())
+            val session = showRegistration(
+                loadCoverPreview = server.coverLoader::load,
+                lookupMetadata = server.lookup::lookup,
+            )
+            startFetch(detail)
+
+            awaitCover("표지를 불러오지 못했어요")
+            compose.onNodeWithTag("registrationTitle").assertIsEnabled().assertTextContains("마남 이치")
+            compose.onNodeWithTag("registrationAuthor").performScrollTo().performTextReplacement("직접 수정한 작가")
+            assertEquals(2, server.requestCount)
+
+            compose.onNodeWithTag("fetchMetadata-1").performScrollTo().performClick()
+            awaitCover("불러온 표지")
+            compose.onNodeWithTag("registrationAuthor").assertTextContains("직접 수정한 작가")
+            assertEquals(listOf(detail), session.resolvedUrls)
+            assertEquals(3, server.requestCount)
+        }
+    }
+
+    private fun awaitCover(description: String) {
+        val cover = hasTestTag("pickCover") and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, description)
+        compose.waitUntil(8_000) { compose.onAllNodes(cover).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(cover).assertIsDisplayed()
+    }
+
+    private fun selectManualCover(session: Session): File {
+        val resolver = instrumentation.targetContext.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "sekari-test-cover.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = requireNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+        try {
+            requireNotNull(resolver.openOutputStream(uri)).use { it.write(syntheticCoverPng(Color.RED)) }
+            compose.runOnIdle { session.model.selectCover(uri) }
+            awaitCover("직접 선택한 표지")
+            return requireNotNull(session.model.coverFile.value)
+        } finally {
+            resolver.delete(uri, null, null)
+        }
+    }
+
+    private fun syntheticCoverPng(color: Int = Color.BLUE): ByteArray {
+        val bitmap = Bitmap.createBitmap(40, 60, Bitmap.Config.ARGB_8888)
+        try {
+            bitmap.eraseColor(color)
+            return ByteArrayOutputStream().use {
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                it.toByteArray()
+            }
+        } finally {
+            bitmap.recycle()
         }
     }
 
@@ -350,6 +494,7 @@ class RegistrationMetadataIntegrationTest {
         webViewUnavailable: Boolean = false,
         expireDuringWebViewCreation: Boolean = false,
         metadataTimeoutMillis: Long = 15_000,
+        loadCoverPreview: suspend (String) -> ByteArray? = { null },
         lookupMetadata: suspend (String) -> MetadataLookupResult = ::target,
     ): Session {
         val html = instrumentation.context.assets
@@ -365,6 +510,7 @@ class RegistrationMetadataIntegrationTest {
                     lookupMetadata(url)
                 },
                 metadataTimeoutMillis = metadataTimeoutMillis,
+                loadCoverPreview = loadCoverPreview,
             )
             created = Session(model)
             store.put("registration", model)

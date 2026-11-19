@@ -185,7 +185,7 @@ internal fun RegistrationScreen(
                                 style = MaterialTheme.typography.titleLarge,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (coverInSheet) coverPicker(Modifier.size(48.dp, 64.dp))
+                            if (coverInSheet) coverPicker(Modifier.size(48.dp, 64.dp).padding(bottom = 8.dp))
                         }
                         RegistrationForm(
                             state = state,

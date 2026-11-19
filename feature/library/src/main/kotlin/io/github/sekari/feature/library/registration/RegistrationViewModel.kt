@@ -276,7 +276,7 @@ internal class RegistrationViewModel internal constructor(
                         result.metadata.originalUrl != request.target.originalUrl ||
                             result.metadata.resolvedPlatform != Platform.KAKAO_PAGE ||
                             !request.target.acceptsPage(result.metadata.finalUrl)
-                    ) -> {
+                        ) -> {
                     KakaoWebViewResult.Failure(KakaoWebViewFailureReason.INVALID_SNAPSHOT)
                 }
 

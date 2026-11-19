@@ -5,6 +5,7 @@ import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.ShareInputError
 import io.github.sekari.data.share.parseShareInput
 import io.github.sekari.data.validation.MAX_SHARE_LENGTH
+import io.github.sekari.feature.library.registration.RegistrationMetadataState.*
 
 internal enum class RegistrationKind(
     val label: String,
@@ -468,7 +469,7 @@ internal fun reduceRegistration(
             if (link.url == null || !link.canLookupMetadata(item.platform)) {
                 state
             } else {
-                state.copy(metadata = RegistrationMetadataState.Loading(action.requestId, item.id, link.url, item.platform))
+                state.copy(metadata = Loading(action.requestId, item.id, link.url, item.platform))
             }
         }
 

@@ -109,11 +109,6 @@ internal fun parseRegistrationLink(rawLink: String): RegistrationLinkInfo {
     )
 }
 
-internal fun canRequestKakaoMetadata(item: RegistrationItem): Boolean {
-    val link = parseRegistrationLink(item.rawLink)
-    return link.detectedPlatform == Platform.KAKAO_PAGE && link.canLookupMetadata(item.platform)
-}
-
 internal data class RegistrationItemErrors(
     val platformError: String? = null,
     val linkError: String? = null,

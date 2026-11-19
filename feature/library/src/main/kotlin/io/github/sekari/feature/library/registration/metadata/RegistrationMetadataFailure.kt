@@ -2,24 +2,13 @@ package io.github.sekari.feature.library.registration.metadata
 
 import io.github.sekari.data.metadata.HtmlFetchFailureReason
 import io.github.sekari.data.metadata.KakaoPageResolveFailureReason
-import io.github.sekari.data.metadata.KakaoPageResolveResult
+import io.github.sekari.data.metadata.MetadataLookupResult
+import io.github.sekari.data.metadata.MetadataParseFailureReason
 
-internal fun KakaoPageResolveResult.Failure.metadataFailureMessage(): String =
-    when (reason) {
-        KakaoPageResolveFailureReason.UNSUPPORTED_LINK -> {
-            "지원하는 카카오페이지 작품 링크를 확인해 주세요."
-        }
-
-        KakaoPageResolveFailureReason.BLOCKED_PAGE -> {
-            "로그인이나 접근 제한으로 작품 정보를 확인하지 못했어요."
-        }
-
-        KakaoPageResolveFailureReason.UNVERIFIED_TARGET -> {
-            "작품 주소를 확인하지 못했어요."
-        }
-
-        KakaoPageResolveFailureReason.FETCH_FAILED -> {
-            when (fetchFailure?.reason) {
+internal fun MetadataLookupResult.Failure.metadataFailureMessage(): String =
+    when (this) {
+        is MetadataLookupResult.Failure.Fetch -> {
+            when (failure.reason) {
                 HtmlFetchFailureReason.TIMEOUT -> "정보를 불러오는 시간이 초과됐어요."
 
                 HtmlFetchFailureReason.NETWORK_ERROR -> "인터넷 연결을 확인해 주세요."
@@ -36,7 +25,27 @@ internal fun KakaoPageResolveResult.Failure.metadataFailureMessage(): String =
                 HtmlFetchFailureReason.UNSUPPORTED_URL,
                 -> "작품 주소로 이동하지 못했어요. 링크를 확인해 주세요."
 
+                HtmlFetchFailureReason.RESPONSE_TOO_LARGE -> "페이지가 너무 커서 작품 정보를 확인하지 못했어요."
+
                 else -> "웹페이지에서 작품 정보를 확인하지 못했어요."
+            }
+        }
+
+        is MetadataLookupResult.Failure.Parse -> {
+            when (reason) {
+                MetadataParseFailureReason.BLOCKED_PAGE -> "로그인이나 접근 제한으로 작품 정보를 확인하지 못했어요."
+                MetadataParseFailureReason.INVALID_PAGE -> "작품 상세 페이지를 확인하지 못했어요. 링크를 확인해 주세요."
+                MetadataParseFailureReason.METADATA_UNAVAILABLE -> "이 페이지에서 작품 정보를 찾지 못했어요."
+                MetadataParseFailureReason.CONTENT_TOO_LARGE -> "페이지가 너무 커서 작품 정보를 확인하지 못했어요."
+            }
+        }
+
+        is MetadataLookupResult.Failure.Resolve -> {
+            when (reason) {
+                KakaoPageResolveFailureReason.UNSUPPORTED_LINK -> "지원하는 카카오페이지 작품 링크를 확인해 주세요."
+                KakaoPageResolveFailureReason.BLOCKED_PAGE -> "로그인이나 접근 제한으로 작품 정보를 확인하지 못했어요."
+                KakaoPageResolveFailureReason.UNVERIFIED_TARGET -> "작품 주소를 확인하지 못했어요."
+                KakaoPageResolveFailureReason.FETCH_FAILED -> "웹페이지에서 작품 정보를 확인하지 못했어요."
             }
         }
     }

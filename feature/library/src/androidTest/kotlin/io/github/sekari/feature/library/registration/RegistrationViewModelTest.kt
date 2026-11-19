@@ -9,10 +9,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.CoverStorage
 import io.github.sekari.data.metadata.HtmlFetchFailureReason
 import io.github.sekari.data.metadata.HtmlFetchResult
-import io.github.sekari.data.metadata.KakaoPageResolveFailureReason
-import io.github.sekari.data.metadata.KakaoPageResolveResult
 import io.github.sekari.data.metadata.KakaoPageTarget
 import io.github.sekari.data.metadata.MetadataCandidate
+import io.github.sekari.data.metadata.MetadataLookupResult
+import io.github.sekari.data.metadata.MetadataParseFailureReason
 import io.github.sekari.data.metadata.RenderedMetadataHtml
 import io.github.sekari.data.metadata.WorkMetadata
 import io.github.sekari.data.metadata.WorkMetadataResult
@@ -75,12 +75,12 @@ class RegistrationViewModelTest {
     @Test
     fun duplicateRequestsAreIgnoredAndSuccessfulResultsAreReusedForAnotherItem() =
         runBlocking {
-            var resolveCount = 0
+            var lookupCount = 0
             val saved = SavedStateHandle()
             val model =
-                createModel(saved, resolvePage = { url ->
-                    resolveCount++
-                    KakaoPageResolveResult.Success(target.copy(originalUrl = url))
+                createModel(saved, lookupMetadata = { url ->
+                    lookupCount++
+                    MetadataLookupResult.RequiresWebView(target.copy(originalUrl = url))
                 })
             instrumentation.runOnMainSync {
                 model.onAction(RegistrationAction.LinkChanged(1, target.originalUrl))
@@ -89,7 +89,7 @@ class RegistrationViewModelTest {
             }
             val request = model.awaitWebViewRequest()
             assertTrue(model.state.value.inputLocked)
-            assertEquals(1, resolveCount)
+            assertEquals(1, lookupCount)
             instrumentation.runOnMainSync { model.onMetadataWebViewResult(request.requestId, success()) }
             model.awaitSucceeded()
 
@@ -102,7 +102,7 @@ class RegistrationViewModelTest {
                 model.onAction(RegistrationAction.LinkChanged(secondItemId, target.originalUrl))
                 model.onAction(RegistrationAction.FetchMetadata(secondItemId))
             }
-            assertEquals(1, resolveCount)
+            assertEquals(1, lookupCount)
             assertNull(model.metadataWebViewRequest.value)
             assertEquals(RegistrationMetadataState.Succeeded(secondItemId), model.state.value.metadata)
             assertEquals(
@@ -134,7 +134,7 @@ class RegistrationViewModelTest {
                 model.onAction(RegistrationAction.FetchMetadata(secondItemId))
             }
             model.awaitWebViewRequest()
-            assertEquals(2, resolveCount)
+            assertEquals(2, lookupCount)
         }
 
     @Test
@@ -145,10 +145,10 @@ class RegistrationViewModelTest {
             val budgetMillis = 2_000L
             val model =
                 createModel(
-                    resolvePage = {
+                    lookupMetadata = {
                         entered.complete(Unit)
                         release.await()
-                        KakaoPageResolveResult.Success(target)
+                        MetadataLookupResult.RequiresWebView(target)
                     },
                     metadataTimeoutMillis = budgetMillis,
                 )
@@ -173,12 +173,12 @@ class RegistrationViewModelTest {
         }
 
     @Test
-    fun cancellingDuringHttpCancelsTheResolverAndReleasesInput() =
+    fun cancellingDuringHttpCancelsTheLookupAndReleasesInput() =
         runBlocking {
             val entered = CompletableDeferred<Unit>()
             val cancelled = CompletableDeferred<Unit>()
             val model =
-                createModel(resolvePage = {
+                createModel(lookupMetadata = {
                     entered.complete(Unit)
                     try {
                         awaitCancellation()
@@ -196,12 +196,12 @@ class RegistrationViewModelTest {
         }
 
     @Test
-    fun timeoutDuringHttpCancelsTheResolverAndAllowsManualInput() =
+    fun timeoutDuringHttpCancelsTheLookupAndAllowsManualInput() =
         runBlocking {
             val cancelled = CompletableDeferred<Unit>()
             val model =
                 createModel(
-                    resolvePage = {
+                    lookupMetadata = {
                         try {
                             awaitCancellation()
                         } finally {
@@ -222,9 +222,38 @@ class RegistrationViewModelTest {
         }
 
     @Test
+    fun staticLookupReturningAfterTheDeadlineCannotPopulateTheFormOrCache() =
+        runBlocking {
+            val url = "https://ridibooks.com/books/1019109406"
+            val budgetMillis = 250L
+            var calls = 0
+            val model = createModel(
+                lookupMetadata = {
+                    calls++
+                    if (calls == 1) SystemClock.sleep(budgetMillis + 50)
+                    MetadataLookupResult.Success(
+                        WorkMetadataResult(url, url, Platform.RIDI, WorkMetadata(title = MetadataCandidate("HTML 제목", ValueSource.HTML))),
+                    )
+                },
+                metadataTimeoutMillis = budgetMillis,
+            )
+            startLookup(model, url)
+            val timedOut = withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+            assertTrue((timedOut.metadata as RegistrationMetadataState.Failed).message.contains("초과"))
+            assertFalse(timedOut.inputLocked)
+            assertEquals("", timedOut.title)
+            assertNull(timedOut.items.single().metadataResult)
+            assertNull(model.metadataWebViewRequest.value)
+
+            startLookup(model, url)
+            assertEquals("HTML 제목", model.awaitSucceeded().title)
+            assertEquals(2, calls)
+        }
+
+    @Test
     fun cancelledWebViewCannotApplyOrCacheItsLateResultAfterTheUrlChanges() =
         runBlocking {
-            var resolveCount = 0
+            var lookupCount = 0
             val otherTarget =
                 KakaoPageTarget(
                     originalUrl = "https://page.kakao.com/content/12345678",
@@ -232,9 +261,9 @@ class RegistrationViewModelTest {
                     contentId = "12345678",
                 )
             val model =
-                createModel(resolvePage = { url ->
-                    resolveCount++
-                    KakaoPageResolveResult.Success(if (url == target.originalUrl) target else otherTarget)
+                createModel(lookupMetadata = { url ->
+                    lookupCount++
+                    MetadataLookupResult.RequiresWebView(if (url == target.originalUrl) target else otherTarget)
                 })
             startLookup(model)
             val oldRequest = model.awaitWebViewRequest()
@@ -256,7 +285,7 @@ class RegistrationViewModelTest {
 
             startLookup(model)
             model.awaitWebViewRequest()
-            assertEquals(3, resolveCount)
+            assertEquals(3, lookupCount)
         }
 
     @Test
@@ -294,20 +323,20 @@ class RegistrationViewModelTest {
         }
 
     @Test
-    fun resolverFailuresAndUnexpectedExceptionsKeepTheDraftEditable() =
+    fun lookupFailuresAndUnexpectedExceptionsKeepTheDraftEditable() =
         runBlocking {
-            val failures: List<suspend (String) -> KakaoPageResolveResult> =
+            val failures: List<suspend (String) -> MetadataLookupResult> =
                 listOf(
                     {
-                        KakaoPageResolveResult.Failure(
-                            KakaoPageResolveFailureReason.FETCH_FAILED,
+                        MetadataLookupResult.Failure.Fetch(
                             HtmlFetchResult.Failure(it, HtmlFetchFailureReason.NETWORK_ERROR),
                         )
                     },
-                    { throw IllegalStateException("Synthetic resolver failure") },
+                    { MetadataLookupResult.Failure.Parse(MetadataParseFailureReason.BLOCKED_PAGE) },
+                    { throw IllegalStateException("Synthetic lookup failure") },
                 )
             for (resolve in failures) {
-                val model = createModel(resolvePage = resolve)
+                val model = createModel(lookupMetadata = resolve)
                 instrumentation.runOnMainSync { model.onAction(RegistrationAction.TitleChanged("보존할 제목")) }
                 startLookup(model)
                 withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
@@ -328,11 +357,11 @@ class RegistrationViewModelTest {
     @Test
     fun webViewFailureDoesNotCreateASuccessCache() =
         runBlocking {
-            var resolveCount = 0
+            var lookupCount = 0
             val model =
-                createModel(resolvePage = {
-                    resolveCount++
-                    KakaoPageResolveResult.Success(target)
+                createModel(lookupMetadata = {
+                    lookupCount++
+                    MetadataLookupResult.RequiresWebView(target)
                 })
             startLookup(model)
             val request = model.awaitWebViewRequest()
@@ -348,17 +377,17 @@ class RegistrationViewModelTest {
             assertNull(failed.items.single().metadataResult)
             startLookup(model)
             model.awaitWebViewRequest()
-            assertEquals(2, resolveCount)
+            assertEquals(2, lookupCount)
         }
 
     @Test
     fun aResultForAnotherWorkIsRejectedAndNotCached() =
         runBlocking {
-            var resolveCount = 0
+            var lookupCount = 0
             val model =
-                createModel(resolvePage = {
-                    resolveCount++
-                    KakaoPageResolveResult.Success(target)
+                createModel(lookupMetadata = {
+                    lookupCount++
+                    MetadataLookupResult.RequiresWebView(target)
                 })
             startLookup(model)
             val request = model.awaitWebViewRequest()
@@ -374,7 +403,7 @@ class RegistrationViewModelTest {
             assertFalse(model.state.value.inputLocked)
             startLookup(model)
             model.awaitWebViewRequest()
-            assertEquals(2, resolveCount)
+            assertEquals(2, lookupCount)
         }
 
     @Test
@@ -451,9 +480,9 @@ class RegistrationViewModelTest {
             val restored =
                 createModel(
                     SavedStateHandle(mapOf("registrationDraft" to requireNotNull(draft))),
-                    resolvePage = {
+                    lookupMetadata = {
                         restoreResolveCount++
-                        KakaoPageResolveResult.Success(target)
+                        MetadataLookupResult.RequiresWebView(target)
                     },
                 )
             assertEquals(RegistrationMetadataState.Cancelled, restored.state.value.metadata)
@@ -549,11 +578,11 @@ class RegistrationViewModelTest {
             ).toSavedValues()
         assertTrue(registrationDraftFitsSavedState(draft))
         val saved = SavedStateHandle(mapOf("registrationDraft" to draft))
-        var resolveCount = 0
+        var lookupCount = 0
         val model =
-            createModel(saved, resolvePage = { url ->
-                resolveCount++
-                KakaoPageResolveResult.Success(target.copy(originalUrl = url))
+            createModel(saved, lookupMetadata = { url ->
+                lookupCount++
+                MetadataLookupResult.RequiresWebView(target.copy(originalUrl = url))
             })
         instrumentation.runOnMainSync { model.onAction(RegistrationAction.FetchMetadata(1)) }
         val request = model.awaitWebViewRequest()
@@ -587,7 +616,7 @@ class RegistrationViewModelTest {
         val completed = model.state.value
         assertEquals(expectedMetadata, completed.metadata)
         assertFalse(completed.inputLocked)
-        assertEquals(2, resolveCount)
+        assertEquals(2, lookupCount)
         assertNull(model.metadataWebViewRequest.value)
         assertEquals(lastValidDraft, completed.copy(metadata = RegistrationMetadataState.Cancelled).toSavedValues())
         val cachedItem = completed.items.single { it.id == 2L }
@@ -613,21 +642,24 @@ class RegistrationViewModelTest {
 
     private fun createModel(
         saved: SavedStateHandle = SavedStateHandle(),
-        resolvePage: suspend (String) -> KakaoPageResolveResult = { KakaoPageResolveResult.Success(target) },
+        lookupMetadata: suspend (String) -> MetadataLookupResult = { MetadataLookupResult.RequiresWebView(target) },
         metadataTimeoutMillis: Long = 15_000,
     ): RegistrationViewModel {
         lateinit var model: RegistrationViewModel
         instrumentation.runOnMainSync {
-            model = RegistrationViewModel(covers, saved, resolvePage, metadataTimeoutMillis)
+            model = RegistrationViewModel(covers, saved, lookupMetadata, metadataTimeoutMillis)
             store.put(models.size.toString(), model)
             models += model
         }
         return model
     }
 
-    private fun startLookup(model: RegistrationViewModel) {
+    private fun startLookup(
+        model: RegistrationViewModel,
+        url: String = target.originalUrl,
+    ) {
         instrumentation.runOnMainSync {
-            model.onAction(RegistrationAction.LinkChanged(1, target.originalUrl))
+            model.onAction(RegistrationAction.LinkChanged(1, url))
             model.onAction(RegistrationAction.FetchMetadata(1))
         }
     }

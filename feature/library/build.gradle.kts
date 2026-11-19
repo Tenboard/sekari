@@ -12,6 +12,15 @@ android {
     }
 }
 
+androidComponents {
+    onVariants { variant ->
+        variant.androidTest
+            ?.sources
+            ?.assets
+            ?.addStaticSourceDirectory("../../core/data/src/test/resources")
+    }
+}
+
 dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:ui"))
@@ -32,6 +41,7 @@ dependencies {
     testImplementation(libs.junit)
 
     androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(testFixtures(project(":core:data")))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     // Compose's transitive Espresso still reflects an InputManager API removed on newer devices.
     androidTestImplementation(libs.androidx.test.espresso.core)

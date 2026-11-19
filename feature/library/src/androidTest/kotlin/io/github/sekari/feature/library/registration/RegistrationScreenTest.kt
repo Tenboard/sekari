@@ -192,7 +192,7 @@ class RegistrationScreenTest {
     }
 
     @Test
-    fun validInputDoesNotPretendThatLookupOrPersistenceIsAvailable() {
+    fun validRidiInputEnablesMetadataLookupAndEmitsTheItemId() {
         val initial = populated()
         compose.setContent { Registration(initial = initial) }
         compose
@@ -205,7 +205,13 @@ class RegistrationScreenTest {
         expand()
 
         compose.onNodeWithTag("registerBook").assertIsNotEnabled()
-        compose.onNodeWithTag("fetchMetadata-${initial.items.single().id}").assertIsNotEnabled()
+        val itemId = initial.items.single().id
+        compose
+            .onNodeWithTag("fetchMetadata-$itemId")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        assertEquals(RegistrationAction.FetchMetadata(itemId), actions.last())
         assertEquals(initial, current())
     }
 

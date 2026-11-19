@@ -8,8 +8,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.sekari.data.CoverStorage
-import io.github.sekari.data.metadata.KakaoPageResolveResult
-import io.github.sekari.data.metadata.KakaoPageResolver
+import io.github.sekari.data.metadata.KakaoPageTarget
+import io.github.sekari.data.metadata.MetadataLookupResult
+import io.github.sekari.data.metadata.WorkMetadataLookup
 import io.github.sekari.data.metadata.WorkMetadataResult
 import io.github.sekari.data.model.Platform
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewFailureReason
@@ -44,11 +45,11 @@ import kotlin.time.Duration.Companion.milliseconds
 internal class RegistrationViewModel internal constructor(
     private val covers: CoverStorage,
     private val saved: SavedStateHandle,
-    private val resolvePage: suspend (String) -> KakaoPageResolveResult,
+    private val lookupMetadata: suspend (String) -> MetadataLookupResult,
     private val metadataTimeoutMillis: Long = 15_000,
 ) : ViewModel() {
     @Inject
-    constructor(covers: CoverStorage, saved: SavedStateHandle, resolver: KakaoPageResolver) : this(covers, saved, resolver::resolve)
+    constructor(covers: CoverStorage, saved: SavedStateHandle, lookup: WorkMetadataLookup) : this(covers, saved, lookup::lookup)
 
     private var coverImport: Job? = null
     private var coverRequest = 0
@@ -167,11 +168,10 @@ internal class RegistrationViewModel internal constructor(
 
     private fun fetchMetadata(itemId: Long) {
         if (_state.value.inputLocked) return
-        val item = _state.value.items.find { it.id == itemId } ?: return
-        if (!canRequestKakaoMetadata(item)) return
         val requestId = ++metadataRequestId
-        if (!publishState(reduceRegistration(_state.value, RegistrationAction.MetadataStarted(itemId, requestId)))) return
-        val loading = _state.value.metadata as? RegistrationMetadataState.Loading ?: return
+        val started = reduceRegistration(_state.value, RegistrationAction.MetadataStarted(itemId, requestId))
+        val loading = started.metadata as? RegistrationMetadataState.Loading ?: return
+        if (!publishState(started)) return
         metadataCache[loading.url]?.let {
             applyMetadata(requestId, it)
             return
@@ -181,27 +181,17 @@ internal class RegistrationViewModel internal constructor(
             viewModelScope.launch(start = CoroutineStart.LAZY) {
                 try {
                     val completed =
-                        withTimeoutOrNull(metadataTimeoutMillis.milliseconds) {
-                            when (val resolved = resolvePage(loading.url)) {
-                                is KakaoPageResolveResult.Failure -> {
-                                    failMetadata(requestId, resolved.metadataFailureMessage())
-                                }
-
-                                is KakaoPageResolveResult.Success -> {
-                                    if (!isCurrentMetadataRequest(requestId)) return@withTimeoutOrNull
-                                    val target = resolved.target
-                                    if (target.originalUrl != loading.url || !target.acceptsPage(target.pageUrl)) {
-                                        failMetadata(requestId, "작품 주소를 확인하지 못했어요.")
-                                        return@withTimeoutOrNull
-                                    }
-                                    val result = CompletableDeferred<KakaoWebViewResult>()
-                                    metadataResult = result
-                                    _metadataWebViewRequest.value = RegistrationWebViewRequest(requestId, target, deadline)
-                                    when (val rendered = result.await()) {
-                                        is KakaoWebViewResult.Success -> applyMetadata(requestId, rendered.metadata)
-                                        is KakaoWebViewResult.Failure -> failMetadata(requestId, rendered.metadataFailureMessage())
-                                    }
-                                }
+                        withTimeoutOrNull((deadline - SystemClock.elapsedRealtime()).milliseconds) {
+                            val result = lookupMetadata(loading.url)
+                            if (!isCurrentMetadataRequest(requestId)) return@withTimeoutOrNull
+                            if (SystemClock.elapsedRealtime() >= deadline) {
+                                failMetadata(requestId, metadataTimeoutMessage())
+                                return@withTimeoutOrNull
+                            }
+                            when (result) {
+                                is MetadataLookupResult.Success -> applyMetadata(requestId, result.result)
+                                is MetadataLookupResult.RequiresWebView -> loadKakaoMetadata(loading, result.target, deadline)
+                                is MetadataLookupResult.Failure -> failMetadata(requestId, result.metadataFailureMessage())
                             }
                         }
                     if (completed == null) failMetadata(requestId, metadataTimeoutMessage())
@@ -221,6 +211,24 @@ internal class RegistrationViewModel internal constructor(
                 }
             }
         metadataJob?.start()
+    }
+
+    private suspend fun loadKakaoMetadata(
+        loading: RegistrationMetadataState.Loading,
+        target: KakaoPageTarget,
+        deadline: Long,
+    ) {
+        if (target.originalUrl != loading.url || !target.acceptsPage(target.pageUrl)) {
+            failMetadata(loading.requestId, "작품 주소를 확인하지 못했어요.")
+            return
+        }
+        val result = CompletableDeferred<KakaoWebViewResult>()
+        metadataResult = result
+        _metadataWebViewRequest.value = RegistrationWebViewRequest(loading.requestId, target, deadline)
+        when (val rendered = result.await()) {
+            is KakaoWebViewResult.Success -> applyMetadata(loading.requestId, rendered.metadata)
+            is KakaoWebViewResult.Failure -> failMetadata(loading.requestId, rendered.metadataFailureMessage())
+        }
     }
 
     fun onMetadataWebViewResult(

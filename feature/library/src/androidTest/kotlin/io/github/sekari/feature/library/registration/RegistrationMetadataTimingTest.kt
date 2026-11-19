@@ -37,10 +37,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.CoverStorage
 import io.github.sekari.data.di.MetadataModule
 import io.github.sekari.data.metadata.KakaoMetadataParser
-import io.github.sekari.data.metadata.KakaoPageResolveResult
 import io.github.sekari.data.metadata.KakaoPageResolver
 import io.github.sekari.data.metadata.KakaoPageTarget
+import io.github.sekari.data.metadata.MetadataLookupResult
 import io.github.sekari.data.metadata.MetadataParseResult
+import io.github.sekari.data.metadata.RidiMetadataParser
+import io.github.sekari.data.metadata.SeriesMetadataParser
+import io.github.sekari.data.metadata.WorkMetadataLookup
 import io.github.sekari.feature.library.registration.metadata.KakaoMetadataWebView
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewResult
 import io.github.sekari.ui.theme.SekariTheme
@@ -142,17 +145,18 @@ class RegistrationMetadataTimingTest {
         sample: Sample,
         store: ViewModelStore,
     ) {
-        val resolver = KakaoPageResolver(MetadataModule.provideHtmlFetcher())
+        val fetcher = MetadataModule.provideHtmlFetcher()
+        val lookup = WorkMetadataLookup(fetcher, RidiMetadataParser(), SeriesMetadataParser(), KakaoPageResolver(fetcher))
         instrumentation.runOnMainSync {
             val model = RegistrationViewModel(
                 covers = CoverStorage(instrumentation.targetContext),
                 saved = SavedStateHandle(),
-                resolvePage = { originalUrl ->
+                lookupMetadata = { originalUrl ->
                     sample.resolveCount++
                     sample.resolveStarted = now()
                     assertEquals(ORIGINAL_URL, originalUrl)
                     try {
-                        resolver.resolve(originalUrl).also { sample.resolveResult = it }
+                        lookup.lookup(originalUrl).also { sample.resolveResult = it }
                     } finally {
                         sample.resolveEnded = now()
                     }
@@ -329,12 +333,12 @@ class RegistrationMetadataTimingTest {
             .put("webViewPackage", provider?.packageName ?: JSONObject.NULL)
             .put("webViewVersion", provider?.versionName ?: JSONObject.NULL)
             .put("originalUrl", ORIGINAL_URL)
-            .put("resolvedUrl", (resolved as? KakaoPageResolveResult.Success)?.target?.pageUrl ?: JSONObject.NULL)
+            .put("resolvedUrl", (resolved as? MetadataLookupResult.RequiresWebView)?.target?.pageUrl ?: JSONObject.NULL)
             .put("finalUrl", parsed?.finalUrl ?: (rendered as? KakaoWebViewResult.Success)?.metadata?.finalUrl ?: JSONObject.NULL)
             .put("result", if (sample.formResult is RegistrationMetadataState.Succeeded) "success" else "failure")
             .put("formState", sample.formResult?.javaClass?.simpleName ?: JSONObject.NULL)
-            .put("resolveFailure", (resolved as? KakaoPageResolveResult.Failure)?.reason?.name ?: JSONObject.NULL)
-            .put("fetchFailure", (resolved as? KakaoPageResolveResult.Failure)?.fetchFailure?.reason?.name ?: JSONObject.NULL)
+            .put("resolveFailure", (resolved as? MetadataLookupResult.Failure.Resolve)?.reason?.name ?: JSONObject.NULL)
+            .put("fetchFailure", (resolved as? MetadataLookupResult.Failure.Fetch)?.failure?.reason?.name ?: JSONObject.NULL)
             .put("webViewFailure", (rendered as? KakaoWebViewResult.Failure)?.reason?.name ?: JSONObject.NULL)
             .put("formFailure", (sample.formResult as? RegistrationMetadataState.Failed)?.message ?: JSONObject.NULL)
             .put("testFailure", sample.testFailure ?: JSONObject.NULL)
@@ -352,8 +356,7 @@ class RegistrationMetadataTimingTest {
                 "measurementNotes",
                 "Fresh app process per invocation; persistent WebView cache/profile retained. No preloaded URL. " +
                     "Button timing includes Compose performClick synchronization, not just onClick. " +
-                    "Resolver entry is after the actual button handler starts. " +
-                    "Resolver timing includes HTTP, redirects and bridge parsing. " +
+                    "Resolver timing now starts at common lookup entry and includes URL policy, HTTP, redirects and bridge parsing. " +
                     "Parse wall time includes dispatcher scheduling and validation. " +
                     "Two equal successful observations are required at 250 ms polling intervals. " +
                     "Form publication is StateFlow observation; UI idle is recorded separately. " +
@@ -372,7 +375,7 @@ class RegistrationMetadataTimingTest {
         var resolveCount = 0
         var parseCount = 0
         var parseTotalNanos = 0L
-        var resolveResult: KakaoPageResolveResult? = null
+        var resolveResult: MetadataLookupResult? = null
         var webViewResult: KakaoWebViewResult? = null
         var sameViewReused: Boolean? = null
         var precreatedUrlBeforeTransfer: String? = null

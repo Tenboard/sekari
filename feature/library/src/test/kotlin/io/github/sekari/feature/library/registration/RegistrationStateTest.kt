@@ -340,11 +340,18 @@ class RegistrationStateTest {
     }
 
     @Test
-    fun metadataRequestsAcceptKakaoLinksWithoutOtherRegistrationFields() {
+    fun metadataRequestsAcceptSupportedLinksWithoutOtherRegistrationFields() {
         val item = RegistrationItem(1, rawLink = kakaoUrl)
-        assertTrue(canRequestKakaoMetadata(item))
-        assertTrue(canRequestKakaoMetadata(item.copy(platform = Platform.KAKAO_PAGE)))
-        assertTrue(canRequestKakaoMetadata(item.copy(rawLink = "https://page.kakao.com/content/52742170")))
+        for (link in listOf(
+            item,
+            item.copy(platform = Platform.KAKAO_PAGE),
+            item.copy(rawLink = "https://page.kakao.com/content/52742170"),
+            item.copy(rawLink = ridiUrl),
+            item.copy(rawLink = naverUrl),
+            item.copy(rawLink = "https://series.naver.com/comic/detail.series?productNo=123"),
+        )) {
+            assertTrue(link.toString(), parseRegistrationLink(link.rawLink).canLookupMetadata(link.platform))
+        }
         for (invalid in listOf(
             item.copy(platform = Platform.RIDI),
             item.copy(platform = Platform.NAVER_SERIES),
@@ -352,11 +359,8 @@ class RegistrationStateTest {
             item.copy(rawLink = "https://"),
             item.copy(rawLink = "$kakaoUrl $ridiUrl"),
             item.copy(rawLink = "https://page.kakao.com.evil.example/content/52742170"),
-            item.copy(rawLink = ridiUrl),
-            item.copy(rawLink = naverUrl),
-            item.copy(rawLink = "https://series.naver.com/comic/detail.series?productNo=123"),
         )) {
-            assertFalse(invalid.toString(), canRequestKakaoMetadata(invalid))
+            assertFalse(invalid.toString(), parseRegistrationLink(invalid.rawLink).canLookupMetadata(invalid.platform))
         }
         val state = RegistrationUiState(items = listOf(item))
         assertEquals(state, reduceRegistration(state, RegistrationAction.FetchMetadata(item.id)))

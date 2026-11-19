@@ -26,8 +26,10 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.CoverStorage
-import io.github.sekari.data.metadata.KakaoPageResolveResult
 import io.github.sekari.data.metadata.KakaoPageTarget
+import io.github.sekari.data.metadata.LocalMetadataServer
+import io.github.sekari.data.metadata.MetadataLookupResult
+import io.github.sekari.data.model.Platform
 import io.github.sekari.feature.library.registration.metadata.KakaoMetadataWebView
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewResult
 import io.github.sekari.ui.theme.SekariTheme
@@ -131,6 +133,95 @@ class RegistrationMetadataIntegrationTest {
             assertEquals(1, session.callbackCount)
         }
         assertEquals(1, session.requests.count { it == TARGET_URL })
+    }
+
+    @Test
+    fun correctingThePlatformReusesSeriesMetadataWithoutAnotherHttpRequest() {
+        val original = "https://naver.me/5FERtD2Z"
+        val detail = "https://m.series.naver.com/comic/detail.series?productNo=13278059"
+        LocalMetadataServer().use { server ->
+            server.redirect(detail)
+            server.html(publicHtml("naver-series-detail.html"))
+            val session = showRegistration(lookupMetadata = server.lookup::lookup)
+            choosePlatform(Platform.RIDI)
+            compose.onNodeWithTag("unit-volume-1").performScrollTo().performClick()
+            compose.onNodeWithTag("range-start-2").performScrollTo().performTextReplacement("1")
+            compose.onNodeWithTag("range-end-2").performScrollTo().performTextReplacement("3")
+            startFetch(original)
+            compose.waitUntil(8_000) { session.model.state.value.metadata is RegistrationMetadataState.Failed }
+
+            compose
+                .onNodeWithTag("metadataStatus-1")
+                .assertTextContains("리디", substring = true)
+                .assertTextContains("네이버 시리즈", substring = true)
+            compose.onNodeWithTag("link-1").assertIsEnabled()
+            compose.runOnIdle {
+                val state = session.model.state.value
+                assertEquals("", state.title)
+                assertEquals("", state.author)
+                val item = state.items.single()
+                assertNull(item.metadataResult)
+                assertEquals(original, item.rawLink)
+                assertEquals(Platform.RIDI, item.platform)
+                assertEquals(RegistrationUnit.VOLUME, item.unit)
+                assertEquals(RegistrationRange(2, "1", "3"), item.ranges.single())
+            }
+            assertEquals(2, server.requestCount)
+
+            choosePlatform(Platform.NAVER_SERIES)
+            compose
+                .onNodeWithTag("fetchMetadata-1")
+                .performScrollTo()
+                .assertIsEnabled()
+                .performClick()
+            compose.waitUntil(5_000) { session.model.state.value.metadata is RegistrationMetadataState.Succeeded }
+            compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
+            compose.onNodeWithTag("registrationAuthor").assertTextContains("Osamu Nishi, Shiro Usazaki")
+            compose.runOnIdle {
+                val item = session.model.state.value.items
+                    .single()
+                assertEquals(original, item.rawLink)
+                assertEquals(detail, item.metadataResult?.finalUrl)
+                assertEquals(Platform.NAVER_SERIES, item.platform)
+                assertEquals(RegistrationRange(2, "1", "3"), item.ranges.single())
+                assertEquals(listOf(original), session.resolvedUrls)
+                assertEquals(0, session.createdCount)
+            }
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test
+    fun ridiButtonFillsCandidatesAndInfersPlatformWithoutCreatingAWebView() {
+        val detail = "https://ridibooks.com/books/1019109406"
+        LocalMetadataServer().use { server ->
+            server.html(publicHtml("ridi-detail.html"))
+            val session = showRegistration(lookupMetadata = server.lookup::lookup)
+            startFetch(detail)
+            compose.waitUntil(8_000) { session.model.state.value.metadata is RegistrationMetadataState.Succeeded }
+
+            compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
+            compose.onNodeWithTag("registrationAuthor").assertTextContains("우사자키 시로 그림, 니시 오사무 글")
+            compose.runOnIdle {
+                val item = session.model.state.value.items
+                    .single()
+                assertEquals(Platform.RIDI, item.platform)
+                assertEquals(detail, item.metadataResult?.finalUrl)
+                assertEquals(0, session.createdCount)
+            }
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    private fun publicHtml(name: String): String =
+        instrumentation.context.assets
+            .open("metadata/public/2026-11-18/$name")
+            .bufferedReader()
+            .use { it.readText() }
+
+    private fun choosePlatform(platform: Platform) {
+        compose.onNodeWithTag("platform-1").performScrollTo().performClick()
+        compose.onNodeWithTag("platform-1-${platform.name}").performClick()
     }
 
     @Test
@@ -259,7 +350,7 @@ class RegistrationMetadataIntegrationTest {
         webViewUnavailable: Boolean = false,
         expireDuringWebViewCreation: Boolean = false,
         metadataTimeoutMillis: Long = 15_000,
-        resolvePage: suspend (String) -> KakaoPageResolveResult = ::target,
+        lookupMetadata: suspend (String) -> MetadataLookupResult = ::target,
     ): Session {
         val html = instrumentation.context.assets
             .open("metadata/webview/delayed-og.synthetic.html")
@@ -269,9 +360,9 @@ class RegistrationMetadataIntegrationTest {
             val model = RegistrationViewModel(
                 covers = CoverStorage(instrumentation.targetContext),
                 saved = SavedStateHandle(),
-                resolvePage = { url ->
+                lookupMetadata = { url ->
                     created.resolvedUrls += url
-                    resolvePage(url)
+                    lookupMetadata(url)
                 },
                 metadataTimeoutMillis = metadataTimeoutMillis,
             )
@@ -389,7 +480,7 @@ class RegistrationMetadataIntegrationTest {
         const val ORIGINAL_URL = "https://link-page.kakao.com/open/content?utm_source=sh_more&series_id=52742170&keep=a%2Fb+Z#shared"
         const val TARGET_URL = "https://page.kakao.com/content/52742170"
 
-        fun target(originalUrl: String): KakaoPageResolveResult =
-            KakaoPageResolveResult.Success(KakaoPageTarget(originalUrl, TARGET_URL, "52742170"))
+        fun target(originalUrl: String): MetadataLookupResult =
+            MetadataLookupResult.RequiresWebView(KakaoPageTarget(originalUrl, TARGET_URL, "52742170"))
     }
 }

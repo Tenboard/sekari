@@ -378,6 +378,8 @@ private fun PlatformRegistration(
             }
         }
         if (expanded) {
+            val link = remember(key1 = item.rawLink) { parseRegistrationLink(item.rawLink) }
+            val canLookup = link.canLookupMetadata(item.platform)
             Column(
                 modifier = Modifier.padding(top = 10.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -406,7 +408,7 @@ private fun PlatformRegistration(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(
                         onClick = { onAction(RegistrationAction.FetchMetadata(item.id)) },
-                        enabled = enabled && canRequestKakaoMetadata(item),
+                        enabled = enabled && canLookup,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("fetchMetadata-${item.id}"),
@@ -429,8 +431,12 @@ private fun PlatformRegistration(
                 PlatformStatus(
                     item = item,
                     metadata = metadata,
+                    canLookup = canLookup,
                 )
-                LinkFacts(item = item)
+                LinkFacts(
+                    item = item,
+                    originalUrl = link.url,
+                )
                 Column(
                     modifier = Modifier.padding(top = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -604,6 +610,7 @@ private fun PlatformPicker(
 private fun PlatformStatus(
     item: RegistrationItem,
     metadata: RegistrationMetadataState,
+    canLookup: Boolean,
 ) {
     val message =
         when {
@@ -611,8 +618,7 @@ private fun PlatformStatus(
             metadata is RegistrationMetadataState.Succeeded && metadata.itemId == item.id -> "작품 정보를 확인했어요. 비어 있는 정보만 반영했어요."
             metadata is RegistrationMetadataState.Failed && metadata.itemId == item.id -> metadata.message + " 직접 입력할 수 있어요."
             metadata == RegistrationMetadataState.Cancelled -> "불러오기를 취소했어요. 이어서 직접 입력해 주세요."
-            canRequestKakaoMetadata(item) -> "정보 불러오기로 작품 정보를 확인할 수 있어요."
-            parseRegistrationLink(item.rawLink).supported -> "이 플랫폼의 정보 불러오기는 준비 중이에요. 직접 입력해 주세요."
+            canLookup -> "정보 불러오기로 작품 정보를 확인할 수 있어요."
             else -> "작품 링크를 입력하거나 직접 입력해 주세요."
         }
     Text(
@@ -761,7 +767,10 @@ private fun platformSummary(item: RegistrationItem): String {
 }
 
 @Composable
-private fun LinkFacts(item: RegistrationItem) {
+private fun LinkFacts(
+    item: RegistrationItem,
+    originalUrl: String?,
+) {
     var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
     Column {
         Row(
@@ -793,14 +802,14 @@ private fun LinkFacts(item: RegistrationItem) {
                 Column {
                     SupportText(message = "원본 링크")
                     Text(
-                        text = parseRegistrationLink(item.rawLink).url ?: "확인된 링크가 없어요.",
+                        text = originalUrl ?: "확인된 링크가 없어요.",
                         fontSize = 12.sp,
                     )
                 }
                 Column {
                     SupportText(message = "확인한 최종 링크")
                     Text(
-                        text = "아직 확인하지 않았어요.",
+                        text = item.metadataResult?.finalUrl ?: "아직 확인하지 않았어요.",
                         fontSize = 12.sp,
                     )
                 }

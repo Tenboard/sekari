@@ -207,7 +207,7 @@ class RegistrationMetadataIntegrationTest {
             server.html(publicHtml("ridi-detail.html"))
             server.image(syntheticCoverPng())
             val session = showRegistration(
-                loadCoverPreview = server.coverLoader::load,
+                loadCoverPreview = server.coverLoader(instrumentation.targetContext.cacheDir)::load,
                 lookupMetadata = server.lookup::lookup,
             )
             startFetch(detail)
@@ -230,6 +230,20 @@ class RegistrationMetadataIntegrationTest {
             compose.onNodeWithTag("pickCoverButton").assertIsDisplayed().assertTextContains("표지 바꾸기")
             awaitCover("불러온 표지")
             assertEquals(2, server.requestCount)
+
+            compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand)).performSemanticsAction(SemanticsActions.Expand)
+            awaitCover("불러온 표지")
+            val missingFile = (session.model.coverPreview.value as RegistrationCoverPreview.Ready).file
+            assertTrue(missingFile.delete())
+            server.image(syntheticCoverPng())
+            compose.onNodeWithTag("fetchMetadata-1").performScrollTo().performClick()
+            compose.waitUntil(8_000) {
+                val ready = session.model.coverPreview.value as? RegistrationCoverPreview.Ready
+                ready != null && ready.file != missingFile && ready.file.isFile
+            }
+            awaitCover("불러온 표지")
+            assertEquals(listOf(detail), session.resolvedUrls)
+            assertEquals(3, server.requestCount)
         }
     }
 
@@ -241,7 +255,7 @@ class RegistrationMetadataIntegrationTest {
             server.html(publicHtml("ridi-detail.html"))
             server.image(syntheticCoverPng())
             val session = showRegistration(
-                loadCoverPreview = server.coverLoader::load,
+                loadCoverPreview = server.coverLoader(instrumentation.targetContext.cacheDir)::load,
                 lookupMetadata = server.lookup::lookup,
             )
             compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement("직접 수정한 제목")
@@ -249,6 +263,7 @@ class RegistrationMetadataIntegrationTest {
             awaitCover("불러온 표지")
 
             val previousPreview = session.model.coverPreview.value as RegistrationCoverPreview.Ready
+            assertTrue(previousPreview.file.isFile)
             val manualFile = selectManualCover(session)
             compose.runOnIdle { session.model.onCoverPreviewDecoded(previousPreview, success = true) }
             awaitCover("직접 선택한 표지")
@@ -261,22 +276,54 @@ class RegistrationMetadataIntegrationTest {
 
             awaitCover("불러온 표지")
             compose.waitUntil(5_000) { session.model.coverFile.value == null && !manualFile.exists() }
+            val restored = session.model.coverPreview.value as RegistrationCoverPreview.Ready
+            assertEquals(previousPreview.file, restored.file)
+            assertTrue(restored.file.isFile)
             compose.onNodeWithTag("registrationTitle").assertTextContains("직접 수정한 제목")
             assertEquals(listOf(detail), session.resolvedUrls)
             assertEquals(2, server.requestCount)
+            compose.runOnIdle { session.model.closeRegistration() }
+            compose.waitUntil(5_000) { session.model.closed.value && !restored.file.exists() }
         }
     }
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
-    fun anUndecodableLinkCoverKeepsTheManualImageUntilRetrySucceeds() {
+    fun retryAfterCachedFileEvictionRequestsOnlyTheImageAndKeepsTheManualCoverOnFailure() {
         val detail = "https://ridibooks.com/books/1019109406"
         LocalMetadataServer().use { server ->
             server.html(publicHtml("ridi-detail.html"))
-            server.image("invalid png".encodeToByteArray())
             server.image(syntheticCoverPng())
             val session = showRegistration(
-                loadCoverPreview = server.coverLoader::load,
+                loadCoverPreview = server.coverLoader(instrumentation.targetContext.cacheDir)::load,
+                lookupMetadata = server.lookup::lookup,
+            )
+            startFetch(detail)
+            awaitCover("불러온 표지")
+            val cachedFile = (session.model.coverPreview.value as RegistrationCoverPreview.Ready).file
+            val manualFile = selectManualCover(session)
+            assertTrue(cachedFile.delete())
+
+            compose.onNodeWithTag("fetchMetadata-1").performScrollTo().performClick()
+            compose.waitUntil(8_000) { session.model.coverPreview.value == RegistrationCoverPreview.Failed }
+            awaitCover("직접 선택한 표지")
+            assertEquals(manualFile, session.model.coverFile.value)
+            assertTrue(manualFile.isFile)
+            assertEquals(listOf(detail), session.resolvedUrls)
+            assertEquals(3, server.requestCount)
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun failedCoverRequestsAndCorruptFilesKeepTheManualCoverUntilRetrySucceeds() {
+        val detail = "https://ridibooks.com/books/1019109406"
+        LocalMetadataServer().use { server ->
+            server.html(publicHtml("ridi-detail.html"))
+            val loader = server.coverLoader(instrumentation.targetContext.cacheDir)
+            val candidates = CopyOnWriteArrayList<File>()
+            val session = showRegistration(
+                loadCoverPreview = { url -> loader.load(url)?.also(candidates::add) },
                 lookupMetadata = server.lookup::lookup,
             )
             val manualFile = selectManualCover(session)
@@ -284,25 +331,37 @@ class RegistrationMetadataIntegrationTest {
 
             compose.waitUntil(8_000) { session.model.coverPreview.value == RegistrationCoverPreview.Failed }
             awaitCover("직접 선택한 표지")
+            assertEquals(2, server.requestCount)
+            assertTrue(candidates.isEmpty())
             assertEquals(manualFile, session.model.coverFile.value)
             assertTrue(manualFile.isFile)
+
+            server.image("invalid png".encodeToByteArray())
+            compose.onNodeWithTag("fetchMetadata-1").performScrollTo().performClick()
+            compose.waitUntil(8_000) { candidates.isNotEmpty() && session.model.coverPreview.value == RegistrationCoverPreview.Failed }
+            awaitCover("직접 선택한 표지")
+            assertEquals(manualFile, session.model.coverFile.value)
+            assertTrue(manualFile.isFile)
+            val brokenFile = candidates.single()
+            compose.waitUntil(5_000) { !brokenFile.exists() }
             compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
 
+            server.image(syntheticCoverPng())
             compose.onNodeWithTag("fetchMetadata-1").performScrollTo().performClick()
             awaitCover("불러온 표지")
-            assertEquals(3, server.requestCount)
+            assertEquals(4, server.requestCount)
         }
     }
 
     @Test
-    fun retryingAnUndecodableCoverReusesTheMetadataAndLoadsNewImageBytes() {
+    fun retryingAnUndecodableCoverReusesTheMetadataAndLoadsANewCoverFile() {
         val detail = "https://ridibooks.com/books/1019109406"
         LocalMetadataServer().use { server ->
             server.html(publicHtml("ridi-detail.html"))
             server.image("invalid png".encodeToByteArray())
             server.image(syntheticCoverPng())
             val session = showRegistration(
-                loadCoverPreview = server.coverLoader::load,
+                loadCoverPreview = server.coverLoader(instrumentation.targetContext.cacheDir)::load,
                 lookupMetadata = server.lookup::lookup,
             )
             startFetch(detail)
@@ -494,7 +553,7 @@ class RegistrationMetadataIntegrationTest {
         webViewUnavailable: Boolean = false,
         expireDuringWebViewCreation: Boolean = false,
         metadataTimeoutMillis: Long = 15_000,
-        loadCoverPreview: suspend (String) -> ByteArray? = { null },
+        loadCoverPreview: suspend (String) -> File? = { null },
         lookupMetadata: suspend (String) -> MetadataLookupResult = ::target,
     ): Session {
         val html = instrumentation.context.assets

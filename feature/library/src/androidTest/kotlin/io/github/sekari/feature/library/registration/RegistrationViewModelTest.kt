@@ -40,6 +40,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
@@ -528,11 +529,12 @@ class RegistrationViewModelTest {
         runBlocking {
             val previewJob = CompletableDeferred<Job>()
             val release = CompletableDeferred<Unit>()
+            val file = createCoverFile("png")
             val model = createModel(
                 loadCoverPreview = {
                     previewJob.complete(requireNotNull(currentCoroutineContext()[Job]))
                     withContext(NonCancellable) { release.await() }
-                    byteArrayOf(1)
+                    file
                 },
             )
             try {
@@ -547,6 +549,7 @@ class RegistrationViewModelTest {
                 release.complete(Unit)
                 withTimeout(5_000) { job.join() }
                 assertTrue(job.isCancelled)
+                withTimeout(5_000) { while (file.exists()) delay(10) }
                 assertEquals(RegistrationCoverPreview.None, model.coverPreview.value)
                 assertNull(
                     model.state.value.items
@@ -555,21 +558,18 @@ class RegistrationViewModelTest {
                 )
             } finally {
                 release.complete(Unit)
+                file.delete()
             }
         }
 
     @Test
     fun restoredCoverIsPublishedAndClearedWhenDiscardIsConfirmed() =
         runBlocking {
-            val fileName = "${UUID.randomUUID()}.jpg"
-            val file = requireNotNull(covers.fileFor(fileName))
-            val directory = requireNotNull(file.parentFile)
-            check(directory.isDirectory || directory.mkdirs())
-            assertTrue(file.createNewFile())
+            val file = createCoverFile("jpg")
             val saved =
                 SavedStateHandle(
                     mapOf(
-                        "selectedCover" to fileName,
+                        "selectedCover" to file.name,
                         "registrationDraft" to RegistrationUiState(title = "임시 작품").toSavedValues(),
                     ),
                 )
@@ -610,13 +610,10 @@ class RegistrationViewModelTest {
     @Test
     fun resetImmediatelyClearsBothCoverSourcesAndDiscardsTheDraft() =
         runBlocking {
-            val fileName = "${UUID.randomUUID()}.jpg"
-            val file = requireNotNull(covers.fileFor(fileName))
-            val directory = requireNotNull(file.parentFile)
-            check(directory.isDirectory || directory.mkdirs())
-            assertTrue(file.createNewFile())
-            val saved = SavedStateHandle(mapOf("selectedCover" to fileName))
-            val model = createModel(saved, loadCoverPreview = { byteArrayOf(1) })
+            val file = createCoverFile("jpg")
+            val linkFile = createCoverFile("png")
+            val saved = SavedStateHandle(mapOf("selectedCover" to file.name))
+            val model = createModel(saved, loadCoverPreview = { linkFile })
             startLookup(model)
             val request = model.awaitWebViewRequest()
             instrumentation.runOnMainSync { model.onMetadataWebViewResult(request.requestId, success()) }
@@ -632,9 +629,17 @@ class RegistrationViewModelTest {
             }
             withTimeout(5_000) {
                 model.coverFile.first { it == null }
-                while (file.exists()) delay(10)
+                while (file.exists() || linkFile.exists()) delay(10)
             }
         }
+
+    private fun createCoverFile(extension: String): File {
+        val file = requireNotNull(covers.fileFor("${UUID.randomUUID()}.$extension"))
+        val directory = requireNotNull(file.parentFile)
+        check(directory.isDirectory || directory.mkdirs())
+        check(file.createNewFile())
+        return file
+    }
 
     private suspend fun assertCachedMetadataAtSavedStateBoundary(
         platform: Platform,
@@ -725,7 +730,7 @@ class RegistrationViewModelTest {
         saved: SavedStateHandle = SavedStateHandle(),
         lookupMetadata: suspend (String) -> MetadataLookupResult = { MetadataLookupResult.RequiresWebView(target) },
         metadataTimeoutMillis: Long = 15_000,
-        loadCoverPreview: suspend (String) -> ByteArray? = { null },
+        loadCoverPreview: suspend (String) -> File? = { null },
     ): RegistrationViewModel {
         lateinit var model: RegistrationViewModel
         instrumentation.runOnMainSync {

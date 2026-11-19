@@ -5,7 +5,7 @@ import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.ShareInputError
 import io.github.sekari.data.share.parseShareInput
 import io.github.sekari.data.validation.MAX_SHARE_LENGTH
-import io.github.sekari.feature.library.registration.RegistrationMetadataState.*
+import io.github.sekari.feature.library.registration.RegistrationMetadataState.Loading
 
 internal enum class RegistrationKind(
     val label: String,
@@ -473,6 +473,8 @@ internal fun reduceRegistration(
             }
         }
 
-        RegistrationAction.Reset -> RegistrationUiState()
+        RegistrationAction.Reset -> {
+            RegistrationUiState()
+        }
     }
 }

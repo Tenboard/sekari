@@ -26,7 +26,7 @@ class CoverStorage @Inject constructor(
     @ApplicationContext context: Context,
 ) {
     private val resolver = context.contentResolver
-    private val directory = File(context.cacheDir, "registration-covers")
+    private val directory = registrationCoverDirectory(context.cacheDir)
     private val cacheDirectory = context.cacheDir
 
     suspend fun importCover(uri: Uri): String {
@@ -179,9 +179,11 @@ class CoverStorage @Inject constructor(
     }
 
     companion object {
-        private val FILE_NAME = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.jpg")
+        private val FILE_NAME = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png|webp)")
         private const val MAX_INPUT_BYTES = 20L * 1024 * 1024
         private const val MAX_PIXELS = 80_000_000L
         private const val MAX_DIMENSION = 20_000
     }
 }
+
+internal fun registrationCoverDirectory(cacheDirectory: File) = File(cacheDirectory, "registration-covers")

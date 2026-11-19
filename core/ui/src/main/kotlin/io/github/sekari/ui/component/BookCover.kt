@@ -35,19 +35,6 @@ fun BookCover(
     title: String,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    val request =
-        remember(
-            key1 = context,
-            key2 = file,
-        ) {
-            ImageRequest
-                .Builder(context)
-                .data(file)
-                // Temporary covers must be read again after deletion or cache eviction.
-                .memoryCachePolicy(CachePolicy.DISABLED)
-                .build()
-        }
     val minimumTitleWidth = 96.dp * LocalDensity.current.fontScale
     BoxWithConstraints(
         modifier = modifier
@@ -80,12 +67,41 @@ fun BookCover(
             }
         }
         if (file != null) {
-            AsyncImage(
-                model = request,
-                contentDescription = null,
+            CoverFileImage(
+                file = file,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
             )
         }
     }
+}
+
+@Composable
+fun CoverFileImage(
+    file: File,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    onDecoded: (Boolean) -> Unit = {},
+) {
+    val context = LocalContext.current
+    val request =
+        remember(
+            key1 = context,
+            key2 = file,
+        ) {
+            ImageRequest
+                .Builder(context)
+                .data(file)
+                // Temporary covers must be read again after deletion or cache eviction.
+                .memoryCachePolicy(CachePolicy.DISABLED)
+                .diskCachePolicy(CachePolicy.DISABLED)
+                .build()
+        }
+    AsyncImage(
+        model = request,
+        contentDescription = null,
+        modifier = modifier,
+        contentScale = contentScale,
+        onSuccess = { onDecoded(true) },
+        onError = { onDecoded(false) },
+    )
 }

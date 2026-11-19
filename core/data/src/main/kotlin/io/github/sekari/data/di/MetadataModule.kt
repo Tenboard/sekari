@@ -1,8 +1,10 @@
 package io.github.sekari.data.di
 
+import android.content.Context
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import io.github.sekari.data.metadata.CoverPreviewLoader
 import io.github.sekari.data.metadata.HtmlFetcher
@@ -20,5 +22,7 @@ object MetadataModule {
 
     @Provides
     @Singleton
-    fun provideCoverPreviewLoader(): CoverPreviewLoader = CoverPreviewLoader(client)
+    fun provideCoverPreviewLoader(
+        @ApplicationContext context: Context,
+    ): CoverPreviewLoader = CoverPreviewLoader(client, context.cacheDir)
 }

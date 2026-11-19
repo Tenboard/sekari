@@ -19,7 +19,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -28,10 +27,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
-import coil3.request.CachePolicy
-import coil3.request.ImageRequest
 import io.github.sekari.ui.component.BookCover
+import io.github.sekari.ui.component.CoverFileImage
 import java.io.File
 
 private enum class CoverDisplay(
@@ -91,29 +88,14 @@ internal fun RegistrationCoverPicker(
         }
         if (preview is RegistrationCoverPreview.Ready) {
             key(preview) {
-                val context = LocalContext.current
-                val request = remember(key1 = context) {
-                    ImageRequest
-                        .Builder(context)
-                        .data(preview.bytes)
-                        .memoryCachePolicy(CachePolicy.DISABLED)
-                        .diskCachePolicy(CachePolicy.DISABLED)
-                        .build()
-                }
-                AsyncImage(
-                    model = request,
-                    contentDescription = null,
+                CoverFileImage(
+                    file = preview.file,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Fit,
-                    onSuccess = {
-                        decodeState = CoverDisplay.LOADED
-                        onCoverPreviewDecoded(preview, true)
-                    },
-                    onError = {
-                        decodeState = CoverDisplay.FAILED
-                        onCoverPreviewDecoded(preview, false)
-                    },
-                )
+                ) { success ->
+                    decodeState = if (success) CoverDisplay.LOADED else CoverDisplay.FAILED
+                    onCoverPreviewDecoded(preview, success)
+                }
             }
         }
         if (display == CoverDisplay.EMPTY || display == CoverDisplay.FAILED) {

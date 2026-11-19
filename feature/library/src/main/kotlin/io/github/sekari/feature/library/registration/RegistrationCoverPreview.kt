@@ -1,5 +1,7 @@
 package io.github.sekari.feature.library.registration
 
+import java.io.File
+
 internal sealed interface RegistrationCoverPreview {
     data object None : RegistrationCoverPreview
 
@@ -7,7 +9,7 @@ internal sealed interface RegistrationCoverPreview {
 
     class Ready(
         val url: String,
-        val bytes: ByteArray,
+        val file: File,
     ) : RegistrationCoverPreview
 
     data object Failed : RegistrationCoverPreview

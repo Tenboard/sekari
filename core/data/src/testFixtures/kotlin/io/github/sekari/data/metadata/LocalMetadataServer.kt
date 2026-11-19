@@ -7,6 +7,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
+import okio.Buffer
 import java.io.Closeable
 import java.net.InetAddress
 import java.net.Proxy
@@ -16,6 +17,7 @@ class LocalMetadataServer : Closeable {
     private val server = MockWebServer()
     private val client: OkHttpClient
     val lookup: WorkMetadataLookup
+    val coverLoader: CoverPreviewLoader
     val requestCount: Int get() = server.requestCount
 
     init {
@@ -54,6 +56,7 @@ class LocalMetadataServer : Closeable {
             }.build()
         val fetcher = HtmlFetcher(client)
         lookup = WorkMetadataLookup(fetcher, RidiMetadataParser(), SeriesMetadataParser(), KakaoPageResolver(fetcher))
+        coverLoader = CoverPreviewLoader(client)
     }
 
     fun redirect(location: String) {
@@ -64,6 +67,16 @@ class LocalMetadataServer : Closeable {
                 .addHeader("Location", location)
                 .build(),
         )
+    }
+
+    fun image(
+        bytes: ByteArray,
+        chunked: Boolean = false,
+    ) {
+        val body = Buffer().write(bytes)
+        val response = MockResponse.Builder().addHeader("Content-Type", "image/png")
+        if (chunked) response.chunkedBody(body, 8192) else response.body(body)
+        server.enqueue(response.build())
     }
 
     fun html(body: String) {

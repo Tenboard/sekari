@@ -1,6 +1,7 @@
 package io.github.sekari.data
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Embedded
@@ -21,7 +22,11 @@ data class Work(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
     val kind: String,
+    val authorDisplay: String? = null,
+    val coverFileName: String? = null,
 )
+
+enum class EditionUnit { VOLUME, EPISODE }
 
 @Entity(
     tableName = "editions",
@@ -40,6 +45,7 @@ data class Edition(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val workId: Long,
     val label: String = "",
+    val unit: EditionUnit? = null,
 )
 
 @Entity(
@@ -59,14 +65,39 @@ data class PlatformLink(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val editionId: Long,
     val platform: String,
-    val url: String,
-    val rawInput: String,
-    val titleCandidate: String?,
-    val platformSource: String?,
-    val externalId: String?,
-    val contributors: String?,
-    val urlSource: String = "USER",
+    val url: String? = null,
+    val rawInput: String? = null,
+    val titleCandidate: String? = null,
+    val platformSource: String? = null,
+    val externalId: String? = null,
+    val contributors: String? = null,
+    val urlSource: String? = if (url == null) null else "USER",
+    val finalUrl: String? = null,
 )
+
+@Entity(
+    tableName = "holding_ranges",
+    foreignKeys = [
+        ForeignKey(
+            entity = PlatformLink::class,
+            parentColumns = ["id"],
+            childColumns = ["platformLinkId"],
+            onDelete = ForeignKey.RESTRICT,
+            onUpdate = ForeignKey.RESTRICT,
+        ),
+    ],
+    indices = [Index("platformLinkId")],
+)
+data class HoldingRange(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val platformLinkId: Long,
+    val startNumber: Long,
+    val endNumber: Long,
+) {
+    init {
+        require(startNumber in 1..endNumber)
+    }
+}
 
 data class LibraryEntry(
     @Embedded val edition: Edition,
@@ -97,9 +128,17 @@ interface LibraryDao {
 
     @Insert
     suspend fun insertLink(link: PlatformLink): Long
+
+    @Insert
+    suspend fun insertHoldingRange(range: HoldingRange): Long
 }
 
-@Database(entities = [Work::class, Edition::class, PlatformLink::class], version = 1, exportSchema = true)
+@Database(
+    entities = [Work::class, Edition::class, PlatformLink::class, HoldingRange::class],
+    version = 2,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    exportSchema = true,
+)
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun dao(): LibraryDao
 

@@ -49,22 +49,23 @@ internal fun LibraryEntrySheet(
                 text = listOf(kindLabel(entry.work.kind), entry.edition.label).filter { it.isNotBlank() }.joinToString(" · "),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (entry.links.isEmpty()) Text(text = "저장된 링크가 없어요.")
-            entry.links.forEachIndexed { index, link ->
+            val links = entry.links.mapNotNull { link -> link.url?.let { url -> link.platform to url } }
+            if (links.isEmpty()) Text(text = "저장된 링크가 없어요.")
+            links.forEachIndexed { index, (platform, url) ->
                 OutlinedButton(
-                    onClick = { openUrl(link.url) },
+                    onClick = { openUrl(url) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
                         .semantics {
                             contentDescription =
-                                "${entry.work.title}, ${platformLabel(link.platform)} 링크 ${index + 1} 열기"
+                                "${entry.work.title}, ${platformLabel(platform)} 링크 ${index + 1} 열기"
                         },
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(text = "${platformLabel(link.platform)} 열기")
+                        Text(text = "${platformLabel(platform)} 열기")
                         Text(
-                            text = link.url,
+                            text = url,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }

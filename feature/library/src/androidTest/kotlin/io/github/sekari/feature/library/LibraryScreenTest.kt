@@ -26,6 +26,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sekari.data.Edition
 import io.github.sekari.data.LibraryEntry
+import io.github.sekari.data.PlatformLink
 import io.github.sekari.data.Work
 import io.github.sekari.ui.theme.SekariTheme
 import org.junit.Assert.assertEquals
@@ -109,6 +110,40 @@ class LibraryScreenTest {
         compose.onNodeWithContentDescription("책장 속 작은 모험", substring = true).assertDoesNotExist()
         compose.onNodeWithContentDescription("작품 추가").assertIsDisplayed()
         compose.onNodeWithContentDescription("서재 더보기").assertIsDisplayed()
+    }
+
+    @Test
+    fun entrySheetOnlyNumbersAndOpensAvailableLinks() {
+        val entry = entries.first()
+        val holding = PlatformLink(editionId = entry.edition.id, platform = "NAVER_SERIES")
+        val url = "https://link.ridi.com/example?from=share"
+        val link =
+            PlatformLink(
+                editionId = entry.edition.id,
+                platform = "RIDI",
+                url = url,
+                finalUrl = "https://ridibooks.com/books/1",
+            )
+        var links by mutableStateOf(listOf(holding))
+        var openedUrl: String? = null
+        compose.setContent {
+            SekariTheme(darkTheme = false) {
+                LibraryEntrySheet(
+                    entry = entry.copy(links = links),
+                    onDismiss = {},
+                    openUrl = { openedUrl = it },
+                )
+            }
+        }
+
+        compose.onNodeWithText("저장된 링크가 없어요.").assertIsDisplayed()
+        compose.onNodeWithText("네이버 시리즈 열기").assertDoesNotExist()
+
+        compose.runOnIdle { links = listOf(holding, link) }
+        compose.onNodeWithText("저장된 링크가 없어요.").assertDoesNotExist()
+        compose.onNodeWithText("네이버 시리즈 열기").assertDoesNotExist()
+        compose.onNodeWithContentDescription("${entry.work.title}, 리디 링크 1 열기").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(url, openedUrl) }
     }
 
     private fun searchInput() = compose.onNode(hasSetTextAction() and hasContentDescription("서재 검색"))

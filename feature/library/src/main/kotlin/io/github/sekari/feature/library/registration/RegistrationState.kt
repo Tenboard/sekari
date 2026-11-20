@@ -28,6 +28,11 @@ internal data class RegistrationRange(
     val end: String = "",
 ) {
     val hasInput: Boolean get() = start.isNotBlank() || end.isNotBlank()
+
+    fun toNumberRange(): LongRange? {
+        if (start.isBlank() || end.isBlank() || rangeError(this) != null) return null
+        return start.trim().toLong()..end.trim().toLong()
+    }
 }
 
 internal data class RegistrationItem(
@@ -76,7 +81,7 @@ internal data class RegistrationUiState(
     val closeRequested: Boolean = false,
     val nextId: Long = 3,
 ) {
-    val inputLocked: Boolean get() = metadata is RegistrationMetadataState.Loading || closeRequested
+    val inputLocked: Boolean get() = metadata is Loading || closeRequested
     val hasInput: Boolean
         get() = title.isNotEmpty() || author.isNotEmpty() || kind != RegistrationKind.UNKNOWN || items.any { it.hasInput }
     val validation: RegistrationValidation get() = validateRegistration(this)
@@ -170,9 +175,8 @@ private fun validateRegistration(state: RegistrationUiState): RegistrationValida
             )
         if (item.platform != Platform.UNKNOWN && item.unit != null) {
             for (range in item.ranges) {
-                if (range.start.isBlank() || range.end.isBlank() || rangeError(range) != null) continue
-                enteredRanges +=
-                    EnteredRange(item.id, range.id, item.platform, item.unit, range.start.trim().toLong()..range.end.trim().toLong())
+                val numbers = range.toNumberRange() ?: continue
+                enteredRanges += EnteredRange(item.id, range.id, item.platform, item.unit, numbers)
             }
         }
     }

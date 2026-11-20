@@ -225,6 +225,12 @@ class RegistrationScreenTest {
     }
 
     @Test
+    fun collapsedCoverAreaShowsPlatformAndOwnedVolumeCount() {
+        compose.setContent { Registration(initial = populated()) }
+        compose.onNodeWithText("리디 3권").assertIsDisplayed()
+    }
+
+    @Test
     fun coverFollowsTheSheetWhenADragPausesAndReverses() {
         compose.setContent { Registration(initial = populated()) }
         val cover = compose.onNodeWithTag("pickCover")

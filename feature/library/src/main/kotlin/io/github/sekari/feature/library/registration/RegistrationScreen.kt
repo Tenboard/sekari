@@ -64,9 +64,11 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.sekari.data.model.Platform
 import io.github.sekari.ui.theme.SekariTheme
 import kotlinx.coroutines.launch
 import java.io.File
@@ -122,12 +124,16 @@ internal fun RegistrationScreen(
                 actions = {
                     TextButton(
                         onClick = { onAction(RegistrationAction.Reset) },
-                        modifier = Modifier.padding(end = 8.dp),
+                        modifier = Modifier
+                            .padding(end = 8.dp)
+                            .semantics { contentDescription = "작품 초기화" },
                     ) { Text(text = "초기화") }
 
                     TextButton(
                         onClick = { onAction(RegistrationAction.RequestClose) },
-                        modifier = Modifier.padding(end = 8.dp).semantics { contentDescription = "작품 추가 닫기" },
+                        modifier = Modifier
+                            .padding(end = 8.dp)
+                            .semantics { contentDescription = "작품 추가 닫기" },
                     ) { Text(text = "닫기") }
                 },
             )
@@ -161,7 +167,9 @@ internal fun RegistrationScreen(
                 sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                 sheetDragHandle = {
                     Box(
-                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp, bottom = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
@@ -211,37 +219,34 @@ internal fun RegistrationScreen(
                     }
                 },
             ) {
-                if (!compactWindow) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onSizeChanged { coverAreaHeight = it.height }
-                            .then(if (sheetExpanded) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier)
-                            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp)
-                            .testTag("coverArea"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
-                    ) {
-                        Spacer(
-                            modifier = Modifier
-                                .size(80.dp, 120.dp)
-                                .coverAnchor(contentCoordinates) { largeCoverBounds = it },
-                        )
-                        Column(modifier = Modifier.weight(1f, fill = false)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onSizeChanged { coverAreaHeight = it.height }
+                        .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp)
+                        .testTag("coverArea"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
+                ) {
+                    Column(modifier = Modifier.weight(1f, fill = false)) {
+                        Text(text = state.title.ifEmpty { "작품을 등록해주세요" })
+                        val platformSummary = registrationPlatformSummary(state.items)
+                        if (platformSummary.isNotEmpty()) {
                             Text(
-                                text = if (coverLoading) "표지를 준비하고 있어요" else "표지는 없어도 등록할 수 있어요.",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                text = platformSummary,
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            TextButton(
-                                onClick = onPickCover,
-                                enabled = !sheetExpanded && !state.inputLocked && !coverLoading,
-                                modifier = Modifier.testTag("pickCoverButton"),
-                            ) {
-                                Text(text = if (coverFile != null || coverPreview is RegistrationCoverPreview.Ready) "표지 바꾸기" else "표지 선택")
-                            }
                         }
                     }
+
+                    Spacer(
+                        modifier = Modifier
+                            .size(80.dp, 120.dp)
+                            .coverAnchor(contentCoordinates) { largeCoverBounds = it },
+                    )
                 }
             }
             RegistrationCoverPicker(
@@ -280,6 +285,30 @@ internal fun RegistrationScreen(
             },
         )
     }
+}
+
+internal fun registrationPlatformSummary(items: List<RegistrationItem>): String =
+    items
+        .filter { it.platform != Platform.UNKNOWN }
+        .groupBy { it.platform }
+        .entries
+        .joinToString(" · ") { (platform, platformItems) ->
+            val counts = RegistrationUnit.entries.mapNotNull { unit ->
+                val ranges = platformItems.filter { it.unit == unit }.flatMap { it.ranges }.mapNotNull { it.toNumberRange() }
+                if (ranges.isEmpty()) null else "${ranges.countDistinctNumbers()}${unit.label}"
+            }
+            if (counts.isEmpty()) platform.label else "${platform.label} ${counts.joinToString(", ")}"
+        }
+
+private fun List<LongRange>.countDistinctNumbers(): Long {
+    var count = 0L
+    var lastCounted = 0L
+    for (range in sortedBy { it.first }) {
+        if (range.last <= lastCounted) continue
+        count += range.last - maxOf(lastCounted, range.first - 1)
+        lastCounted = range.last
+    }
+    return count
 }
 
 @Composable

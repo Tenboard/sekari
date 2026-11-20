@@ -235,6 +235,45 @@ class RegistrationStateTest {
     }
 
     @Test
+    fun platformSummaryCountsOverlappingAndSeparateRangesByPlatformAndUnit() {
+        val volumes = rangeState("3", "5").items.single()
+        val items =
+            listOf(
+                RegistrationItem(3, Platform.NAVER_SERIES, naverUrl),
+                RegistrationItem(4, Platform.RIDI, unit = RegistrationUnit.EPISODE, ranges = listOf(RegistrationRange(5, "1", "2"))),
+                volumes,
+                volumes.copy(id = 6, ranges = listOf(RegistrationRange(7, " 1 ", "3"), RegistrationRange(8, "7", "7"))),
+            )
+
+        assertEquals("네이버 시리즈 · 리디 6권, 2화", registrationPlatformSummary(items))
+    }
+
+    @Test
+    fun platformSummaryOmitsUnknownPlatformsAndUncountableRanges() {
+        val unknown = rangeState("1", "3").items.single().copy(platform = Platform.UNKNOWN)
+        val ridi =
+            RegistrationItem(
+                3,
+                Platform.RIDI,
+                unit = RegistrationUnit.VOLUME,
+                ranges = listOf(RegistrationRange(4, "1", ""), RegistrationRange(5, "4", "3"), RegistrationRange(6, "+1", "3")),
+            )
+        val incomplete = listOf(RegistrationItem(7), unknown)
+
+        assertEquals("", registrationPlatformSummary(incomplete))
+        assertEquals("리디", registrationPlatformSummary(incomplete + ridi))
+    }
+
+    @Test
+    fun platformSummaryCountsTheLargestInclusiveRangeWithoutOverflow() {
+        val last = Long.MAX_VALUE.toString()
+        val volumes = rangeState("1", last).items.single()
+        val duplicate = volumes.copy(id = 3, ranges = listOf(RegistrationRange(4, last, last)))
+
+        assertEquals("리디 ${Long.MAX_VALUE}권", registrationPlatformSummary(listOf(volumes, duplicate)))
+    }
+
+    @Test
     fun removingRowsAndRangesNeverReusesTheirIdsOrChangesOtherEntries() {
         var state = reduceRegistration(rangeState("1", "3"), RegistrationAction.AddItem)
         val first = state.items.first()

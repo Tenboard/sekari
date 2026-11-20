@@ -14,12 +14,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -227,7 +229,7 @@ class RegistrationMetadataIntegrationTest {
             compose.onNodeWithTag("fetchMetadata-1").performScrollTo().performClick()
             awaitCover("불러온 표지")
             compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Collapse)).performSemanticsAction(SemanticsActions.Collapse)
-            compose.onNodeWithTag("pickCoverButton").assertIsDisplayed().assertTextContains("표지 바꾸기")
+            compose.onNodeWithContentDescription("표지 바꾸기").assertIsDisplayed().assertHasClickAction()
             awaitCover("불러온 표지")
             assertEquals(2, server.requestCount)
 

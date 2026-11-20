@@ -686,7 +686,7 @@ private fun OwnershipRange(
                 error = error,
                 showError = false,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                placeholder = "1",
+                placeholder = "0",
             )
             Text(
                 text = "~",
@@ -711,7 +711,7 @@ private fun OwnershipRange(
                 error = error,
                 showError = false,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                placeholder = "3",
+                placeholder = "0",
             )
             TextButton(
                 onClick = { onAction(RegistrationAction.RemoveRange(item.id, range.id)) },
@@ -747,19 +747,8 @@ private fun rangeSummary(
     unit: RegistrationUnit?,
 ): String? {
     if (unit == null) return null
-    val start =
-        range.start
-            .trim()
-            .takeIf { it.isNotEmpty() && it.all { char -> char in '0'..'9' } }
-            ?.toLongOrNull() ?: return null
-    val end =
-        range.end
-            .trim()
-            .takeIf { it.isNotEmpty() && it.all { char -> char in '0'..'9' } }
-            ?.toLongOrNull() ?: return null
-    if (start <= 0 || end < start) return null
-    // Both bounds are positive, so subtraction before addition cannot overflow.
-    return "$start~$end${unit.label} · ${end - start + 1}개"
+    val numbers = range.toNumberRange() ?: return null
+    return "${numbers.first}~${numbers.last}${unit.label} · ${numbers.last - numbers.first + 1}개"
 }
 
 private fun platformSummary(item: RegistrationItem): String {

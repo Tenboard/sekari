@@ -11,6 +11,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -27,6 +29,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -37,6 +40,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.then
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -218,6 +222,78 @@ class RegistrationScreenTest {
             val nextFrame = compose.onNodeWithTag(tag).captureToImage().asAndroidBitmap()
             assertFalse("$tag should shimmer during lookup", firstFrame.getValue(tag).sameAs(nextFrame))
         }
+    }
+
+    @Test
+    fun coverFollowsTheSheetWhenADragPausesAndReverses() {
+        compose.setContent { Registration(initial = populated()) }
+        val cover = compose.onNodeWithTag("pickCover")
+        val content = compose.onNodeWithTag("registrationContent")
+        val handle = compose.onNodeWithTag("registrationDragHandle", useUnmergedTree = true)
+        val large = cover.fetchSemanticsNode().boundsInRoot
+        val coverArea = compose.onNodeWithTag("coverArea").fetchSemanticsNode().boundsInRoot
+        assertEquals(coverArea.center.y, large.center.y, 1f)
+        val collapsedY = handle.fetchSemanticsNode().boundsInRoot.top
+        expand()
+        cover.assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(64.dp)
+        val small = cover.fetchSemanticsNode().boundsInRoot
+        val heading = compose.onNodeWithText("작품 정보").fetchSemanticsNode().boundsInRoot
+        assertEquals(heading.center.y, small.center.y, 1f)
+        val expandedY = handle.fetchSemanticsNode().boundsInRoot.top
+        val travel = collapsedY - expandedY
+        assertTrue(travel > 0f)
+        val touchStart = small.center - content.fetchSemanticsNode().boundsInRoot.topLeft
+
+        fun assertBetweenAnchors(): Float {
+            val fraction = (handle.fetchSemanticsNode().boundsInRoot.top - expandedY) / travel
+            assertTrue("Expected a partial drag, got $fraction", fraction in 0.05f..0.95f)
+            val expected = lerp(small, large, fraction)
+            val actual = cover.fetchSemanticsNode().boundsInRoot
+            assertEquals(expected.left, actual.left, 2f)
+            assertEquals(expected.top, actual.top, 2f)
+            assertEquals(expected.width, actual.width, 2f)
+            assertEquals(expected.height, actual.height, 2f)
+            return fraction
+        }
+
+        content.performTouchInput {
+            down(touchStart)
+            moveBy(Offset(0f, travel * 0.15f))
+            moveBy(Offset(0f, travel * 0.45f))
+        }
+        val descending = assertBetweenAnchors()
+        content.performTouchInput { moveBy(Offset(0f, -travel * 0.25f)) }
+        assertTrue(assertBetweenAnchors() < descending)
+        content.performTouchInput {
+            moveBy(Offset(0f, -travel))
+            up()
+        }
+        cover.assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(64.dp)
+        assertEquals(0, pickedCovers)
+        cover.performTouchInput { click() }
+        assertEquals(1, pickedCovers)
+        content.performTouchInput {
+            down(touchStart)
+            moveBy(Offset(0f, travel * 0.15f))
+            moveBy(Offset(0f, travel))
+            up()
+        }
+        assertEquals(large, cover.fetchSemanticsNode().boundsInRoot)
+        cover.performTouchInput { click() }
+        assertEquals(2, pickedCovers)
+    }
+
+    @Test
+    fun compactHeightKeepsOneClickableCoverInTheHeader() {
+        compose.setContent {
+            DeviceConfigurationOverride(override = DeviceConfigurationOverride.ForcedSize(DpSize(360.dp, 300.dp))) {
+                Registration()
+            }
+        }
+        val cover = compose.onNodeWithTag("pickCover")
+        cover.assertIsDisplayed().assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(64.dp)
+        cover.performTouchInput { click() }
+        assertEquals(1, pickedCovers)
     }
 
     @Test

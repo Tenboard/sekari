@@ -40,18 +40,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -128,11 +133,13 @@ internal fun RegistrationScreen(
             )
         },
     ) { outerPadding ->
+        var contentCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(outerPadding)
                 .consumeWindowInsets(outerPadding)
+                .onGloballyPositioned { contentCoordinates = it }
                 .testTag("registrationContent"),
         ) {
             val contentHeight = maxHeight
@@ -143,21 +150,11 @@ internal fun RegistrationScreen(
             ) { mutableIntStateOf(0) }
             val measuredCoverHeight = if (coverAreaHeight == 0) 152.dp else with(density) { coverAreaHeight.toDp() }
             val compactWindow = contentHeight < measuredCoverHeight + 160.dp
-            val coverInSheet = compactWindow || sheetState.currentValue == SheetValue.Expanded
+            val sheetExpanded = compactWindow || sheetState.currentValue == SheetValue.Expanded
             val coverHeight = if (compactWindow) 0.dp else measuredCoverHeight
             val peekHeight = (contentHeight - coverHeight).coerceAtLeast(0.dp)
-            val coverPicker: @Composable (Modifier) -> Unit = { modifier ->
-                RegistrationCoverPicker(
-                    file = coverFile,
-                    title = state.title,
-                    preview = coverPreview,
-                    inputLocked = state.inputLocked,
-                    coverLoading = coverLoading,
-                    onPickCover = onPickCover,
-                    onCoverPreviewDecoded = onCoverPreviewDecoded,
-                    modifier = modifier,
-                )
-            }
+            var largeCoverBounds by remember { mutableStateOf<Rect?>(null) }
+            var headerCoverBounds by remember { mutableStateOf<Rect?>(null) }
             BottomSheetScaffold(
                 scaffoldState = scaffoldState,
                 sheetPeekHeight = peekHeight,
@@ -184,7 +181,7 @@ internal fun RegistrationScreen(
                             .height((contentHeight - 24.dp).coerceAtLeast(0.dp))
                             .testTag("registrationSheet")
                             .semantics {
-                                stateDescription = if (coverInSheet) "펼쳐짐" else "반쯤 열림"
+                                stateDescription = if (sheetExpanded) "펼쳐짐" else "반쯤 열림"
                             }.padding(horizontal = horizontalPadding),
                     ) {
                         Row(
@@ -198,7 +195,11 @@ internal fun RegistrationScreen(
                                 style = MaterialTheme.typography.titleLarge,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (coverInSheet) coverPicker(Modifier.size(48.dp, 64.dp))
+                            Spacer(
+                                modifier = Modifier
+                                    .size(48.dp, 64.dp)
+                                    .coverAnchor(contentCoordinates) { headerCoverBounds = it },
+                            )
                         }
                         Spacer(Modifier.height(4.dp))
                         RegistrationForm(
@@ -210,17 +211,22 @@ internal fun RegistrationScreen(
                     }
                 },
             ) {
-                if (!coverInSheet) {
+                if (!compactWindow) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .onSizeChanged { coverAreaHeight = it.height }
+                            .then(if (sheetExpanded) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier)
                             .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp)
                             .testTag("coverArea"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
                     ) {
-                        coverPicker(Modifier.size(80.dp, 120.dp))
+                        Spacer(
+                            modifier = Modifier
+                                .size(80.dp, 120.dp)
+                                .coverAnchor(contentCoordinates) { largeCoverBounds = it },
+                        )
                         Column(modifier = Modifier.weight(1f, fill = false)) {
                             Text(
                                 text = if (coverLoading) "표지를 준비하고 있어요" else "표지는 없어도 등록할 수 있어요.",
@@ -229,7 +235,7 @@ internal fun RegistrationScreen(
                             )
                             TextButton(
                                 onClick = onPickCover,
-                                enabled = !state.inputLocked && !coverLoading,
+                                enabled = !sheetExpanded && !state.inputLocked && !coverLoading,
                                 modifier = Modifier.testTag("pickCoverButton"),
                             ) {
                                 Text(text = if (coverFile != null || coverPreview is RegistrationCoverPreview.Ready) "표지 바꾸기" else "표지 선택")
@@ -238,6 +244,21 @@ internal fun RegistrationScreen(
                     }
                 }
             }
+            RegistrationCoverPicker(
+                file = coverFile,
+                title = state.title,
+                preview = coverPreview,
+                inputLocked = state.inputLocked,
+                coverLoading = coverLoading,
+                onPickCover = onPickCover,
+                onCoverPreviewDecoded = onCoverPreviewDecoded,
+                modifier = Modifier.followSheetCover(
+                    largeBounds = largeCoverBounds,
+                    headerBounds = headerCoverBounds,
+                    collapsedOffset = coverHeight,
+                    sheetState = sheetState,
+                ),
+            )
         }
     }
     if (state.showDiscardConfirmation) {

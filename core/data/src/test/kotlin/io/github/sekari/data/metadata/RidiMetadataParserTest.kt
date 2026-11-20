@@ -220,6 +220,28 @@ class RidiMetadataParserTest {
         }
 
     @Test
+    fun authorListIgnoresStyleElements() =
+        runBlocking {
+            val html = changedFixture { document ->
+                document.select(authorGroupSelector).prepend("<style data-emotion='book-detail-direct'>.credit{display:block}</style>")
+            }
+
+            assertEquals(candidate(authorDisplay), success(parse(html)).metadata.authorDisplay)
+        }
+
+    @Test
+    fun multipleAuthorsInOneEntryPreserveOrderSeparatorAndSharedRole() =
+        runBlocking {
+            val html = changedFixture { document ->
+                val link = checkNotNull(document.selectFirst(authorLinkSelector))
+                val coAuthor = link.clone().attr("href", "/author/123").text("공동 작가")
+                link.after(", ${coAuthor.outerHtml()}")
+            }
+
+            assertEquals(candidate("우사자키 시로, 공동 작가 그림, 니시 오사무 글"), success(parse(html)).metadata.authorDisplay)
+        }
+
+    @Test
     fun malformedAuthorEntriesDoNotReturnPartialOrUnrelatedNames() =
         runBlocking {
             val cases = listOf(
@@ -231,7 +253,8 @@ class RidiMetadataParserTest {
                 changedFixture { it.select(authorLinkSelector).first()?.attr("href", "https://evil.test/author/1") },
                 changedFixture { document ->
                     val link = checkNotNull(document.selectFirst(authorLinkSelector))
-                    link.after(link.outerHtml())
+                    val invalidLink = link.clone().attr("href", "/books/999")
+                    link.after(", ${invalidLink.outerHtml()}")
                 },
                 changedFixture { it.select(authorGroupSelector).append("<li>총 107화</li>") },
                 changedFixture { document ->

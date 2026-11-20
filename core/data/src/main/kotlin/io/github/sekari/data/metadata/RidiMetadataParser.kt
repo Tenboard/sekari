@@ -93,12 +93,14 @@ class RidiMetadataParser @Inject constructor() {
         val group = detail
             ?.select(".book-detail-direct-bec1k7 .book-detail-direct-f84urf > ul.book-detail-direct-n71l5c")
             ?.singleOrNull() ?: return null
-        val entries = group.children()
+        val entries = group.children().filterNot { it.normalName() == "style" }
         if (entries.isEmpty() || entries.any { it.normalName() != "li" || !it.hasClass("book-detail-direct-1svggpe") }) return null
         val authors = entries.map { entry ->
             val display = entry.children().singleOrNull()?.takeIf { it.normalName() == "div" } ?: return null
-            val author = display.select("a.book-detail-direct-1k6wwxk").singleOrNull() ?: return null
-            if (!authorPath.matches(author.attr("href")) || textCandidate(author.text().trim()) == null) return null
+            val links = display.select("a.book-detail-direct-1k6wwxk")
+            if (links.isEmpty() || links.any { !authorPath.matches(it.attr("href")) || textCandidate(it.text().trim()) == null }) {
+                return null
+            }
             textCandidate(display.text().trim())?.value ?: return null
         }
         return textCandidate(authors.joinToString(", "))

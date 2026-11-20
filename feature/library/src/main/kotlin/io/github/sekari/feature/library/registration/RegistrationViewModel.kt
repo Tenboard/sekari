@@ -13,6 +13,7 @@ import io.github.sekari.data.metadata.KakaoPageTarget
 import io.github.sekari.data.metadata.MetadataLookupResult
 import io.github.sekari.data.metadata.WorkMetadataLookup
 import io.github.sekari.data.metadata.WorkMetadataResult
+import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewFailureReason
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewResult
@@ -135,6 +136,11 @@ internal class RegistrationViewModel internal constructor(
                     if (request == coverRequest) _coverLoading.value = false
                 }
             }
+    }
+
+    fun createNewWorkRequest(): NewWorkRequest {
+        check(!_closing.value) { "등록 화면을 닫고 있어요." }
+        return _state.value.toNewWorkRequest(metadataCache)
     }
 
     fun onAction(action: RegistrationAction) {

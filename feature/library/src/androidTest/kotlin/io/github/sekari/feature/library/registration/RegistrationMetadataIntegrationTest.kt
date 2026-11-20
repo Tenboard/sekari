@@ -51,6 +51,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -197,6 +198,28 @@ class RegistrationMetadataIntegrationTest {
                 assertEquals(RegistrationRange(2, "1", "3"), item.ranges.single())
                 assertEquals(listOf(original), session.resolvedUrls)
                 assertEquals(0, session.createdCount)
+                assertEquals(
+                    detail,
+                    session.model
+                        .createNewWorkRequest()
+                        .items
+                        .single()
+                        .metadata
+                        ?.finalUrl,
+                )
+            }
+            choosePlatform(Platform.RIDI)
+            compose.runOnIdle { assertThrows(IllegalArgumentException::class.java) { session.model.createNewWorkRequest() } }
+            choosePlatform(Platform.NAVER_SERIES)
+            compose.runOnIdle {
+                assertEquals(
+                    Platform.NAVER_SERIES,
+                    session.model
+                        .createNewWorkRequest()
+                        .items
+                        .single()
+                        .platform,
+                )
             }
             assertEquals(2, server.requestCount)
         }

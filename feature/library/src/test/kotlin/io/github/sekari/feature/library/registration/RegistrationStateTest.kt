@@ -165,6 +165,32 @@ class RegistrationStateTest {
     }
 
     @Test
+    fun duplicateOriginalLinksAreFlaggedOnBothItemsWithinTheSameEdition() {
+        val first = RegistrationItem(1, Platform.RIDI, "$ridiUrl?from=share")
+        val second = first.copy(id = 2, rawLink = "공유 제목\n${first.rawLink}")
+        val state = RegistrationUiState(title = "작품", items = listOf(first, second))
+
+        val errors = state.validation.items
+        assertNotNull(errors.getValue(first.id).groupError)
+        assertEquals(errors.getValue(first.id).groupError, errors.getValue(second.id).groupError)
+        assertFalse(state.validation.isValid)
+        assertTrue(state.copy(items = listOf(first, second.copy(rawLink = "$ridiUrl?from=other"))).validation.isValid)
+        val volume = first.copy(unit = RegistrationUnit.VOLUME, ranges = listOf(RegistrationRange(3, "1", "3")))
+        val other = second.copy(unit = RegistrationUnit.VOLUME, ranges = listOf(RegistrationRange(4, "7", "9")))
+        assertFalse(state.copy(items = listOf(volume, other)).validation.isValid)
+        assertTrue(state.copy(items = listOf(volume, other.copy(unit = RegistrationUnit.EPISODE))).validation.isValid)
+        assertTrue(state.copy(items = listOf(volume.copy(rawLink = ""), other.copy(rawLink = ""))).validation.isValid)
+
+        val conflicting = second.copy(platform = Platform.KAKAO_PAGE)
+        val conflict = state
+            .copy(items = listOf(first, conflicting))
+            .validation.items
+            .getValue(conflicting.id)
+        assertNotNull(conflict.linkError)
+        assertNotNull(conflict.groupError)
+    }
+
+    @Test
     fun rangesValidateIncompleteReversedAndNonIntegerValuesWithoutExpandingNumbers() {
         for ((start, end) in listOf(
             "1" to "",

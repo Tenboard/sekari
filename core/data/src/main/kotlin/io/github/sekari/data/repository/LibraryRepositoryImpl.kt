@@ -2,16 +2,23 @@ package io.github.sekari.data.repository
 
 import androidx.room.withTransaction
 import io.github.sekari.data.Edition
+import io.github.sekari.data.EditionUnit
+import io.github.sekari.data.HoldingRange
 import io.github.sekari.data.LibraryDatabase
 import io.github.sekari.data.LibraryEntry
 import io.github.sekari.data.PlatformLink
 import io.github.sekari.data.Work
+import io.github.sekari.data.metadata.MetadataUrlPolicy
+import io.github.sekari.data.model.NewWorkItem
+import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.SaveRequest
 import io.github.sekari.data.model.SaveResult
 import io.github.sekari.data.model.ValueSource
+import io.github.sekari.data.share.parseShareInput
 import io.github.sekari.data.validation.MAX_SHARE_LENGTH
 import io.github.sekari.data.validation.WebUrl
+import io.github.sekari.data.validation.platformFromHost
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 
@@ -20,6 +27,40 @@ internal class LibraryRepositoryImpl @Inject constructor(
 ) : LibraryRepository {
     private val dao = database.dao()
     override val entries: Flow<List<LibraryEntry>> = dao.observeEntries()
+
+    override suspend fun saveNewWork(request: NewWorkRequest): Long =
+        database.withTransaction {
+            validateWork(request.title, request.kind)
+            require(request.authorDisplay == null || request.authorDisplay.length <= MAX_SHARE_LENGTH) { "작가 표시가 너무 깁니다." }
+            val workId = dao.insertWork(
+                Work(title = request.title.trim(), kind = request.kind, authorDisplay = request.authorDisplay?.takeIf(String::isNotBlank)),
+            )
+            for ((unit, items) in request.items.groupBy(NewWorkItem::unit)) {
+                saveEdition(workId, unit, items)
+            }
+            workId
+        }
+
+    private suspend fun saveEdition(
+        workId: Long,
+        unit: EditionUnit?,
+        items: List<NewWorkItem>,
+    ) {
+        for (platformItems in items.groupBy(NewWorkItem::platform).values) {
+            val ranges = platformItems.flatMap(NewWorkItem::ranges).sortedBy(LongRange::first)
+            require(ranges.zipWithNext().none { (left, right) -> left.last >= right.first }) { "같은 플랫폼·판본의 범위가 겹쳐요." }
+        }
+        val editionId = dao.insertEdition(Edition(workId = workId, unit = unit))
+        val urls = mutableSetOf<String>()
+        for (item in items) {
+            val link = item.toPlatformLink(editionId)
+            require(link.url == null || urls.add(link.url)) { "같은 판본에 같은 링크가 있어요. 보유 범위는 한 항목에 추가해 주세요." }
+            val linkId = dao.insertLink(link)
+            for (range in item.ranges) {
+                dao.insertHoldingRange(HoldingRange(platformLinkId = linkId, startNumber = range.first, endNumber = range.last))
+            }
+        }
+    }
 
     override suspend fun save(request: SaveRequest): SaveResult {
         require(
@@ -34,8 +75,7 @@ internal class LibraryRepositoryImpl @Inject constructor(
         request.platformSource?.let { ValueSource.valueOf(it) }
         ValueSource.valueOf(request.urlSource)
         if (request.existingEditionId == null) {
-            require(request.title.isNotBlank() && request.title.length <= 500) { "제목은 1~500자로 입력해 주세요." }
-            require(request.kind in setOf("COMIC", "LIGHT_NOVEL", "UNKNOWN")) { "작품 종류를 확인해 주세요." }
+            validateWork(request.title, request.kind)
             require(request.editionLabel.length <= 200) { "판본 이름은 200자 이내로 입력해 주세요." }
         }
         return database.withTransaction {
@@ -67,4 +107,51 @@ internal class LibraryRepositoryImpl @Inject constructor(
             SaveResult.Saved(editionId)
         }
     }
+}
+
+private fun validateWork(
+    title: String,
+    kind: String,
+) {
+    require(title.isNotBlank() && title.length <= 500) { "제목은 1~500자로 입력해 주세요." }
+    require(kind in setOf("COMIC", "LIGHT_NOVEL", "UNKNOWN")) { "작품 종류를 확인해 주세요." }
+}
+
+private fun NewWorkItem.toPlatformLink(editionId: Long): PlatformLink {
+    val parsed = parseShareInput(rawInput)
+    val url = parsed.originalUrl
+    require(parsed.error == null) { "공유 내용에 올바른 http 또는 https 링크 하나를 입력해 주세요." }
+    require(platform != Platform.UNKNOWN) { "플랫폼을 선택해 주세요." }
+    require(parsed.urlPlatform == Platform.UNKNOWN || parsed.urlPlatform == platform) { "선택한 플랫폼과 링크가 달라요." }
+    require(url != null || ranges.isNotEmpty()) { "링크나 보유 범위를 입력해 주세요." }
+    require(unit != null || ranges.isEmpty()) { "권 또는 화를 선택해 주세요." }
+
+    val verified = metadata?.takeIf { result ->
+        parsed.canFetchMetadata && result.originalUrl == url && result.resolvedPlatform != Platform.UNKNOWN &&
+            MetadataUrlPolicy.validate(result.finalUrl) == null &&
+            WebUrl.parseOrNull(result.finalUrl)?.host?.let(::platformFromHost) == result.resolvedPlatform
+    }
+    require(verified == null || verified.resolvedPlatform == platform) { "선택한 플랫폼과 최종 링크의 플랫폼이 달라요." }
+    val platformSource = when {
+        parsed.urlPlatform == platform -> ValueSource.URL
+        verified != null -> ValueSource.HTML
+        parsed.sharedPlatformHint == platform -> ValueSource.SHARED_TEXT
+        else -> ValueSource.USER
+    }
+    return PlatformLink(
+        editionId = editionId,
+        platform = platform.name,
+        url = url,
+        rawInput = rawInput.takeIf { url != null },
+        titleCandidate = parsed.candidates.title?.value,
+        platformSource = platformSource.name,
+        externalId = verified
+            ?.metadata
+            ?.contentId
+            ?.takeIf { it.source == ValueSource.HTML && it.value.length <= MAX_SHARE_LENGTH }
+            ?.value,
+        contributors = parsed.candidates.authorDisplay?.value,
+        urlSource = url?.let { if (rawInput.trim() == it) ValueSource.USER.name else ValueSource.SHARED_TEXT.name },
+        finalUrl = verified?.finalUrl,
+    )
 }

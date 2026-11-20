@@ -159,9 +159,13 @@ private data class EnteredRange(
 private fun validateRegistration(state: RegistrationUiState): RegistrationValidation {
     val errors = linkedMapOf<Long, RegistrationItemErrors>()
     val enteredRanges = mutableListOf<EnteredRange>()
+    val itemsByEditionAndUrl = mutableMapOf<Pair<RegistrationUnit?, String>, MutableList<Long>>()
     for (item in state.items) {
         if (!item.hasInput) continue
         val link = parseRegistrationLink(item.rawLink)
+        if (link.url != null) {
+            itemsByEditionAndUrl.getOrPut(item.unit to link.url) { mutableListOf() }.add(item.id)
+        }
         val rangeErrors = item.ranges.mapNotNull { range -> rangeError(range)?.let { range.id to it } }.toMap()
         val hasRange = item.ranges.any { it.start.isNotBlank() || it.end.isNotBlank() }
         val mismatch = item.platform.conflictsWith(link.detectedPlatform)
@@ -178,6 +182,11 @@ private fun validateRegistration(state: RegistrationUiState): RegistrationValida
                 val numbers = range.toNumberRange() ?: continue
                 enteredRanges += EnteredRange(item.id, range.id, item.platform, item.unit, numbers)
             }
+        }
+    }
+    for (itemIds in itemsByEditionAndUrl.values.filter { it.size > 1 }) {
+        for (id in itemIds) {
+            errors[id] = errors.getValue(id).copy(groupError = "같은 판본에 같은 링크가 있어요. 보유 범위는 한 항목에 추가해 주세요.")
         }
     }
     for ((index, range) in enteredRanges.withIndex()) {

@@ -74,7 +74,7 @@ class RegistrationStateTest {
                 .getValue(1)
                 .linkError,
         )
-        assertEquals(mismatch, reduceRegistration(mismatch, RegistrationAction.MetadataStarted(1, 10)))
+        assertTrue(reduceRegistration(mismatch, RegistrationAction.MetadataStarted(1, 10)).inputLocked)
     }
 
     @Test
@@ -112,7 +112,6 @@ class RegistrationStateTest {
         assertEquals(initial.title, changed.title)
         assertEquals("", changed.author)
         assertTrue(changed.titleEdited)
-        assertTrue(changed.authorEdited)
         assertEquals(initial.items.single().ranges, changed.items.single().ranges)
         assertEquals(RegistrationUnit.VOLUME, changed.items.single().unit)
         assertTrue(changed.validation.isValid)
@@ -410,22 +409,21 @@ class RegistrationStateTest {
         for (link in listOf(
             item,
             item.copy(platform = Platform.KAKAO_PAGE),
+            item.copy(platform = Platform.RIDI),
             item.copy(rawLink = "https://page.kakao.com/content/52742170"),
             item.copy(rawLink = ridiUrl),
             item.copy(rawLink = naverUrl),
             item.copy(rawLink = "https://series.naver.com/comic/detail.series?productNo=123"),
         )) {
-            assertTrue(link.toString(), parseRegistrationLink(link.rawLink).canLookupMetadata(link.platform))
+            assertTrue(link.toString(), parseRegistrationLink(link.rawLink).canLookupMetadata)
         }
         for (invalid in listOf(
-            item.copy(platform = Platform.RIDI),
-            item.copy(platform = Platform.NAVER_SERIES),
             item.copy(rawLink = ""),
             item.copy(rawLink = "https://"),
             item.copy(rawLink = "$kakaoUrl $ridiUrl"),
             item.copy(rawLink = "https://page.kakao.com.evil.example/content/52742170"),
         )) {
-            assertFalse(invalid.toString(), parseRegistrationLink(invalid.rawLink).canLookupMetadata(invalid.platform))
+            assertFalse(invalid.toString(), parseRegistrationLink(invalid.rawLink).canLookupMetadata)
         }
         val state = RegistrationUiState(items = listOf(item))
         assertEquals(state, reduceRegistration(state, RegistrationAction.FetchMetadata(item.id)))
@@ -433,7 +431,7 @@ class RegistrationStateTest {
     }
 
     @Test
-    fun staticResultsFillAnUnknownPlatformAndAcceptAMatchingSelection() {
+    fun staticResultsSetTheVerifiedPlatformForEveryInitialSelection() {
         val metadata = WorkMetadata(title = MetadataCandidate("마남 이치", ValueSource.HTML))
         for ((resolvedPlatform, detailUrl) in listOf(
             Platform.RIDI to "https://ridibooks.com/books/1019109406",
@@ -441,7 +439,7 @@ class RegistrationStateTest {
         )) {
             for (originalUrl in listOf(naverUrl, detailUrl)) {
                 val result = WorkMetadataResult(originalUrl, detailUrl, resolvedPlatform, metadata)
-                for (selection in listOf(Platform.UNKNOWN, resolvedPlatform)) {
+                for (selection in Platform.entries) {
                     val item = RegistrationItem(1, platform = selection, rawLink = originalUrl)
                     val initial = RegistrationUiState(items = listOf(item))
                     val loading = reduceRegistration(initial, RegistrationAction.MetadataStarted(1, 10))
@@ -450,13 +448,16 @@ class RegistrationStateTest {
                     assertEquals(RegistrationMetadataState.Succeeded(1), succeeded.metadata)
                     assertEquals("마남 이치", succeeded.title)
                     assertEquals(item.copy(platform = resolvedPlatform, metadataResult = result), succeeded.items.single())
+                    val restored = requireNotNull(registrationStateFromSavedValues(succeeded.toSavedValues()))
+                    val expected = if (originalUrl == naverUrl) mapOf(naverUrl to resolvedPlatform) else emptyMap()
+                    assertEquals(expected, restored.resolvedShortLinkPlatforms)
                 }
             }
         }
     }
 
     @Test
-    fun finalShortLinkPlatformConflictPreservesTheDraftUntilTheUserCorrectsTheirSelection() {
+    fun verifiedShortLinkCorrectsTheSelectedPlatformPreservingItsHoldingsAndOriginalUrl() {
         val state = reduceRegistration(rangeState("4", "6"), RegistrationAction.LinkChanged(1, naverUrl))
         val loading = reduceRegistration(state, RegistrationAction.MetadataStarted(1, 10))
         val seriesResult = WorkMetadataResult(
@@ -476,21 +477,50 @@ class RegistrationStateTest {
         val cancelled = reduceRegistration(loading, RegistrationAction.CancelMetadata)
         assertEquals(cancelled, reduceRegistration(cancelled, success))
 
-        val failed = reduceRegistration(loading, success)
-        val failure = failed.metadata as RegistrationMetadataState.Failed
-        assertEquals(1L, failure.itemId)
-        assertTrue(failure.message.contains(Platform.RIDI.label))
-        assertTrue(failure.message.contains(Platform.NAVER_SERIES.label))
-        assertEquals(state.copy(metadata = failure), failed)
-        assertFalse(failed.inputLocked)
-
-        val corrected = reduceRegistration(failed, RegistrationAction.PlatformChanged(1, Platform.NAVER_SERIES))
-        val retry = reduceRegistration(corrected, RegistrationAction.MetadataStarted(1, 11))
-        val succeeded = reduceRegistration(retry, success.copy(requestId = 11))
+        val succeeded = reduceRegistration(loading, success)
         assertEquals(RegistrationMetadataState.Succeeded(1), succeeded.metadata)
-        assertEquals(corrected.items.single().copy(metadataResult = seriesResult), succeeded.items.single())
+        val item = state.items.single()
+        assertEquals(item.copy(platform = Platform.NAVER_SERIES, metadataResult = seriesResult), succeeded.items.single())
         assertEquals(state.title, succeeded.title)
         assertEquals("HTML 작가", succeeded.author)
+        val restored = requireNotNull(registrationStateFromSavedValues(succeeded.toSavedValues()))
+        assertEquals(mapOf(naverUrl to Platform.NAVER_SERIES), restored.resolvedShortLinkPlatforms)
+        val saved = restored.toNewWorkRequest().items.single()
+        assertEquals(Platform.NAVER_SERIES, saved.platform)
+        assertEquals(naverUrl, saved.rawInput)
+        assertEquals(listOf(4L..6L), saved.ranges)
+    }
+
+    @Test
+    fun aPlatformCorrectionFitsAndRestoresAtTheDraftSizeLimit() {
+        val padding = "x".repeat(13_000)
+        val draft = RegistrationUiState(
+            title = "직접 입력한 제목",
+            items = listOf(RegistrationItem(1, Platform.RIDI, naverUrl)) + (2L..5L).map { id ->
+                RegistrationItem(id, Platform.RIDI, "https://ridibooks.com/books/$id?padding=$padding")
+            },
+            nextId = 6,
+        )
+        var minimum = 0
+        var maximum = MAX_SHARE_LENGTH
+        while (minimum < maximum) {
+            val length = (minimum + maximum + 1) / 2
+            val fits = registrationDraftFitsSavedState(draft.copy(author = "가".repeat(length)).toSavedValues())
+            if (fits) minimum = length else maximum = length - 1
+        }
+        assertTrue(minimum in 1 until MAX_SHARE_LENGTH)
+        val boundary = draft.copy(author = "가".repeat(minimum))
+        assertFalse(registrationDraftFitsSavedState(boundary.copy(author = boundary.author + "가").toSavedValues()))
+        val loading = reduceRegistration(boundary, RegistrationAction.MetadataStarted(1, 10))
+        assertTrue(registrationDraftFitsSavedState(loading.toSavedValues()))
+        val result =
+            WorkMetadataResult(naverUrl, "https://series.naver.com/comic/detail.series?productNo=17", Platform.NAVER_SERIES, WorkMetadata())
+        val succeeded = reduceRegistration(loading, RegistrationAction.MetadataSucceeded(10, result))
+        val restored = requireNotNull(registrationStateFromSavedValues(succeeded.toSavedValues()))
+
+        assertEquals(boundary.author, restored.author)
+        assertEquals(Platform.NAVER_SERIES, restored.items.first().platform)
+        assertTrue(restored.validation.isValid)
     }
 
     @Test
@@ -517,7 +547,6 @@ class RegistrationStateTest {
         assertEquals(result.metadata.title!!.value, succeeded.title)
         assertEquals(result.metadata.authorDisplay!!.value, succeeded.author)
         assertFalse(succeeded.titleEdited)
-        assertFalse(succeeded.authorEdited)
         assertFalse(succeeded.inputLocked)
         assertEquals(RegistrationMetadataState.Succeeded(1), succeeded.metadata)
         assertEquals(initial.kind, succeeded.kind)
@@ -527,18 +556,17 @@ class RegistrationStateTest {
     }
 
     @Test
-    fun metadataSuccessPreservesExistingAndExplicitlyClearedFields() {
+    fun metadataSuccessOverwritesExistingAndExplicitlyClearedFields() {
         for (initial in listOf(
             kakaoState().copy(title = "기존 제목", author = "기존 작가"),
-            kakaoState().copy(title = "직접 제목", author = "직접 작가", titleEdited = true, authorEdited = true),
-            kakaoState().copy(titleEdited = true, authorEdited = true),
+            kakaoState().copy(title = "직접 제목", author = "직접 작가", titleEdited = true),
+            kakaoState().copy(titleEdited = true),
         )) {
             val loading = reduceRegistration(initial, RegistrationAction.MetadataStarted(1, 10))
             val succeeded = reduceRegistration(loading, RegistrationAction.MetadataSucceeded(10, kakaoResult()))
-            assertEquals(initial.title, succeeded.title)
-            assertEquals(initial.author, succeeded.author)
-            assertEquals(initial.titleEdited, succeeded.titleEdited)
-            assertEquals(initial.authorEdited, succeeded.authorEdited)
+            assertEquals(kakaoResult().metadata.title!!.value, succeeded.title)
+            assertEquals(kakaoResult().metadata.authorDisplay!!.value, succeeded.author)
+            assertFalse(succeeded.titleEdited)
             assertNotNull(succeeded.items.single().metadataResult)
             assertFalse(succeeded.inputLocked)
         }
@@ -546,7 +574,8 @@ class RegistrationStateTest {
 
     @Test
     fun missingAndOversizedCandidatesDoNotEnterTheForm() {
-        val loading = reduceRegistration(kakaoState(), RegistrationAction.MetadataStarted(1, 10))
+        val initial = kakaoState().copy(title = "기존 제목", author = "기존 작가", titleEdited = true)
+        val loading = reduceRegistration(initial, RegistrationAction.MetadataStarted(1, 10))
         for (metadata in listOf(
             WorkMetadata(),
             WorkMetadata(
@@ -556,8 +585,9 @@ class RegistrationStateTest {
         )) {
             val succeeded =
                 reduceRegistration(loading, RegistrationAction.MetadataSucceeded(10, kakaoResult().copy(metadata = metadata)))
-            assertEquals("", succeeded.title)
-            assertEquals("", succeeded.author)
+            assertEquals(initial.title, succeeded.title)
+            assertEquals(initial.author, succeeded.author)
+            assertTrue(succeeded.titleEdited)
             assertFalse(succeeded.inputLocked)
         }
         val limits =
@@ -637,7 +667,7 @@ class RegistrationStateTest {
         val saved = succeeded.toSavedValues()
         val restored = registrationStateFromSavedValues(saved)!!
 
-        assertEquals("1", saved.first())
+        assertEquals("4", saved.first())
         assertEquals(succeeded.title, restored.title)
         assertEquals(succeeded.author, restored.author)
         assertEquals(succeeded.items.single().copy(metadataResult = null), restored.items.single())
@@ -682,7 +712,6 @@ class RegistrationStateTest {
         val restored = registrationStateFromSavedValues(state.toSavedValues())
         assertEquals(state, restored)
         assertTrue(restored!!.titleEdited)
-        assertTrue(restored.authorEdited)
         assertEquals("", restored.title)
         assertEquals(state.items.first().rawLink, restored.items.first().rawLink)
     }
@@ -706,6 +735,8 @@ class RegistrationStateTest {
     @Test
     fun malformedDraftsAreRejectedInsteadOfPartiallyRestoringFields() {
         val values = linkedState().toSavedValues()
+        val malformedEditedFlag = values.toMutableList().apply { this[4] = "2" }
+        assertNull(registrationStateFromSavedValues(malformedEditedFlag))
         assertNull(registrationStateFromSavedValues(emptyList()))
         assertNull(registrationStateFromSavedValues(values.dropLast(1)))
         assertNull(registrationStateFromSavedValues(values + "trailing"))
@@ -716,7 +747,7 @@ class RegistrationStateTest {
             registrationStateFromSavedValues(values.toMutableList().apply { this[3] = "not-a-kind" }),
         )
         assertNull(
-            registrationStateFromSavedValues(values.toMutableList().apply { this[8] = Int.MAX_VALUE.toString() }),
+            registrationStateFromSavedValues(values.toMutableList().apply { this[7] = Int.MAX_VALUE.toString() }),
         )
         val duplicateIds =
             linkedState().copy(

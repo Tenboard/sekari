@@ -36,7 +36,7 @@ private enum class CoverDisplay(
     LOADING("표지를 불러오는 중"),
     LOADED("불러온 표지"),
     FAILED("표지를 불러오지 못했어요"),
-    MANUAL("직접 선택한 표지"),
+    SELECTED("선택한 표지"),
 }
 
 @Composable
@@ -56,7 +56,7 @@ internal fun RegistrationCoverPicker(
         when {
             preview == RegistrationCoverPreview.Loading -> CoverDisplay.LOADING
             preview is RegistrationCoverPreview.Ready && decodeState != CoverDisplay.FAILED -> decodeState
-            file != null -> CoverDisplay.MANUAL
+            file != null -> CoverDisplay.SELECTED
             inputLocked || coverLoading -> CoverDisplay.LOADING
             preview == RegistrationCoverPreview.Failed || decodeState == CoverDisplay.FAILED -> CoverDisplay.FAILED
             else -> CoverDisplay.EMPTY

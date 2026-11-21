@@ -240,7 +240,7 @@ class RegistrationResultTest {
             try {
                 compose.onNodeWithTag("pickCover").performClick()
                 val manualCover = hasTestTag("pickCover") and isEnabled() and
-                    SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "직접 선택한 표지")
+                    SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "선택한 표지")
                 compose.waitUntil(5_000) {
                     directory.listFiles().orEmpty().any { it !in existing && it.length() > 0 } &&
                         compose.onAllNodes(manualCover).fetchSemanticsNodes().isNotEmpty()

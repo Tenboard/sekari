@@ -75,16 +75,18 @@ internal data class RegistrationUiState(
     val kind: RegistrationKind = RegistrationKind.UNKNOWN,
     val items: List<RegistrationItem> = listOf(RegistrationItem(1, ranges = listOf(RegistrationRange(2)))),
     val titleEdited: Boolean = false,
-    val authorEdited: Boolean = false,
     val metadata: RegistrationMetadataState = RegistrationMetadataState.NotRequested,
     val showDiscardConfirmation: Boolean = false,
     val closeRequested: Boolean = false,
     val nextId: Long = 3,
+    val resolvedShortLinkPlatforms: Map<String, Platform> = emptyMap(),
 ) {
     val inputLocked: Boolean get() = metadata is Loading || closeRequested
     val hasInput: Boolean
         get() = title.isNotEmpty() || author.isNotEmpty() || kind != RegistrationKind.UNKNOWN || items.any { it.hasInput }
     val validation: RegistrationValidation get() = validateRegistration(this)
+
+    fun resetDraft(): RegistrationUiState = RegistrationUiState(resolvedShortLinkPlatforms = resolvedShortLinkPlatforms)
 }
 
 internal data class RegistrationLinkInfo(
@@ -93,11 +95,19 @@ internal data class RegistrationLinkInfo(
     val supported: Boolean = false,
     val error: String? = null,
 ) {
-    fun canLookupMetadata(selected: Platform): Boolean =
-        url != null && error == null && supported && !selected.conflictsWith(detectedPlatform)
+    val canLookupMetadata: Boolean get() = url != null && error == null && supported
 }
 
 private fun Platform.conflictsWith(other: Platform): Boolean = this != Platform.UNKNOWN && other != Platform.UNKNOWN && this != other
+
+private fun platformMismatchMessage(
+    selected: Platform,
+    confirmed: Platform,
+    canLookup: Boolean,
+): String {
+    val guidance = if (canLookup) "정보를 불러오거나 플랫폼을 수정해 주세요." else "플랫폼이나 링크를 수정해 주세요."
+    return "선택한 플랫폼은 ${selected.label}이고 링크의 플랫폼은 ${confirmed.label}예요. $guidance"
+}
 
 internal fun parseRegistrationLink(rawLink: String): RegistrationLinkInfo {
     val parsed = parseShareInput(rawLink)
@@ -168,11 +178,16 @@ private fun validateRegistration(state: RegistrationUiState): RegistrationValida
         }
         val rangeErrors = item.ranges.mapNotNull { range -> rangeError(range)?.let { range.id to it } }.toMap()
         val hasRange = item.ranges.any { it.start.isNotBlank() || it.end.isNotBlank() }
-        val mismatch = item.platform.conflictsWith(link.detectedPlatform)
+        val linkPlatform = state.resolvedShortLinkPlatforms[link.url] ?: link.detectedPlatform
+        val linkError = when {
+            link.error != null -> link.error
+            item.platform.conflictsWith(linkPlatform) -> platformMismatchMessage(item.platform, linkPlatform, link.canLookupMetadata)
+            else -> null
+        }
         errors[item.id] =
             RegistrationItemErrors(
                 platformError = if (item.platform == Platform.UNKNOWN && (item.rawLink.isNotBlank() || hasRange)) "플랫폼을 선택해 주세요." else null,
-                linkError = link.error ?: if (mismatch) "선택한 플랫폼과 링크가 달라요. 플랫폼이나 링크를 수정해 주세요." else null,
+                linkError = linkError,
                 unitError = if (hasRange && item.unit == null) "권 또는 화를 선택해 주세요." else null,
                 groupError = if (item.rawLink.isBlank() && !hasRange) "보유 범위를 입력하거나 항목을 삭제해 주세요." else null,
                 ranges = rangeErrors,
@@ -337,36 +352,26 @@ internal fun reduceRegistration(
             val link = parseRegistrationLink(item.rawLink)
             if (loading.requestId != action.requestId || link.url != loading.url ||
                 item.platform != loading.platform || result.originalUrl != loading.url ||
-                !link.canLookupMetadata(item.platform) || result.resolvedPlatform == Platform.UNKNOWN ||
+                !link.canLookupMetadata || result.resolvedPlatform == Platform.UNKNOWN ||
                 link.detectedPlatform.conflictsWith(result.resolvedPlatform)
             ) {
                 return state
             }
-            if (item.platform.conflictsWith(result.resolvedPlatform)) {
-                return state.copy(
-                    metadata = RegistrationMetadataState.Failed(
-                        item.id,
-                        "선택한 플랫폼은 ${item.platform.label}이고 링크에서 확인된 플랫폼은 ${result.resolvedPlatform.label}예요. 플랫폼이나 링크를 수정해 주세요.",
-                    ),
-                )
-            }
+            val title = result.metadata.title
+                ?.value
+                ?.takeIf { it.length <= 500 }
+            val author = result.metadata.authorDisplay
+                ?.value
+                ?.takeIf { it.length <= MAX_SHARE_LENGTH }
             return state.copy(
-                title =
-                    if (state.title.isEmpty() && !state.titleEdited) {
-                        result.metadata.title
-                            ?.value
-                            ?.takeIf { it.length <= 500 } ?: state.title
-                    } else {
-                        state.title
-                    },
-                author =
-                    if (state.author.isEmpty() && !state.authorEdited) {
-                        result.metadata.authorDisplay
-                            ?.value
-                            ?.takeIf { it.length <= MAX_SHARE_LENGTH } ?: state.author
-                    } else {
-                        state.author
-                    },
+                title = title ?: state.title,
+                titleEdited = title == null && state.titleEdited,
+                author = author ?: state.author,
+                resolvedShortLinkPlatforms = if (link.detectedPlatform == Platform.UNKNOWN) {
+                    state.resolvedShortLinkPlatforms + (result.originalUrl to result.resolvedPlatform)
+                } else {
+                    state.resolvedShortLinkPlatforms
+                },
                 items =
                     state.items.map {
                         if (it.id == item.id) it.copy(platform = result.resolvedPlatform, metadataResult = result) else it
@@ -408,7 +413,7 @@ internal fun reduceRegistration(
         }
 
         is RegistrationAction.AuthorChanged -> {
-            state.copy(author = action.value, authorEdited = true)
+            state.copy(author = action.value)
         }
 
         is RegistrationAction.KindChanged -> {
@@ -428,14 +433,18 @@ internal fun reduceRegistration(
         }
 
         is RegistrationAction.PlatformChanged -> {
-            changeItem(action.itemId) {
-                it.copy(platform = action.platform, metadataResult = null)
+            changeItem(action.itemId) { item ->
+                item.copy(
+                    platform = action.platform,
+                    metadataResult = item.metadataResult?.takeIf { it.resolvedPlatform == action.platform },
+                )
             }.copy(metadata = RegistrationMetadataState.NotRequested)
         }
 
         is RegistrationAction.LinkChanged -> {
-            changeItem(action.itemId) {
-                it.copy(rawLink = action.value, metadataResult = null)
+            changeItem(action.itemId) { item ->
+                val result = item.metadataResult?.takeIf { it.originalUrl == parseRegistrationLink(action.value).url }
+                item.copy(rawLink = action.value, metadataResult = result)
             }.copy(metadata = RegistrationMetadataState.NotRequested)
         }
 
@@ -479,7 +488,7 @@ internal fun reduceRegistration(
         is RegistrationAction.MetadataStarted -> {
             val item = state.items.firstOrNull { it.id == action.itemId } ?: return state
             val link = parseRegistrationLink(item.rawLink)
-            if (link.url == null || !link.canLookupMetadata(item.platform)) {
+            if (link.url == null || !link.canLookupMetadata) {
                 state
             } else {
                 state.copy(metadata = Loading(action.requestId, item.id, link.url, item.platform))
@@ -487,7 +496,7 @@ internal fun reduceRegistration(
         }
 
         RegistrationAction.Reset -> {
-            RegistrationUiState()
+            state.resetDraft()
         }
     }
 }

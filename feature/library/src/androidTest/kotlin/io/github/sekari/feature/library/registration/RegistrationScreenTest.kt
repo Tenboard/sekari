@@ -147,6 +147,7 @@ class RegistrationScreenTest {
         val range = item.ranges.single()
         val errors = initial.validation.items.getValue(item.id)
         compose.onNodeWithTag("registerBook").assertIsNotEnabled()
+        compose.onNodeWithTag("fetchMetadata-${item.id}").assertIsEnabled()
         compose.onNodeWithText(checkNotNull(errors.linkError)).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(errors.ranges.getValue(range.id)).performScrollTo().assertIsDisplayed()
 
@@ -334,7 +335,7 @@ class RegistrationScreenTest {
     }
 
     @Test
-    fun validRidiInputEnablesMetadataLookupAndEmitsTheItemId() {
+    fun validRidiInputShowsTheOverwriteNoticeBeforeLookupAndEmitsTheItemId() {
         val initial = populated()
         compose.setContent { Registration(initial = initial) }
         compose
@@ -348,6 +349,11 @@ class RegistrationScreenTest {
 
         compose.onNodeWithTag("registerBook").assertIsEnabled()
         val itemId = initial.items.single().id
+        compose
+            .onNodeWithText("불러오면 이 작품의 제목·작가·표지를 링크에서 확인한 값으로 덮어써요.", substring = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("이 항목의 플랫폼도 링크에 맞추고, 보유 범위는 유지해요.", substring = true)
         compose
             .onNodeWithTag("fetchMetadata-$itemId")
             .performScrollTo()
@@ -408,17 +414,19 @@ class RegistrationScreenTest {
         expand()
         field("registrationTitle").performTextReplacement("")
         assertEquals("", current().title)
-        click("addRange-${current().items.single().id}")
+        val originalItem = current().items.single()
+        val originalRange = originalItem.ranges.single()
+        click("addRange-${originalItem.id}")
         val added =
             current()
                 .items
                 .single()
                 .ranges
-                .last()
+                .single { it.id != originalRange.id }
         field("range-start-${added.id}").performTextInput("9")
         field("range-end-${added.id}").performTextInput("10")
         click("addPlatform")
-        val second = current().items.last()
+        val second = current().items.single { it.id != originalItem.id }
         choosePlatform(second.id, Platform.KAKAO_PAGE)
         field("link-${second.id}").performTextInput("https://page.kakao.com/content/52742170/")
         val before = current()
@@ -430,6 +438,13 @@ class RegistrationScreenTest {
         assertEquals(before.title, after.title)
         assertEquals(before.author, after.author)
         assertEquals(before.items, after.items)
+        assertEquals(
+            originalRange,
+            after.items
+                .single { it.id == originalItem.id }
+                .ranges
+                .first(),
+        )
         assertTrue(after.titleEdited)
         compose.onNodeWithText(checkNotNull(after.validation.titleError)).performScrollTo().assertIsDisplayed()
         field("link-${second.id}").assertTextContains("https://page.kakao.com/content/52742170/")
@@ -483,7 +498,12 @@ class RegistrationScreenTest {
 
     private fun field(tag: String) = compose.onNodeWithTag(tag).performScrollTo()
 
-    private fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+    private fun click(tag: String) =
+        compose
+            .onNodeWithTag(tag)
+            .performScrollTo()
+            .assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
 
     private fun choosePlatform(
         itemId: Long,
@@ -509,7 +529,6 @@ class RegistrationScreenTest {
             author = "직접 확인한 작가 표기",
             kind = RegistrationKind.COMIC,
             titleEdited = true,
-            authorEdited = true,
             items =
                 listOf(
                     RegistrationItem(

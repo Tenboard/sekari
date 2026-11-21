@@ -14,6 +14,7 @@ internal fun RegistrationUiState.toNewWorkRequest(metadataCache: Map<String, Wor
         kind = kind.name,
         authorDisplay = author.takeIf(String::isNotBlank),
         items = items.filter(RegistrationItem::hasInput).map { it.toNewWorkItem(metadataCache) },
+        resolvedShortLinkPlatforms = resolvedShortLinkPlatforms,
     )
 }
 

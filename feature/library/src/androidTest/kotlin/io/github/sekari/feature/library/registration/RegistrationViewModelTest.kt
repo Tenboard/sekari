@@ -563,6 +563,32 @@ class RegistrationViewModelTest {
         }
 
     @Test
+    fun changingTheTitleDuringCoverLoadingKeepsTheLateImageInItsRow() =
+        runBlocking {
+            val result = success().metadata
+            val url = requireNotNull(result.metadata.coverImageUrl).value
+            val pendingFile = CompletableDeferred<File>()
+            val model = createModel(
+                lookupMetadata = { MetadataLookupResult.Success(result) },
+                loadCoverPreview = { pendingFile.await() },
+            )
+            startLookup(model)
+            withTimeout(5_000) { model.coverPreview.first { it == RegistrationCoverPreview.Loading } }
+            instrumentation.runOnMainSync { model.onAction(RegistrationAction.TitleChanged("내 작품")) }
+            val file = createCoverFile("png")
+            pendingFile.complete(file)
+            withTimeout(5_000) { model.candidateCovers.first { it[url] is RegistrationCoverPreview.Ready } }
+            assertEquals(RegistrationCoverPreview.None, model.coverPreview.value)
+
+            instrumentation.runOnMainSync {
+                model.onAction(RegistrationAction.LinkChanged(1, ""))
+                model.onAction(RegistrationAction.ApplyCoverCandidate(1, result.originalUrl))
+            }
+            assertEquals(RegistrationCoverPreview.None, model.coverPreview.value)
+            withTimeout(5_000) { while (file.exists()) delay(10) }
+        }
+
+    @Test
     fun restoredCoverIsPublishedAndClearedWhenDiscardIsConfirmed() =
         runBlocking {
             val file = createCoverFile("jpg")
@@ -570,7 +596,7 @@ class RegistrationViewModelTest {
                 SavedStateHandle(
                     mapOf(
                         "selectedCover" to file.name,
-                        "registrationDraft" to RegistrationUiState(title = "임시 작품").toSavedValues(),
+                        "registrationDraft" to RegistrationUiState(title = "HTML 작품").toSavedValues(),
                     ),
                 )
             val previewUrls = mutableListOf<String>()

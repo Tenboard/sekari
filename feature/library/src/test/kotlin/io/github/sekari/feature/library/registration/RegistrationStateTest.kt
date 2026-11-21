@@ -335,6 +335,7 @@ class RegistrationStateTest {
             listOf(
                 RegistrationAction.TitleChanged("변경"),
                 RegistrationAction.AuthorChanged("변경"),
+                RegistrationAction.ApplyAuthorCandidate(1, ridiUrl),
                 RegistrationAction.KindChanged(RegistrationKind.COMIC),
                 RegistrationAction.AddItem,
                 RegistrationAction.RemoveItem(1),

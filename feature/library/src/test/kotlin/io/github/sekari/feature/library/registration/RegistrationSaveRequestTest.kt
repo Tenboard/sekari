@@ -41,7 +41,7 @@ class RegistrationSaveRequestTest {
         val editedTitle = reduceRegistration(first, RegistrationAction.TitleChanged("내 제목"))
         val withTitle = editedTitle.loadLink(1, 11, bookB).toNewWorkRequest()
         assertEquals("내 제목", withTitle.title)
-        assertEquals("작가 B", withTitle.authorDisplay)
+        assertNull(withTitle.authorDisplay)
 
         for (author in listOf("내 작가", "")) {
             val editedAuthor = reduceRegistration(first, RegistrationAction.AuthorChanged(author))
@@ -54,6 +54,36 @@ class RegistrationSaveRequestTest {
         val afterLookup = clearedTitle.loadLink(1, 11, bookB)
         assertEquals("", afterLookup.title)
         assertThrows(IllegalArgumentException::class.java) { afterLookup.toNewWorkRequest() }
+    }
+
+    @Test
+    fun conflictingAuthorsStayInTheirOwnRowsUntilOneIsChosen() {
+        val titled = reduceRegistration(RegistrationUiState(), RegistrationAction.TitleChanged("내 작품"))
+        val first = titled.loadLink(1, 10, bookA)
+        val added = reduceRegistration(first, RegistrationAction.AddItem)
+        val otherId = added.items.last().id
+        val both = added.loadLink(otherId, 11, bookB)
+        assertNull(both.toNewWorkRequest().authorDisplay)
+        assertEquals(listOf(bookA, bookB), both.items.map { it.metadataResult })
+
+        val chooseB = RegistrationAction.ApplyAuthorCandidate(otherId, bookB.originalUrl)
+        assertEquals(both, reduceRegistration(both, chooseB.copy(itemId = 1)))
+        val edited = reduceRegistration(both, RegistrationAction.AuthorChanged("직접 입력한 작가"))
+        val selected = reduceRegistration(edited, chooseB)
+        assertEquals("내 작품", selected.title)
+        assertEquals("작가 B", selected.toNewWorkRequest().authorDisplay)
+
+        val changed = reduceRegistration(selected, RegistrationAction.LinkChanged(otherId, ""))
+        assertEquals("작가 B", changed.author)
+        assertEquals(changed, reduceRegistration(changed, chooseB))
+    }
+
+    @Test
+    fun matchingTitleWithOuterWhitespaceStillFillsTheAuthor() {
+        val initial = reduceRegistration(RegistrationUiState(), RegistrationAction.TitleChanged("  작품 A "))
+        val request = initial.loadLink(1, 10, bookA).toNewWorkRequest()
+        assertEquals("  작품 A ", request.title)
+        assertEquals("작가 A", request.authorDisplay)
     }
 
     @Test

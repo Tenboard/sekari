@@ -86,6 +86,7 @@ internal fun RegistrationScreen(
     snackbar: SnackbarHostState,
     onPickCover: () -> Unit,
     coverPreview: RegistrationCoverPreview = RegistrationCoverPreview.None,
+    candidateCovers: Map<String, RegistrationCoverPreview> = emptyMap(),
     onCoverPreviewDecoded: (RegistrationCoverPreview.Ready, Boolean) -> Unit = { _, _ -> },
     coverReadyForSave: Boolean = true,
     saving: Boolean = false,
@@ -225,6 +226,8 @@ internal fun RegistrationScreen(
                         Spacer(Modifier.height(4.dp))
                         RegistrationForm(
                             state = state,
+                            candidateCovers = candidateCovers,
+                            selectedCoverUrl = (coverPreview as? RegistrationCoverPreview.Ready)?.url,
                             fetchEnabled = !coverLoading,
                             coverReadyForSave = coverReadyForSave && !coverLoading,
                             saving = saving,

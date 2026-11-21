@@ -109,6 +109,17 @@ internal data class RegistrationLinkInfo(
 
 private fun Platform.conflictsWith(other: Platform): Boolean = this != Platform.UNKNOWN && other != Platform.UNKNOWN && this != other
 
+internal fun WorkMetadataResult.hasTitleConflict(title: String): Boolean {
+    val candidate = metadata.title?.value ?: return false
+    return title.isNotBlank() && title.trim() != candidate.trim()
+}
+
+internal fun RegistrationUiState.conflictingMetadata(
+    itemId: Long,
+    originalUrl: String,
+): WorkMetadataResult? =
+    items.firstOrNull { it.id == itemId }?.metadataResult?.takeIf { it.originalUrl == originalUrl && it.hasTitleConflict(title) }
+
 internal fun parseRegistrationLink(rawLink: String): RegistrationLinkInfo {
     val parsed = parseShareInput(rawLink)
     return RegistrationLinkInfo(
@@ -232,6 +243,20 @@ internal sealed interface RegistrationAction {
         val value: String,
     ) : RegistrationAction
 
+    data class ApplyAuthorCandidate(
+        val itemId: Long,
+        val originalUrl: String,
+    ) : RegistrationAction
+
+    data class ApplyCoverCandidate(
+        val itemId: Long,
+        val originalUrl: String,
+    ) : RegistrationAction
+
+    data class CandidateCoverDecodeFailed(
+        val preview: RegistrationCoverPreview.Ready,
+    ) : RegistrationAction
+
     data class KindChanged(
         val value: RegistrationKind,
     ) : RegistrationAction
@@ -336,7 +361,10 @@ internal fun reduceRegistration(
             }
         }
 
-        is RegistrationAction.FetchMetadata -> {
+        is RegistrationAction.FetchMetadata,
+        is RegistrationAction.ApplyCoverCandidate,
+        is RegistrationAction.CandidateCoverDecodeFailed,
+        -> {
             return state
         }
 
@@ -364,7 +392,7 @@ internal fun reduceRegistration(
                 state.title.isEmpty() && !state.titleEdited && it.length <= 500
             }
             val author = result.metadata.authorDisplay?.value?.takeIf {
-                state.author.isEmpty() && !state.authorEdited && it.length <= MAX_SHARE_LENGTH
+                state.author.isEmpty() && !state.authorEdited && it.length <= MAX_SHARE_LENGTH && !result.hasTitleConflict(state.title)
             }
             return state.copy(
                 title = title ?: state.title,
@@ -413,6 +441,16 @@ internal fun reduceRegistration(
 
         is RegistrationAction.AuthorChanged -> {
             state.copy(author = action.value, authorEdited = true, authorSourceItemId = null)
+        }
+
+        is RegistrationAction.ApplyAuthorCandidate -> {
+            val author = state
+                .conflictingMetadata(action.itemId, action.originalUrl)
+                ?.metadata
+                ?.authorDisplay
+                ?.value ?: return state
+            if (author.length > MAX_SHARE_LENGTH) return state
+            state.copy(author = author, authorEdited = true, authorSourceItemId = null)
         }
 
         is RegistrationAction.KindChanged -> {

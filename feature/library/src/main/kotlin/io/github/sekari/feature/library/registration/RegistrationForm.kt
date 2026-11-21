@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -57,7 +58,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.sekari.data.metadata.WorkMetadataResult
 import io.github.sekari.data.model.Platform
+import io.github.sekari.data.validation.MAX_SHARE_LENGTH
+import io.github.sekari.ui.component.CoverFileImage
 import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
 import io.github.sekari.ui.theme.SekariTheme
@@ -68,6 +72,8 @@ internal fun RegistrationForm(
     state: RegistrationUiState,
     onAction: (RegistrationAction) -> Unit,
     modifier: Modifier = Modifier,
+    candidateCovers: Map<String, RegistrationCoverPreview> = emptyMap(),
+    selectedCoverUrl: String? = null,
     fetchEnabled: Boolean = true,
     coverReadyForSave: Boolean = true,
     saving: Boolean = false,
@@ -145,6 +151,14 @@ internal fun RegistrationForm(
                     item = item,
                     errors = validation.items[item.id],
                     metadata = state.metadata,
+                    conflictingResult = item.metadataResult?.takeIf { it.hasTitleConflict(state.title) },
+                    currentAuthor = state.author,
+                    candidateCover = item.metadataResult
+                        ?.metadata
+                        ?.coverImageUrl
+                        ?.value
+                        ?.let(candidateCovers::get),
+                    selectedCoverUrl = selectedCoverUrl,
                     enabled = enabled,
                     fetchEnabled = enabled && fetchEnabled,
                     onAction = onAction,
@@ -327,6 +341,10 @@ private fun PlatformRegistration(
     item: RegistrationItem,
     errors: RegistrationItemErrors?,
     metadata: RegistrationMetadataState,
+    conflictingResult: WorkMetadataResult?,
+    currentAuthor: String,
+    candidateCover: RegistrationCoverPreview?,
+    selectedCoverUrl: String?,
     enabled: Boolean,
     fetchEnabled: Boolean,
     onAction: (RegistrationAction) -> Unit,
@@ -438,6 +456,17 @@ private fun PlatformRegistration(
                     metadata = metadata,
                     canLookup = canLookup,
                 )
+                if (conflictingResult != null) {
+                    TitleConflictCandidates(
+                        itemId = item.id,
+                        result = conflictingResult,
+                        currentAuthor = currentAuthor,
+                        cover = candidateCover,
+                        selectedCoverUrl = selectedCoverUrl,
+                        enabled = fetchEnabled,
+                        onAction = onAction,
+                    )
+                }
                 LinkFacts(
                     item = item,
                     originalUrl = link.url,
@@ -620,9 +649,9 @@ private fun PlatformStatus(
     val message =
         when {
             metadata is RegistrationMetadataState.Loading && metadata.itemId == item.id -> "작품 정보를 불러오고 있어요."
-            metadata is RegistrationMetadataState.Succeeded && metadata.itemId == item.id -> "작품 정보를 확인했어요. 비어 있는 정보만 반영했어요."
             metadata is RegistrationMetadataState.Failed && metadata.itemId == item.id -> metadata.message + " 직접 입력할 수 있어요."
             metadata == RegistrationMetadataState.Cancelled -> "불러오기를 취소했어요. 이어서 직접 입력해 주세요."
+            item.metadataResult != null -> "작품 정보를 확인했어요."
             canLookup -> "정보 불러오기로 작품 정보를 확인할 수 있어요."
             else -> "작품 링크를 입력하거나 직접 입력해 주세요."
         }
@@ -646,6 +675,88 @@ private fun PlatformStatus(
                 MaterialTheme.colorScheme.onSurfaceVariant
             },
     )
+}
+
+@Composable
+private fun TitleConflictCandidates(
+    itemId: Long,
+    result: WorkMetadataResult,
+    currentAuthor: String,
+    cover: RegistrationCoverPreview?,
+    selectedCoverUrl: String?,
+    enabled: Boolean,
+    onAction: (RegistrationAction) -> Unit,
+) {
+    val metadata = result.metadata
+    val title = metadata.title?.value ?: return
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        FieldLabel(label = "입력한 제목과 조회한 제목이 달라요")
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+        )
+        metadata.authorDisplay?.value?.let { author ->
+            FieldLabel(label = "작가 후보")
+            if (author.length <= MAX_SHARE_LENGTH) {
+                Text(
+                    text = author,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedButton(
+                    onClick = { onAction(RegistrationAction.ApplyAuthorCandidate(itemId, result.originalUrl)) },
+                    enabled = enabled && currentAuthor != author,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("applyAuthorCandidate-$itemId"),
+                ) { Text(text = if (currentAuthor == author) "사용 중인 작가" else "이 작가 사용") }
+            } else {
+                SupportText(message = "작가 표시가 너무 길어 직접 입력해야 해요.")
+            }
+        }
+        metadata.coverImageUrl?.value?.let { url ->
+            FieldLabel(label = "표지 후보")
+            when (cover) {
+                is RegistrationCoverPreview.Ready -> {
+                    var decoded by remember(key1 = cover) { mutableStateOf(false) }
+                    CoverFileImage(
+                        file = cover.file,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .width(72.dp)
+                            .height(108.dp)
+                            .testTag("coverCandidate-$itemId")
+                            .semantics { contentDescription = "$title 표지 후보" },
+                        onDecoded = { success ->
+                            decoded = success
+                            if (!success) onAction(RegistrationAction.CandidateCoverDecodeFailed(cover))
+                        },
+                    )
+                    OutlinedButton(
+                        onClick = { onAction(RegistrationAction.ApplyCoverCandidate(itemId, result.originalUrl)) },
+                        enabled = enabled && decoded && selectedCoverUrl != url,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("applyCoverCandidate-$itemId"),
+                    ) { Text(text = if (selectedCoverUrl == url) "사용 중인 표지" else "이 표지 사용") }
+                }
+
+                RegistrationCoverPreview.Loading -> {
+                    SupportText(message = "표지 후보를 불러오고 있어요.")
+                }
+
+                RegistrationCoverPreview.Failed -> {
+                    SupportText(message = "표지를 읽을 수 없어요. 정보 불러오기를 눌러 다시 시도해 주세요.")
+                }
+
+                RegistrationCoverPreview.None, null -> {
+                    SupportText(message = "정보 불러오기를 눌러 표지를 확인해 주세요.")
+                }
+            }
+        }
+        if (metadata.authorDisplay == null && metadata.coverImageUrl == null) {
+            SupportText(message = "이 링크에서 작가와 표지를 확인할 수 없어요.")
+        }
+    }
 }
 
 @Composable

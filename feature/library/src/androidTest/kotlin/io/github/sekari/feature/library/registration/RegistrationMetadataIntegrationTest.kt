@@ -23,6 +23,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
@@ -143,7 +144,7 @@ class RegistrationMetadataIntegrationTest {
             assertFalse(session.model.state.value.inputLocked)
         }
         captureScreenshot("registration-metadata-success.png")
-        compose.onNodeWithTag("fetchMetadata-1").performScrollTo().performClick()
+        clickFetchButton()
         compose.runOnIdle {
             assertEquals(1, session.resolvedUrls.size)
             assertEquals(1, session.createdCount)
@@ -186,11 +187,7 @@ class RegistrationMetadataIntegrationTest {
             assertEquals(2, server.requestCount)
 
             choosePlatform(Platform.NAVER_SERIES)
-            compose
-                .onNodeWithTag("fetchMetadata-1")
-                .performScrollTo()
-                .assertIsEnabled()
-                .performClick()
+            clickFetchButton()
             compose.waitUntil(5_000) { session.model.state.value.metadata is RegistrationMetadataState.Succeeded }
             awaitCover("표지를 불러오지 못했어요")
             compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
@@ -255,7 +252,7 @@ class RegistrationMetadataIntegrationTest {
                 assertEquals(0, session.createdCount)
                 assertNull(session.model.coverFile.value)
             }
-            compose.onNodeWithTag("fetchMetadata-1").performScrollTo().performClick()
+            clickFetchButton()
             awaitCover("불러온 표지")
             compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Collapse)).performSemanticsAction(SemanticsActions.Collapse)
             compose.onNodeWithContentDescription("표지 바꾸기").assertIsDisplayed().assertHasClickAction()
@@ -267,7 +264,7 @@ class RegistrationMetadataIntegrationTest {
             val missingFile = (session.model.coverPreview.value as RegistrationCoverPreview.Ready).file
             assertTrue(missingFile.delete())
             server.image(syntheticCoverPng())
-            compose.onNodeWithTag("fetchMetadata-1").performScrollTo().performClick()
+            clickFetchButton()
             compose.waitUntil(8_000) {
                 val ready = session.model.coverPreview.value as? RegistrationCoverPreview.Ready
                 ready != null && ready.file != missingFile && ready.file.isFile
@@ -275,6 +272,68 @@ class RegistrationMetadataIntegrationTest {
             awaitCover("불러온 표지")
             assertEquals(listOf(detail), session.resolvedUrls)
             assertEquals(3, server.requestCount)
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun conflictingTitleKeepsAuthorAndCoverInTheirRowUntilEachIsSelected() {
+        val title = "직접 입력한 다른 작품"
+        val detail = "https://ridibooks.com/books/1019109406"
+        val author = "우사자키 시로 그림, 니시 오사무 글"
+        val context = instrumentation.targetContext
+        InMemoryLibrary(context).use { library ->
+            LocalMetadataServer().use { server ->
+                val image = syntheticCoverPng()
+                server.html(publicHtml("ridi-detail.html"))
+                server.image(image)
+                val session = showRegistration(
+                    loadCoverPreview = server.coverLoader(context.cacheDir)::load,
+                    lookupMetadata = server.lookup::lookup,
+                    saveNewWork = library.repository::saveNewWork,
+                )
+                compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+                val manual = selectManualCover(session)
+                compose.onNodeWithTag("addPlatform").performScrollTo().performClick()
+                startFetch(detail)
+
+                compose.waitUntil(8_000) { compose.onAllNodes(hasTestTag("coverCandidate-1")).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("마남 이치").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText(author).performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("coverCandidate-1").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("platform-3").assertExists()
+                compose.onNodeWithTag("applyAuthorCandidate-3").assertDoesNotExist()
+                compose.onNodeWithTag("applyCoverCandidate-3").assertDoesNotExist()
+                compose.runOnIdle { assertNull(session.model.createNewWorkRequest().authorDisplay) }
+                assertPersistedCover(session, expected = manual)
+
+                clickFetchButton()
+                compose.runOnIdle { assertNull(session.model.createNewWorkRequest().authorDisplay) }
+                awaitCover("직접 선택한 표지")
+                compose.onNodeWithTag("applyAuthorCandidate-1").performScrollTo().performClick()
+                compose.onNodeWithTag("registrationAuthor").assertTextContains(author)
+                assertPersistedCover(session, expected = manual)
+
+                compose.onNodeWithTag("applyCoverCandidate-1").performScrollTo().performClick()
+                awaitCover("불러온 표지")
+                compose.onNodeWithTag("registrationTitle").assertTextContains(title)
+                compose.waitUntil(5_000) { session.model.coverReadyForSave.value && session.model.coverFile.value == null }
+                compose
+                    .onNodeWithTag("registerBook")
+                    .performScrollTo()
+                    .assertIsEnabled()
+                    .performClick()
+                compose.waitUntil(5_000) { session.model.closed.value }
+                val name = requireNotNull(library.coverNames(title).single())
+                val saved = requireNotNull(CoverStorage(context).savedFileFor(name))
+                try {
+                    assertArrayEquals(image, saved.readBytes())
+                    assertEquals(listOf(detail), session.resolvedUrls)
+                    assertEquals(2, server.requestCount)
+                } finally {
+                    saved.delete()
+                }
+            }
         }
     }
 
@@ -289,7 +348,7 @@ class RegistrationMetadataIntegrationTest {
                 loadCoverPreview = server.coverLoader(instrumentation.targetContext.cacheDir)::load,
                 lookupMetadata = server.lookup::lookup,
             )
-            compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement("직접 수정한 제목")
+            compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement("마남 이치")
             assertPersistedCover(session, expected = null)
             startFetch(detail)
             awaitCover("불러온 표지")
@@ -301,11 +360,7 @@ class RegistrationMetadataIntegrationTest {
             awaitCover("직접 선택한 표지")
             assertEquals(manualFile, session.model.coverFile.value)
             assertPersistedCover(session, expected = manualFile)
-            compose
-                .onNodeWithTag("fetchMetadata-1")
-                .performScrollTo()
-                .assertIsEnabled()
-                .performClick()
+            clickFetchButton()
 
             awaitCover("불러온 표지")
             compose.waitUntil(5_000) { session.model.coverFile.value == null && !manualFile.exists() }
@@ -313,7 +368,7 @@ class RegistrationMetadataIntegrationTest {
             assertEquals(previousPreview.file, restored.file)
             assertTrue(restored.file.isFile)
             assertPersistedCover(session, expected = restored.file)
-            compose.onNodeWithTag("registrationTitle").assertTextContains("직접 수정한 제목")
+            compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
             assertEquals(listOf(detail), session.resolvedUrls)
             assertEquals(2, server.requestCount)
             compose.runOnIdle { session.model.closeRegistration() }
@@ -338,7 +393,7 @@ class RegistrationMetadataIntegrationTest {
             val manualFile = selectManualCover(session)
             assertTrue(cachedFile.delete())
 
-            compose.onNodeWithTag("fetchMetadata-1").performScrollTo().performClick()
+            clickFetchButton()
             compose.waitUntil(8_000) { session.model.coverPreview.value == RegistrationCoverPreview.Failed }
             awaitCover("직접 선택한 표지")
             assertEquals(manualFile, session.model.coverFile.value)
@@ -371,7 +426,7 @@ class RegistrationMetadataIntegrationTest {
             assertTrue(manualFile.isFile)
 
             server.image("invalid png".encodeToByteArray())
-            compose.onNodeWithTag("fetchMetadata-1").performScrollTo().performClick()
+            clickFetchButton()
             compose.waitUntil(8_000) { candidates.isNotEmpty() && session.model.coverPreview.value == RegistrationCoverPreview.Failed }
             awaitCover("직접 선택한 표지")
             assertEquals(manualFile, session.model.coverFile.value)
@@ -382,7 +437,7 @@ class RegistrationMetadataIntegrationTest {
             compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
 
             server.image(syntheticCoverPng())
-            compose.onNodeWithTag("fetchMetadata-1").performScrollTo().performClick()
+            clickFetchButton()
             awaitCover("불러온 표지")
             assertEquals(4, server.requestCount)
         }
@@ -406,7 +461,7 @@ class RegistrationMetadataIntegrationTest {
             compose.onNodeWithTag("registrationAuthor").performScrollTo().performTextReplacement("직접 수정한 작가")
             assertEquals(2, server.requestCount)
 
-            compose.onNodeWithTag("fetchMetadata-1").performScrollTo().performClick()
+            clickFetchButton()
             awaitCover("불러온 표지")
             compose.onNodeWithTag("registrationAuthor").assertTextContains("직접 수정한 작가")
             assertEquals(listOf(detail), session.resolvedUrls)
@@ -869,11 +924,15 @@ class RegistrationMetadataIntegrationTest {
 
     private fun startFetch(rawLink: String = ORIGINAL_URL) {
         compose.onNodeWithTag("link-1").performScrollTo().performTextReplacement(rawLink)
+        clickFetchButton()
+    }
+
+    private fun clickFetchButton() {
         compose
             .onNodeWithTag("fetchMetadata-1")
             .performScrollTo()
             .assertIsEnabled()
-            .performClick()
+            .performSemanticsAction(SemanticsActions.OnClick)
     }
 
     private fun assertInputsLocked() {

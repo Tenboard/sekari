@@ -41,19 +41,19 @@ internal fun SettingsScreen(
     onTheme: (ThemeMode) -> Unit,
 ) {
     LazyColumn(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).consumeWindowInsets(padding),
-        contentPadding = screenPadding(padding),
+        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).consumeWindowInsets(padding),
+        contentPadding = screenPadding(padding = padding),
     ) {
         item {
-            Column(Modifier.fillMaxWidth().selectableGroup()) {
+            Column(modifier = Modifier.fillMaxWidth().selectableGroup()) {
                 Text(
-                    "테마",
+                    text = "테마",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(16.dp).semantics { heading() },
                 )
                 ThemeMode.entries.forEach { choice ->
                     Row(
-                        Modifier
+                        modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 64.dp)
                             .selectable(selected = mode == choice, role = Role.RadioButton, onClick = { onTheme(choice) })
@@ -62,8 +62,14 @@ internal fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
-                        RadioButton(selected = mode == choice, onClick = null)
-                        Text(choice.label, style = MaterialTheme.typography.bodyLarge)
+                        RadioButton(
+                            selected = mode == choice,
+                            onClick = null,
+                        )
+                        Text(
+                            text = choice.label,
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
                     }
                 }
             }
@@ -90,9 +96,13 @@ private fun screenPadding(
 @Preview(name = "Large font", showBackground = true, widthDp = 320, heightDp = 640, fontScale = 2f)
 @Composable
 private fun SettingsScreenPreview() {
-    SekariTheme(isSystemInDarkTheme()) {
-        Surface(Modifier.fillMaxSize()) {
-            SettingsScreen(ThemeMode.SYSTEM, PaddingValues(), {})
+    SekariTheme(darkTheme = isSystemInDarkTheme()) {
+        Surface(modifier = Modifier.fillMaxSize()) {
+            SettingsScreen(
+                mode = ThemeMode.SYSTEM,
+                padding = PaddingValues(),
+                onTheme = {},
+            )
         }
     }
 }

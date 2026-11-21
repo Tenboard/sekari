@@ -1,0 +1,971 @@
+package io.github.sekari.feature.library.registration
+
+import android.content.ContentValues
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.view.View
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.sekari.data.CoverStorage
+import io.github.sekari.data.metadata.KakaoPageTarget
+import io.github.sekari.data.metadata.LocalMetadataServer
+import io.github.sekari.data.metadata.MetadataLookupResult
+import io.github.sekari.data.model.NewWorkRequest
+import io.github.sekari.data.model.Platform
+import io.github.sekari.data.repository.InMemoryLibrary
+import io.github.sekari.feature.library.registration.metadata.KakaoMetadataWebView
+import io.github.sekari.feature.library.registration.metadata.KakaoWebViewResult
+import io.github.sekari.ui.theme.SekariTheme
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+
+@RunWith(AndroidJUnit4::class)
+class RegistrationMetadataIntegrationTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val store = ViewModelStore()
+    private var session: Session? = null
+
+    @After
+    fun closeSession() =
+        runBlocking<Unit> {
+            instrumentation.runOnMainSync {
+                session?.runtime?.close()
+                store.clear()
+            }
+            withTimeout(5_000) {
+                session
+                    ?.model
+                    ?.viewModelScope
+                    ?.coroutineContext
+                    ?.get(Job)
+                    ?.join()
+            }
+        }
+
+    @Test
+    fun buttonResolvesSharedUrlParsesRenderedHtmlAndReusesTheSuccessfulResult() {
+        val resolved = CompletableDeferred<Unit>()
+        val session = showRegistration { originalUrl ->
+            resolved.await()
+            target(originalUrl)
+        }
+        val sharedText = "$ORIGINAL_URL [카카오페이지] 공유 제목 | 공유 작가"
+        startFetch(sharedText)
+
+        assertInputsLocked()
+        compose.runOnIdle {
+            assertNull(session.runtime)
+            assertEquals(listOf(ORIGINAL_URL), session.resolvedUrls)
+        }
+        resolved.complete(Unit)
+        awaitJavascriptReady(session)
+        assertInputsLocked()
+        compose.runOnIdle {
+            val webView = checkNotNull(session.runtime).view
+            assertTrue(webView.width > 0 && webView.height > 0)
+            assertFalse(webView.isFocusable)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, webView.importantForAccessibility)
+            assertTrue(session.webViewTimeout in 1L until 15_000L)
+            assertEquals("", session.model.state.value.title)
+        }
+        compose.onNodeWithTag("metadataStatus").performScrollTo()
+        captureScreenshot("registration-metadata-loading.png")
+        publishMetadata(session)
+        compose.waitUntil(8_000) { session.model.state.value.metadata is RegistrationMetadataState.Succeeded }
+
+        compose
+            .onNodeWithTag("registrationTitle")
+            .performScrollTo()
+            .assertIsEnabled()
+            .assertTextContains("합성 검증 작품")
+        compose.onNodeWithTag("registrationAuthor").assertTextContains("합성 작가")
+        compose.runOnIdle {
+            val item = session.model.state.value.items
+                .single()
+            val result = checkNotNull(item.metadataResult)
+            assertEquals(sharedText, item.rawLink)
+            assertEquals(ORIGINAL_URL, result.originalUrl)
+            assertEquals(TARGET_URL, result.finalUrl)
+            assertEquals("https://dn-img-page.kakao.com/synthetic-cover.jpg", result.metadata.coverImageUrl?.value)
+            assertTrue(checkNotNull(session.runtime).closed)
+            assertFalse(session.model.state.value.inputLocked)
+        }
+        captureScreenshot("registration-metadata-success.png")
+        clickFetchButton()
+        compose.runOnIdle {
+            assertEquals(1, session.resolvedUrls.size)
+            assertEquals(1, session.createdCount)
+            assertEquals(1, session.callbackCount)
+        }
+        assertEquals(1, session.requests.count { it == TARGET_URL })
+    }
+
+    @Test
+    fun loadingTheSeriesShortLinkCorrectsThePlatformAndReusesCachedMetadata() {
+        val original = "https://naver.me/5FERtD2Z"
+        val detail = "https://m.series.naver.com/comic/detail.series?productNo=13278059"
+        LocalMetadataServer().use { server ->
+            server.redirect(detail)
+            server.html(publicHtml("naver-series-detail.html"))
+            val session = showRegistration(lookupMetadata = server.lookup::lookup)
+            choosePlatform(Platform.RIDI)
+            compose.onNodeWithTag("unit-volume-1").performScrollTo().performClick()
+            compose.onNodeWithTag("range-start-2").performScrollTo().performTextReplacement("1")
+            compose.onNodeWithTag("range-end-2").performScrollTo().performTextReplacement("3")
+            startFetch(original)
+            compose.waitUntil(5_000) { session.model.state.value.metadata is RegistrationMetadataState.Succeeded }
+            awaitCover("표지를 불러오지 못했어요")
+            compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
+            compose.onNodeWithTag("registrationAuthor").assertTextContains("Osamu Nishi, Shiro Usazaki")
+            compose.runOnIdle {
+                val item = session.model.state.value.items
+                    .single()
+                assertEquals(original, item.rawLink)
+                assertEquals(detail, item.metadataResult?.finalUrl)
+                assertEquals(Platform.NAVER_SERIES, item.platform)
+                assertEquals(RegistrationRange(2, "1", "3"), item.ranges.single())
+                assertEquals(listOf(original), session.resolvedUrls)
+                assertEquals(0, session.createdCount)
+                assertEquals(
+                    detail,
+                    session.model
+                        .createNewWorkRequest()
+                        .items
+                        .single()
+                        .metadata
+                        ?.finalUrl,
+                )
+            }
+            choosePlatform(Platform.RIDI)
+            compose.runOnIdle { assertThrows(IllegalArgumentException::class.java) { session.model.createNewWorkRequest() } }
+            clickFetchButton()
+            compose.runOnIdle {
+                assertEquals(
+                    Platform.NAVER_SERIES,
+                    session.model
+                        .createNewWorkRequest()
+                        .items
+                        .single()
+                        .platform,
+                )
+            }
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test
+    fun ridiButtonShowsTheParsedCoverAndReusesItOnAnotherClick() {
+        val detail = "https://ridibooks.com/books/1019109406"
+        LocalMetadataServer().use { server ->
+            server.html(publicHtml("ridi-detail.html"))
+            server.image(syntheticCoverPng())
+            val session = showRegistration(
+                loadCoverPreview = server.coverLoader(instrumentation.targetContext.cacheDir)::load,
+                lookupMetadata = server.lookup::lookup,
+            )
+            startFetch(detail)
+            compose.waitUntil(8_000) { session.model.state.value.metadata is RegistrationMetadataState.Succeeded }
+            awaitCover("불러온 표지")
+
+            compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
+            compose.onNodeWithTag("registrationAuthor").assertTextContains("우사자키 시로 그림, 니시 오사무 글")
+            compose.runOnIdle {
+                val item = session.model.state.value.items
+                    .single()
+                assertEquals(Platform.RIDI, item.platform)
+                assertEquals(detail, item.metadataResult?.finalUrl)
+                assertEquals(0, session.createdCount)
+                assertEquals((session.model.coverPreview.value as RegistrationCoverPreview.Ready).file, session.model.coverFile.value)
+            }
+            clickFetchButton()
+            awaitCover("불러온 표지")
+            compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Collapse)).performSemanticsAction(SemanticsActions.Collapse)
+            compose.onNodeWithContentDescription("표지 바꾸기").assertIsDisplayed().assertHasClickAction()
+            awaitCover("불러온 표지")
+            assertEquals(2, server.requestCount)
+
+            compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand)).performSemanticsAction(SemanticsActions.Expand)
+            awaitCover("불러온 표지")
+            val missingFile = (session.model.coverPreview.value as RegistrationCoverPreview.Ready).file
+            assertTrue(missingFile.delete())
+            server.image(syntheticCoverPng())
+            clickFetchButton()
+            compose.waitUntil(8_000) {
+                val ready = session.model.coverPreview.value as? RegistrationCoverPreview.Ready
+                ready != null && ready.file != missingFile && ready.file.isFile
+            }
+            awaitCover("불러온 표지")
+            assertEquals(listOf(detail), session.resolvedUrls)
+            assertEquals(3, server.requestCount)
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun fetchShowsAnOverwriteNoticeAndAppliesLinkFieldsToRoom() {
+        val title = "직접 입력한 다른 작품"
+        val detail = "https://ridibooks.com/books/1019109406"
+        val author = "우사자키 시로 그림, 니시 오사무 글"
+        val context = instrumentation.targetContext
+        InMemoryLibrary(context).use { library ->
+            LocalMetadataServer().use { server ->
+                val image = syntheticCoverPng()
+                server.html(publicHtml("ridi-detail.html"))
+                server.image(image)
+                val session = showRegistration(
+                    loadCoverPreview = server.coverLoader(context.cacheDir)::load,
+                    lookupMetadata = server.lookup::lookup,
+                    saveNewWork = library.repository::saveNewWork,
+                )
+                compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+                compose.onNodeWithTag("registrationAuthor").performScrollTo().performTextReplacement("직접 입력한 작가")
+                val manual = selectManualCover(session)
+                choosePlatform(Platform.NAVER_SERIES)
+                compose.onNodeWithTag("link-1").performScrollTo().performTextReplacement(detail)
+                compose.onNodeWithText("덮어써요", substring = true).performScrollTo().assertIsDisplayed()
+                assertEquals(0, server.requestCount)
+                clickFetchButton()
+                awaitCover("불러온 표지")
+                compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
+                compose.onNodeWithTag("registrationAuthor").assertTextContains(author)
+                compose.waitUntil(5_000) { !manual.exists() && session.model.coverReadyForSave.value }
+                val loaded = requireNotNull(session.model.coverFile.value)
+
+                compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement("내가 고친 제목")
+                compose.onNodeWithTag("link-1").performScrollTo().performTextReplacement("리디 공유\n$detail")
+                compose.runOnIdle {
+                    assertEquals("내가 고친 제목", session.model.createNewWorkRequest().title)
+                    assertEquals(loaded, session.model.coverFile.value)
+                }
+                clickFetchButton()
+                awaitCover("불러온 표지")
+                compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
+                compose
+                    .onNodeWithTag("registerBook")
+                    .performScrollTo()
+                    .assertIsEnabled()
+                    .performClick()
+                compose.waitUntil(5_000) { session.model.closed.value }
+                val name = requireNotNull(library.coverNames("마남 이치").single())
+                val saved = requireNotNull(CoverStorage(context).savedFileFor(name))
+                try {
+                    assertArrayEquals(image, saved.readBytes())
+                    assertEquals(listOf(detail), session.resolvedUrls)
+                    assertEquals(2, server.requestCount)
+                } finally {
+                    saved.delete()
+                }
+            }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun fetchingAfterChoosingAnotherCoverRestoresTheCachedRidiCover() {
+        val detail = "https://ridibooks.com/books/1019109406"
+        LocalMetadataServer().use { server ->
+            server.html(publicHtml("ridi-detail.html"))
+            server.image(syntheticCoverPng())
+            val session = showRegistration(
+                loadCoverPreview = server.coverLoader(instrumentation.targetContext.cacheDir)::load,
+                lookupMetadata = server.lookup::lookup,
+            )
+            compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement("마남 이치")
+            assertPersistedCover(session, expected = null)
+            startFetch(detail)
+            awaitCover("불러온 표지")
+
+            val previousPreview = session.model.coverPreview.value as RegistrationCoverPreview.Ready
+            assertTrue(previousPreview.file.isFile)
+            val manualFile = selectManualCover(session)
+            compose.runOnIdle { session.model.onCoverPreviewDecoded(previousPreview, success = true) }
+            awaitCover("선택한 표지")
+            assertEquals(manualFile, session.model.coverFile.value)
+            assertPersistedCover(session, expected = manualFile)
+            clickFetchButton()
+
+            awaitCover("불러온 표지")
+            compose.waitUntil(5_000) { session.model.coverFile.value == previousPreview.file && !manualFile.exists() }
+            val restored = session.model.coverPreview.value as RegistrationCoverPreview.Ready
+            assertEquals(previousPreview.file, restored.file)
+            assertTrue(restored.file.isFile)
+            assertPersistedCover(session, expected = restored.file)
+            compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
+            assertEquals(listOf(detail), session.resolvedUrls)
+            assertEquals(2, server.requestCount)
+            compose.runOnIdle { session.model.closeRegistration() }
+            compose.waitUntil(5_000) { session.model.closed.value && !restored.file.exists() }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun retryAfterCachedFileEvictionRequestsOnlyTheImageAndKeepsTheManualCoverOnFailure() {
+        val detail = "https://ridibooks.com/books/1019109406"
+        LocalMetadataServer().use { server ->
+            server.html(publicHtml("ridi-detail.html"))
+            server.image(syntheticCoverPng())
+            val session = showRegistration(
+                loadCoverPreview = server.coverLoader(instrumentation.targetContext.cacheDir)::load,
+                lookupMetadata = server.lookup::lookup,
+            )
+            startFetch(detail)
+            awaitCover("불러온 표지")
+            val cachedFile = (session.model.coverPreview.value as RegistrationCoverPreview.Ready).file
+            val manualFile = selectManualCover(session)
+            assertTrue(cachedFile.delete())
+
+            clickFetchButton()
+            compose.waitUntil(8_000) { session.model.coverPreview.value == RegistrationCoverPreview.Failed }
+            awaitCover("선택한 표지")
+            assertEquals(manualFile, session.model.coverFile.value)
+            assertTrue(manualFile.isFile)
+            assertEquals(listOf(detail), session.resolvedUrls)
+            assertEquals(3, server.requestCount)
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun failedCoverRequestsAndCorruptFilesKeepTheManualCoverUntilRetrySucceeds() {
+        val detail = "https://ridibooks.com/books/1019109406"
+        LocalMetadataServer().use { server ->
+            server.html(publicHtml("ridi-detail.html"))
+            val loader = server.coverLoader(instrumentation.targetContext.cacheDir)
+            val candidates = CopyOnWriteArrayList<File>()
+            val session = showRegistration(
+                loadCoverPreview = { url -> loader.load(url)?.also(candidates::add) },
+                lookupMetadata = server.lookup::lookup,
+            )
+            val manualFile = selectManualCover(session)
+            startFetch(detail)
+
+            compose.waitUntil(8_000) { session.model.coverPreview.value == RegistrationCoverPreview.Failed }
+            awaitCover("선택한 표지")
+            assertEquals(2, server.requestCount)
+            assertTrue(candidates.isEmpty())
+            assertEquals(manualFile, session.model.coverFile.value)
+            assertTrue(manualFile.isFile)
+
+            server.image("invalid png".encodeToByteArray())
+            clickFetchButton()
+            compose.waitUntil(8_000) { candidates.isNotEmpty() && session.model.coverPreview.value == RegistrationCoverPreview.Failed }
+            awaitCover("선택한 표지")
+            assertEquals(manualFile, session.model.coverFile.value)
+            assertTrue(manualFile.isFile)
+            val brokenFile = candidates.single()
+            compose.waitUntil(5_000) { !brokenFile.exists() }
+            assertPersistedCover(session, expected = manualFile)
+            compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
+
+            server.image(syntheticCoverPng())
+            clickFetchButton()
+            awaitCover("불러온 표지")
+            assertEquals(4, server.requestCount)
+        }
+    }
+
+    @Test
+    fun retryingAnUndecodableCoverReusesTheMetadataAndLoadsANewCoverFile() {
+        val detail = "https://ridibooks.com/books/1019109406"
+        LocalMetadataServer().use { server ->
+            server.html(publicHtml("ridi-detail.html"))
+            server.image("invalid png".encodeToByteArray())
+            server.image(syntheticCoverPng())
+            val session = showRegistration(
+                loadCoverPreview = server.coverLoader(instrumentation.targetContext.cacheDir)::load,
+                lookupMetadata = server.lookup::lookup,
+            )
+            startFetch(detail)
+
+            awaitCover("표지를 불러오지 못했어요")
+            compose.onNodeWithTag("registrationTitle").assertIsEnabled().assertTextContains("마남 이치")
+            compose.onNodeWithTag("registrationAuthor").performScrollTo().performTextReplacement("직접 수정한 작가")
+            assertEquals(2, server.requestCount)
+
+            clickFetchButton()
+            awaitCover("불러온 표지")
+            compose.onNodeWithTag("registrationAuthor").assertTextContains("우사자키 시로 그림, 니시 오사무 글")
+            assertEquals(listOf(detail), session.resolvedUrls)
+            assertEquals(3, server.requestCount)
+        }
+    }
+
+    @Test
+    fun registerButtonSavesTheFetchedRidiCoverWithoutAnotherRequest() {
+        val context = instrumentation.targetContext
+        InMemoryLibrary(context).use { library ->
+            LocalMetadataServer().use { server ->
+                val image = syntheticCoverPng()
+                server.html(publicHtml("ridi-detail.html"))
+                server.image(image)
+                val session = showRegistration(
+                    loadCoverPreview = server.coverLoader(context.cacheDir)::load,
+                    lookupMetadata = server.lookup::lookup,
+                    saveNewWork = library.repository::saveNewWork,
+                )
+                startFetch("https://ridibooks.com/books/1019109406")
+                awaitCover("불러온 표지")
+                val preview = (session.model.coverPreview.value as RegistrationCoverPreview.Ready).file
+                compose
+                    .onNodeWithTag("registerBook")
+                    .performScrollTo()
+                    .assertIsEnabled()
+                    .performClick()
+                compose.waitUntil(5_000) { session.model.closed.value }
+                val name = requireNotNull(library.coverNames("마남 이치").single())
+                val saved = requireNotNull(CoverStorage(context).savedFileFor(name))
+                try {
+                    assertFalse(preview.exists())
+                    assertArrayEquals(image, saved.readBytes())
+                    assertEquals(2, server.requestCount)
+                } finally {
+                    saved.delete()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun registerButtonSavesTitleOnlyOnceAcrossRepeatedClicks() {
+        InMemoryLibrary(instrumentation.targetContext).use { library ->
+            val proceed = CompletableDeferred<Unit>()
+            val session = showRegistration(saveNewWork = {
+                proceed.await()
+                library.repository.saveNewWork(it)
+            })
+            val title = "표지 없는 작품"
+            compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+            val button = compose.onNodeWithTag("registerBook").performScrollTo().assertIsEnabled()
+            try {
+                button.performSemanticsAction(SemanticsActions.OnClick) { click ->
+                    click()
+                    click()
+                }
+                button.assertIsNotEnabled()
+                compose.onNodeWithTag("registrationTitle").assertIsNotEnabled()
+            } finally {
+                proceed.complete(Unit)
+            }
+            compose.waitUntil(5_000) { session.model.closed.value }
+            assertEquals(listOf<String?>(null), library.coverNames(title))
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun clearingTheViewModelAfterRoomCommitsKeepsTheOfflineCover() {
+        val context = instrumentation.targetContext
+        val title = "저장 완료 직후 종료"
+        InMemoryLibrary(context).use { library ->
+            val committed = CompletableDeferred<Unit>()
+            val deliver = CompletableDeferred<Unit>()
+            val session = showRegistration(saveNewWork = {
+                val id = library.repository.saveNewWork(it)
+                committed.complete(Unit)
+                deliver.await()
+                id
+            })
+            val job = requireNotNull(session.model.viewModelScope.coroutineContext[Job])
+            try {
+                compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+                val expected = selectManualCover(session).readBytes()
+                compose
+                    .onNodeWithTag("registerBook")
+                    .performScrollTo()
+                    .assertIsEnabled()
+                    .performClick()
+                compose.waitUntil(5_000) { committed.isCompleted }
+                compose.runOnIdle { store.clear() }
+                deliver.complete(Unit)
+                runBlocking { withTimeout(5_000) { job.join() } }
+                val name = requireNotNull(library.coverNames(title).single())
+                assertArrayEquals(expected, requireNotNull(CoverStorage(context).savedFileFor(name)).readBytes())
+            } finally {
+                deliver.complete(Unit)
+                library.coverNames(title).filterNotNull().forEach { CoverStorage(context).savedFileFor(it)?.delete() }
+            }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun emptyPreviewLeavesNoSavedFileAndAllowsRegistrationAfterPickingANewCover() {
+        val context = instrumentation.targetContext
+        val title = "표지 재선택 작품"
+        InMemoryLibrary(context).use { library ->
+            val requests = CopyOnWriteArrayList<NewWorkRequest>()
+            val session = showRegistration(saveNewWork = { request ->
+                requests += request
+                library.repository.saveNewWork(request)
+            })
+            try {
+                compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+                compose.onNodeWithTag("registrationAuthor").performScrollTo().performTextReplacement("직접 입력한 작가")
+                compose.onNodeWithTag("kind-COMIC").performScrollTo().performClick()
+                choosePlatform(Platform.RIDI)
+                compose.onNodeWithTag("link-1").performScrollTo().performTextReplacement("https://ridibooks.com/books/1019109406")
+                compose.onNodeWithTag("unit-volume-1").performScrollTo().performClick()
+                compose.onNodeWithTag("range-start-2").performScrollTo().performTextReplacement("2")
+                compose.onNodeWithTag("range-end-2").performScrollTo().performTextReplacement("4")
+                val preview = selectManualCover(session)
+                val draft = session.model.state.value
+                val savedDirectory = File(context.filesDir, "covers")
+                val previousNames = savedDirectory.list().orEmpty().toSet()
+                preview.writeBytes(byteArrayOf())
+
+                val button = compose.onNodeWithTag("registerBook").performScrollTo().assertIsEnabled()
+                button.performClick()
+                compose.waitUntil(5_000) { session.messages.isNotEmpty() && !session.model.saving.value }
+                assertEquals("표지 파일이 비어 있습니다.", session.messages.single())
+                assertTrue(requests.isEmpty())
+                assertTrue(library.coverNames(title).isEmpty())
+                assertEquals(previousNames, savedDirectory.list().orEmpty().toSet())
+                assertFalse(session.model.closed.value)
+                assertEquals(draft, session.model.state.value)
+                button.assertIsEnabled()
+
+                val replacement = selectManualCover(session, Color.BLUE)
+                val expectedBytes = replacement.readBytes()
+                button.performScrollTo().performClick()
+                compose.waitUntil(5_000) { session.model.closed.value }
+                val name = requireNotNull(library.coverNames(title).single())
+                assertEquals(draft.toNewWorkRequest().copy(coverFileName = name), requests.single())
+                assertArrayEquals(expectedBytes, requireNotNull(CoverStorage(context).savedFileFor(name)).readBytes())
+            } finally {
+                requests.mapNotNull { it.coverFileName }.forEach { CoverStorage(context).savedFileFor(it)?.delete() }
+            }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun registerButtonKeepsTheDraftOnFailureThenSavesTheSelectedCoverToRoom() {
+        InMemoryLibrary(instrumentation.targetContext).use { library ->
+            val storage = CoverStorage(instrumentation.targetContext)
+            val attempts = CopyOnWriteArrayList<String>()
+            val title = "직접 선택한 표지의 작품"
+            val session = showRegistration(saveNewWork = { request ->
+                attempts += requireNotNull(request.coverFileName)
+                if (attempts.size == 1) throw IOException("테스트 저장 실패")
+                library.repository.saveNewWork(request)
+            })
+            try {
+                compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+                val preview = selectManualCover(session)
+                val expected = preview.readBytes()
+                val button = compose.onNodeWithTag("registerBook").performScrollTo().assertIsEnabled()
+                button.performClick()
+                compose.waitUntil(5_000) { attempts.size == 1 && !session.model.saving.value }
+                assertTrue(library.coverNames(title).isEmpty())
+                assertFalse(requireNotNull(storage.savedFileFor(attempts.single())).exists())
+                assertTrue(preview.isFile)
+                compose.onNodeWithTag("registrationTitle").assertTextContains(title)
+                button.assertIsEnabled().performClick()
+                compose.waitUntil(5_000) { session.model.closed.value }
+                assertEquals(2, attempts.size)
+                val name = requireNotNull(library.coverNames(title).single())
+                assertEquals(attempts.last(), name)
+                assertFalse(preview.exists())
+                assertArrayEquals(expected, requireNotNull(storage.savedFileFor(name)).readBytes())
+            } finally {
+                attempts.forEach { storage.savedFileFor(it)?.delete() }
+            }
+        }
+    }
+
+    private fun assertPersistedCover(
+        session: Session,
+        expected: File?,
+    ) {
+        val name = runBlocking { withContext(Dispatchers.Main) { session.model.persistCurrentCover() } }
+        val saved = name?.let { requireNotNull(CoverStorage(instrumentation.targetContext).savedFileFor(it)) }
+        try {
+            if (expected == null) {
+                assertNull(saved)
+            } else {
+                assertArrayEquals(expected.readBytes(), requireNotNull(saved).readBytes())
+            }
+        } finally {
+            if (saved != null) assertTrue(saved.delete())
+        }
+    }
+
+    private fun awaitCover(description: String) {
+        val cover = hasTestTag("pickCover") and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, description)
+        compose.waitUntil(8_000) { compose.onAllNodes(cover).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(cover).assertIsDisplayed()
+    }
+
+    private fun selectManualCover(
+        session: Session,
+        color: Int = Color.RED,
+    ): File {
+        val resolver = instrumentation.targetContext.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "sekari-test-cover.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = requireNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+        try {
+            requireNotNull(resolver.openOutputStream(uri)).use { it.write(syntheticCoverPng(color)) }
+            val previous = session.model.coverFile.value
+            compose.runOnIdle { session.model.selectCover(uri) }
+            compose.waitUntil(5_000) {
+                session.model.coverFile.value
+                    ?.let { it != previous } == true && !session.model.coverLoading.value
+            }
+            awaitCover("선택한 표지")
+            return requireNotNull(session.model.coverFile.value)
+        } finally {
+            resolver.delete(uri, null, null)
+        }
+    }
+
+    private fun syntheticCoverPng(color: Int = Color.BLUE): ByteArray {
+        val bitmap = Bitmap.createBitmap(40, 60, Bitmap.Config.ARGB_8888)
+        try {
+            bitmap.eraseColor(color)
+            return ByteArrayOutputStream().use {
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                it.toByteArray()
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun publicHtml(name: String): String =
+        instrumentation.context.assets
+            .open("metadata/public/2026-11-18/$name")
+            .bufferedReader()
+            .use { it.readText() }
+
+    private fun choosePlatform(platform: Platform) {
+        compose.onNodeWithTag("platform-1").performScrollTo().performClick()
+        compose.onNodeWithTag("platform-1-${platform.name}").performClick()
+    }
+
+    @Test
+    fun cancellingDuringRenderingClosesTheWebViewAndKeepsManualInput() {
+        val session = showRegistration()
+        compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement("직접 입력한 제목")
+        startFetch()
+        awaitJavascriptReady(session)
+
+        compose.onNodeWithTag("cancelMetadata").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.runOnUiThread { session.runtime?.closed == true } }
+
+        compose.onNodeWithTag("registrationTitle").assertIsEnabled().assertTextContains("직접 입력한 제목")
+        compose.onNodeWithTag("link-1").assertIsEnabled()
+        compose.runOnIdle {
+            assertEquals(RegistrationMetadataState.Cancelled, session.model.state.value.metadata)
+            assertEquals(
+                ORIGINAL_URL,
+                session.model.state.value.items
+                    .single()
+                    .rawLink,
+            )
+            assertNull(
+                session.model.state.value.items
+                    .single()
+                    .metadataResult,
+            )
+            assertEquals(0, session.callbackCount)
+        }
+    }
+
+    @Test
+    fun stoppingTheScreenCancelsTheHttpPhaseBeforeAWebViewExists() {
+        val cancelled = AtomicBoolean(false)
+        val session = showRegistration {
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled.set(true)
+            }
+        }
+        startFetch()
+        assertInputsLocked()
+
+        try {
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            instrumentation.runOnMainSync { assertTrue(cancelled.get()) }
+        } finally {
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        }
+
+        compose.onNodeWithTag("registrationTitle").assertIsEnabled()
+        compose.runOnIdle {
+            assertEquals(RegistrationMetadataState.Cancelled, session.model.state.value.metadata)
+            assertNull(session.model.metadataWebViewRequest.value)
+            assertNull(session.runtime)
+            assertEquals(1, session.resolvedUrls.size)
+        }
+    }
+
+    @Test
+    fun stoppingTheScreenClosesTheWebViewWithoutRestartingOnResume() {
+        val session = showRegistration()
+        startFetch()
+        awaitJavascriptReady(session)
+
+        try {
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            instrumentation.runOnMainSync { assertTrue(checkNotNull(session.runtime).closed) }
+        } finally {
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        }
+
+        compose.onNodeWithTag("registrationTitle").assertIsEnabled()
+        compose.runOnIdle {
+            assertEquals(RegistrationMetadataState.Cancelled, session.model.state.value.metadata)
+            assertNull(session.model.metadataWebViewRequest.value)
+            assertEquals(1, session.createdCount)
+            assertEquals(0, session.callbackCount)
+        }
+    }
+
+    @Test
+    fun aMissingWebViewProviderReturnsToManualInput() {
+        val session = showRegistration(webViewUnavailable = true)
+        startFetch()
+        compose.waitUntil(5_000) { session.model.state.value.metadata is RegistrationMetadataState.Failed }
+
+        compose.onNodeWithTag("registrationTitle").assertIsEnabled()
+        compose.onNodeWithTag("link-1").assertIsEnabled().assertTextContains(ORIGINAL_URL)
+        compose.runOnIdle {
+            assertFalse(session.model.state.value.inputLocked)
+            assertNull(session.model.metadataWebViewRequest.value)
+            assertNull(
+                session.model.state.value.items
+                    .single()
+                    .metadataResult,
+            )
+        }
+    }
+
+    @Test
+    fun creationPastTheDeadlineClosesWithoutLoadingAndKeepsManualInput() {
+        val session = showRegistration(expireDuringWebViewCreation = true, metadataTimeoutMillis = 2_000)
+        compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement("시간 초과 후에도 유지할 제목")
+        startFetch()
+        compose.waitUntil(5_000) { session.model.state.value.metadata is RegistrationMetadataState.Failed }
+
+        compose.onNodeWithTag("registrationTitle").assertIsEnabled().assertTextContains("시간 초과 후에도 유지할 제목")
+        compose.onNodeWithTag("link-1").assertIsEnabled().assertTextContains(ORIGINAL_URL)
+        compose.runOnIdle {
+            val state = session.model.state.value
+            assertTrue((state.metadata as RegistrationMetadataState.Failed).message.contains("초과"))
+            assertFalse(state.inputLocked)
+            assertEquals(1, session.createdCount)
+            assertTrue(session.webViewTimeout > 0)
+            assertEquals(0, session.loadCount)
+            assertEquals(1, session.callbackCount)
+            assertTrue(checkNotNull(session.runtime).closed)
+            assertNull(session.model.metadataWebViewRequest.value)
+            assertNull(state.items.single().metadataResult)
+        }
+    }
+
+    private fun showRegistration(
+        webViewUnavailable: Boolean = false,
+        expireDuringWebViewCreation: Boolean = false,
+        metadataTimeoutMillis: Long = 15_000,
+        loadCoverPreview: suspend (String) -> File? = { null },
+        saveNewWork: suspend (NewWorkRequest) -> Long = { error("이 테스트에서 등록이 호출됐습니다.") },
+        lookupMetadata: suspend (String) -> MetadataLookupResult = ::target,
+    ): Session {
+        val html = instrumentation.context.assets
+            .open("metadata/webview/delayed-og.synthetic.html")
+            .use { it.readBytes() }
+        lateinit var created: Session
+        instrumentation.runOnMainSync {
+            val model = RegistrationViewModel(
+                covers = CoverStorage(instrumentation.targetContext),
+                saved = SavedStateHandle(),
+                lookupMetadata = { url ->
+                    created.resolvedUrls += url
+                    lookupMetadata(url)
+                },
+                metadataTimeoutMillis = metadataTimeoutMillis,
+                loadCoverPreview = loadCoverPreview,
+                saveNewWork = saveNewWork,
+            )
+            created = Session(model)
+            store.put("registration", model)
+        }
+        session = created
+        compose.setContent {
+            SekariTheme(darkTheme = false) {
+                RegistrationContent(
+                    model = created.model,
+                    snackbar = remember { SnackbarHostState() },
+                    onMessage = { created.messages += it },
+                    onClose = {},
+                    createMetadataWebView = { context, target, timeout, onResult ->
+                        check(!webViewUnavailable) { "Synthetic missing WebView provider" }
+                        created.createdCount++
+                        created.webViewTimeout = timeout
+                        KakaoMetadataWebView(
+                            context = context,
+                            target = target,
+                            timeoutMillis = timeout,
+                            intercept = { request ->
+                                created.requests += request.url.toString()
+                                val body = if (request.isForMainFrame && request.url.toString() == TARGET_URL) html else ByteArray(0)
+                                WebResourceResponse("text/html", "UTF-8", ByteArrayInputStream(body))
+                            },
+                            createView = { viewContext ->
+                                if (expireDuringWebViewCreation) {
+                                    object : WebView(viewContext) {
+                                        override fun loadUrl(url: String) {
+                                            created.loadCount++
+                                        }
+                                    }
+                                } else {
+                                    WebView(viewContext)
+                                }
+                            },
+                            onResult = { result: KakaoWebViewResult ->
+                                created.callbackCount++
+                                onResult(result)
+                            },
+                        ).also {
+                            created.runtime = it
+                            if (expireDuringWebViewCreation) SystemClock.sleep(timeout + 50)
+                        }
+                    },
+                )
+            }
+        }
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand)).performSemanticsAction(SemanticsActions.Expand)
+        return created
+    }
+
+    private fun startFetch(rawLink: String = ORIGINAL_URL) {
+        compose.onNodeWithTag("link-1").performScrollTo().performTextReplacement(rawLink)
+        clickFetchButton()
+    }
+
+    private fun clickFetchButton() {
+        compose
+            .onNodeWithTag("fetchMetadata-1")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    private fun assertInputsLocked() {
+        compose.onNodeWithTag("registrationTitle").assertIsNotEnabled()
+        compose.onNodeWithTag("registrationAuthor").assertIsNotEnabled()
+        compose.onNodeWithTag("link-1").assertIsNotEnabled()
+        compose.onNodeWithTag("pickCover").assertIsNotEnabled()
+        compose.onNodeWithTag("metadataStatus").assertExists()
+    }
+
+    private fun awaitJavascriptReady(session: Session) {
+        val ready = AtomicBoolean(false)
+        compose.waitUntil(8_000) {
+            instrumentation.runOnMainSync {
+                session.runtime?.takeUnless { it.closed }?.view?.evaluateJavascript("typeof window.publishMetadata === 'function'") {
+                    if (it == "true") ready.set(true)
+                }
+            }
+            ready.get()
+        }
+    }
+
+    private fun publishMetadata(session: Session) {
+        compose.runOnIdle { checkNotNull(session.runtime).view.evaluateJavascript("window.publishMetadata();", null) }
+    }
+
+    private fun captureScreenshot(fileName: String) {
+        compose.waitForIdle()
+        val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        val directory = File(checkNotNull(instrumentation.targetContext.getExternalFilesDir(null)), "registration-metadata")
+        check(directory.isDirectory || directory.mkdirs())
+        try {
+            File(directory, fileName).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private class Session(
+        val model: RegistrationViewModel,
+    ) {
+        val resolvedUrls = CopyOnWriteArrayList<String>()
+        val messages = CopyOnWriteArrayList<String>()
+        val requests = CopyOnWriteArrayList<String>()
+
+        @Volatile
+        var runtime: KakaoMetadataWebView? = null
+        var createdCount = 0
+        var callbackCount = 0
+        var webViewTimeout = 0L
+        var loadCount = 0
+    }
+
+    private companion object {
+        const val ORIGINAL_URL = "https://link-page.kakao.com/open/content?utm_source=sh_more&series_id=52742170&keep=a%2Fb+Z#shared"
+        const val TARGET_URL = "https://page.kakao.com/content/52742170"
+
+        fun target(originalUrl: String): MetadataLookupResult =
+            MetadataLookupResult.RequiresWebView(KakaoPageTarget(originalUrl, TARGET_URL, "52742170"))
+    }
+}

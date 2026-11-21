@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- Synthetic Android WebView fixture. This is not captured platform HTML. -->
+<html lang="ko">
+<head>
+    <meta charset="utf-8">
+    <title>카카오페이지</title>
+    <meta property="og:title" content="카카오페이지">
+    <meta property="og:url" content="https://page.kakao.com/">
+    <meta property="og:image" content="https://page.kakao.com/synthetic-common-logo.png">
+    <meta name="author" content="">
+    <script>
+        window.publishMetadata = function (delay) {
+            setTimeout(function () {
+                document.title = "합성 검증 작품";
+                document.querySelector('[property="og:title"]').content = "합성 검증 작품";
+                document.querySelector('[property="og:url"]').content = "https://page.kakao.com/home/synthetic/52742170";
+                document.querySelector('[property="og:image"]').content = "https://dn-img-page.kakao.com/synthetic-cover.jpg";
+                document.querySelector('[name="author"]').content = "합성 작가";
+            }, delay === undefined ? 30 : delay);
+        };
+        window.navigateOtherContent = function () {
+            window.location.assign("https://page.kakao.com/content/99999999");
+        };
+        window.publishTitleOnly = function () {
+            document.title = "제목만 확인된 합성 작품";
+            document.querySelector('[property="og:title"]').content = "제목만 확인된 합성 작품";
+            document.querySelector('[property="og:url"]').content = "https://page.kakao.com/home/synthetic/52742170";
+            document.querySelector('[property="og:image"]').content = "";
+            document.querySelector('[name="author"]').content = "";
+        };
+    </script>
+</head>
+<body style="background:#ff00ff;color:#000">
+    <h1>숨겨져야 하는 합성 WebView 화면</h1>
+    <p>테스트가 명시적으로 신호를 보내기 전에는 작품 메타데이터를 만들지 않습니다.</p>
+</body>
+</html>

@@ -1,6 +1,5 @@
 package io.github.sekari.ui.component
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -10,15 +9,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -29,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import io.github.sekari.ui.icon.AppIcon
+import io.github.sekari.ui.icon.AppSymbol
 import java.io.File
 
 @Composable
@@ -37,35 +37,30 @@ fun BookCover(
     title: String,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    val request =
-        remember(context, file) {
-            ImageRequest
-                .Builder(context)
-                .data(file)
-                // Temporary covers must be read again after deletion or cache eviction.
-                .memoryCachePolicy(CachePolicy.DISABLED)
-                .build()
-        }
     val minimumTitleWidth = 96.dp * LocalDensity.current.fontScale
     BoxWithConstraints(
-        modifier
+        modifier = modifier
             .aspectRatio(2f / 3f)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clip(RoundedCornerShape(4.dp))
             .clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {
         val showTitle = maxWidth >= minimumTitleWidth
         val ink = MaterialTheme.colorScheme.onSurfaceVariant
-        Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Canvas(Modifier.size(24.dp)) {
-                drawRoundRect(ink, cornerRadius = CornerRadius(2.dp.toPx()), style = Stroke(1.5.dp.toPx()))
-                drawLine(ink, Offset(size.width * .25f, 0f), Offset(size.width * .25f, size.height), 1.5.dp.toPx())
-            }
+        Column(
+            modifier = Modifier.padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            AppIcon(
+                symbol = AppSymbol.BOOK,
+                modifier = Modifier.size(24.dp),
+                tint = ink,
+            )
             if (showTitle) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    title.ifBlank { "표지 없음" },
+                    text = title.ifBlank { "표지 없음" },
                     style = MaterialTheme.typography.labelSmall,
                     color = ink,
                     maxLines = 3,
@@ -75,12 +70,41 @@ fun BookCover(
             }
         }
         if (file != null) {
-            AsyncImage(
-                model = request,
-                contentDescription = null,
+            CoverFileImage(
+                file = file,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
             )
         }
     }
+}
+
+@Composable
+fun CoverFileImage(
+    file: File,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    onDecoded: (Boolean) -> Unit = {},
+) {
+    val context = LocalContext.current
+    val request =
+        remember(
+            key1 = context,
+            key2 = file,
+        ) {
+            ImageRequest
+                .Builder(context)
+                .data(file)
+                // Temporary covers must be read again after deletion or cache eviction.
+                .memoryCachePolicy(CachePolicy.DISABLED)
+                .diskCachePolicy(CachePolicy.DISABLED)
+                .build()
+        }
+    AsyncImage(
+        model = request,
+        contentDescription = null,
+        modifier = modifier,
+        contentScale = contentScale,
+        onSuccess = { onDecoded(true) },
+        onError = { onDecoded(false) },
+    )
 }

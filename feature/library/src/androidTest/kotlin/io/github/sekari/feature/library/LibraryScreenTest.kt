@@ -1,0 +1,224 @@
+package io.github.sekari.feature.library
+
+import android.view.inputmethod.InputMethodManager
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.AnnotatedString
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.sekari.data.Edition
+import io.github.sekari.data.LibraryEntry
+import io.github.sekari.data.PlatformLink
+import io.github.sekari.data.Work
+import io.github.sekari.domain.model.LibraryCardSummary
+import io.github.sekari.domain.model.LibraryEditionUnit
+import io.github.sekari.ui.theme.SekariTheme
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class LibraryScreenTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun searchingFiltersTitlesAndKeepsAddAndMoreActions() {
+        var additions = 0
+        compose.setContent { TestLibrary(onAdd = { additions++ }) }
+
+        compose.onNodeWithContentDescription("서재 검색").performClick()
+        searchInput().performTextInput("별")
+
+        compose.onNodeWithContentDescription("별을 따라 걷는 밤", substring = true).assertIsDisplayed().assertHasNoClickAction()
+        compose.onNodeWithContentDescription("책장 속 작은 모험", substring = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("작품 추가").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, additions) }
+        searchInput().assertTextEquals("별")
+        compose.onNodeWithContentDescription("서재 더보기").assertIsDisplayed().performClick()
+        compose.onNodeWithText("정렬 (준비 중)").assertIsDisplayed().assertIsNotEnabled()
+    }
+
+    @Test
+    fun closingSearchRestoresAllBooksAndClearsTheNextSearch() {
+        compose.setContent { TestLibrary() }
+
+        compose.onNodeWithContentDescription("서재 검색").performClick()
+        searchInput().performTextInput("별")
+        compose.onNodeWithContentDescription("검색 종료").performClick()
+
+        searchInput().assertDoesNotExist()
+        compose.onNodeWithText("서재").assertIsDisplayed()
+        compose.onNodeWithContentDescription("별을 따라 걷는 밤", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("책장 속 작은 모험", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("서재 검색").performClick()
+        searchInput().assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+    }
+
+    @Test
+    fun systemBackClosesSearchAndClearsItsQuery() {
+        compose.setContent { TestLibrary() }
+
+        compose.onNodeWithContentDescription("서재 검색").performClick()
+        searchInput().performTextInput("별")
+        compose.runOnIdle {
+            compose.activity.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(
+                compose.activity.window.decorView.windowToken,
+                0,
+            )
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+
+        searchInput().assertDoesNotExist()
+        compose.onNodeWithContentDescription("책장 속 작은 모험", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("서재 검색").performClick()
+        searchInput().assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+    }
+
+    @Test
+    fun restorationKeepsEmptySearchModeAndEnteredQuery() {
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { TestLibrary() }
+
+        compose.onNodeWithContentDescription("서재 검색").performClick()
+        restoration.emulateSavedInstanceStateRestore()
+        searchInput().assertIsDisplayed().assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        compose.onNodeWithContentDescription("검색 종료").assertIsDisplayed()
+
+        searchInput().performTextInput("별")
+        restoration.emulateSavedInstanceStateRestore()
+        searchInput().assertIsDisplayed().assertTextEquals("별")
+        compose.onNodeWithContentDescription("별을 따라 걷는 밤", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("책장 속 작은 모험", substring = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("작품 추가").assertIsDisplayed()
+        compose.onNodeWithContentDescription("서재 더보기").assertIsDisplayed()
+    }
+
+    @Test
+    fun volumeAndEpisodeCardsHaveTheirOwnLabelsAndTitleOnlyCardsHaveNoLabel() {
+        val work = cards.first()
+        val titleOnly = cards.last()
+        val volume = work.copy(editionId = titleOnly.workId, editionUnit = LibraryEditionUnit.VOLUME)
+        val episode = work.copy(editionId = titleOnly.workId + 1, editionUnit = LibraryEditionUnit.EPISODE)
+        compose.setContent {
+            TestLibrary(items = listOf(volume, episode, titleOnly))
+        }
+
+        compose.onAllNodesWithContentDescription(work.title, substring = true).assertCountEquals(2)
+        compose
+            .onNodeWithTag("edition-${volume.editionId}")
+            .assert(hasContentDescription("${work.title}, 만화, 단행본"))
+            .assertIsDisplayed()
+            .assertHasNoClickAction()
+        compose
+            .onNodeWithTag("edition-${episode.editionId}")
+            .assert(hasContentDescription("${work.title}, 만화, 연재"))
+            .assertIsDisplayed()
+            .assertHasNoClickAction()
+        compose
+            .onNodeWithTag("book-${titleOnly.workId}")
+            .assert(hasContentDescription("${titleOnly.title}, 만화"))
+            .assertIsDisplayed()
+            .assertHasNoClickAction()
+    }
+
+    @Test
+    fun editionsWithoutAUnitKeepTheirSavedLabelOrUseTheUnspecifiedLabel() {
+        val work = cards.first()
+        val named = work.copy(editionId = 10, editionLabel = "소장판")
+        val unnamed = work.copy(editionId = 11, editionLabel = "")
+        compose.setContent {
+            TestLibrary(items = listOf(named, unnamed))
+        }
+
+        compose.onNodeWithTag("edition-${named.editionId}").assert(hasContentDescription("${work.title}, 만화, 소장판"))
+        compose.onNodeWithTag("edition-${unnamed.editionId}").assert(hasContentDescription("${work.title}, 만화, 판본 미지정"))
+    }
+
+    @Test
+    fun entrySheetOnlyNumbersAndOpensAvailableLinks() {
+        val work = Work(id = 1, title = "별을 따라 걷는 밤", kind = "COMIC")
+        val entry = LibraryEntry(edition = Edition(id = 1, workId = work.id), work = work, links = emptyList())
+        val holding = PlatformLink(editionId = entry.edition.id, platform = "NAVER_SERIES")
+        val url = "https://link.ridi.com/example?from=share"
+        val link =
+            PlatformLink(
+                editionId = entry.edition.id,
+                platform = "RIDI",
+                url = url,
+                finalUrl = "https://ridibooks.com/books/1",
+            )
+        var links by mutableStateOf(listOf(holding))
+        var openedUrl: String? = null
+        compose.setContent {
+            SekariTheme(darkTheme = false) {
+                LibraryEntrySheet(
+                    entry = entry.copy(links = links),
+                    onDismiss = {},
+                    openUrl = { openedUrl = it },
+                )
+            }
+        }
+
+        compose.onNodeWithText("저장된 링크가 없어요.").assertIsDisplayed()
+        compose.onNodeWithText("네이버 시리즈 열기").assertDoesNotExist()
+
+        compose.runOnIdle { links = listOf(holding, link) }
+        compose.onNodeWithText("저장된 링크가 없어요.").assertDoesNotExist()
+        compose.onNodeWithText("네이버 시리즈 열기").assertDoesNotExist()
+        compose.onNodeWithContentDescription("${entry.work.title}, 리디 링크 1 열기").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(url, openedUrl) }
+    }
+
+    private fun searchInput() = compose.onNode(hasSetTextAction() and hasContentDescription("서재 검색"))
+
+    @Composable
+    private fun TestLibrary(
+        items: List<LibraryCardSummary> = cards,
+        onAdd: () -> Unit = {},
+    ) {
+        var query by rememberSaveable { mutableStateOf("") }
+        SekariTheme(darkTheme = false) {
+            LibraryScreen(
+                items = items,
+                search = query,
+                loading = false,
+                error = null,
+                padding = PaddingValues(),
+                onSearch = { query = it },
+                savedCoverFile = { null },
+                onAdd = onAdd,
+            )
+        }
+    }
+
+    private val cards =
+        listOf(
+            LibraryCardSummary(workId = 1, title = "별을 따라 걷는 밤", kind = "COMIC"),
+            LibraryCardSummary(workId = 2, title = "책장 속 작은 모험", kind = "COMIC"),
+        )
+}

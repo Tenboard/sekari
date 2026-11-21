@@ -1,5 +1,7 @@
 package io.github.sekari.data.model
 
+import io.github.sekari.data.metadata.WorkMetadata
+
 enum class Platform(
     val label: String,
 ) {
@@ -9,14 +11,16 @@ enum class Platform(
     UNKNOWN("미확인"),
 }
 
-enum class ValueSource { SHARED_TEXT, URL, USER }
+enum class ValueSource { SHARED_TEXT, URL, USER, HTML }
+
+enum class ShareInputError { INPUT_TOO_LONG, MISSING_URL, MULTIPLE_URLS, INVALID_URL }
 
 data class ParsedShare(
     val rawText: String,
-    val url: String?,
-    val titleCandidate: String?,
-    val platform: Platform,
-    val platformSource: ValueSource?,
-    val externalId: String?,
-    val contributors: String?,
+    val originalUrl: String? = null,
+    val urlPlatform: Platform = Platform.UNKNOWN,
+    val sharedPlatformHint: Platform = Platform.UNKNOWN,
+    val candidates: WorkMetadata = WorkMetadata(),
+    val canFetchMetadata: Boolean = false,
+    val error: ShareInputError? = null,
 )

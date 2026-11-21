@@ -29,28 +29,32 @@ import io.github.sekari.ui.icon.AppSymbol
 fun screenPadding(
     padding: PaddingValues,
     bottom: Int = 24,
+    horizontal: Int = 16,
 ): PaddingValues {
     val direction = LocalLayoutDirection.current
     return PaddingValues(
-        padding.calculateStartPadding(direction) + 16.dp,
+        padding.calculateStartPadding(direction) + horizontal.dp,
         padding.calculateTopPadding() + 12.dp,
-        padding.calculateEndPadding(direction) + 16.dp,
+        padding.calculateEndPadding(direction) + horizontal.dp,
         padding.calculateBottomPadding() + bottom.dp,
     )
 }
 
 @Composable
 fun LoadingState(label: String) {
-    Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(Modifier.semantics { contentDescription = label })
+    Box(
+        modifier = Modifier.fillMaxWidth().padding(48.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        CircularProgressIndicator(modifier = Modifier.semantics { contentDescription = label })
     }
 }
 
 @Composable
 fun ErrorState(message: String) {
     Text(
-        message,
-        Modifier.fillMaxWidth().padding(24.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        text = message,
+        modifier = Modifier.fillMaxWidth().padding(24.dp).semantics { liveRegion = LiveRegionMode.Polite },
         color = MaterialTheme.colorScheme.error,
     )
 }
@@ -63,14 +67,21 @@ fun EmptyState(
     action: @Composable () -> Unit = {},
 ) {
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 48.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        AppIcon(symbol, modifier = Modifier.size(48.dp))
-        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        AppIcon(
+            symbol = symbol,
+            modifier = Modifier.size(48.dp),
+        )
         Text(
-            description,
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            text = description,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,

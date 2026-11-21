@@ -11,8 +11,8 @@ import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
-import io.github.sekari.feature.library.CoverRegistrationRoute
 import io.github.sekari.feature.library.LibraryRoute
+import io.github.sekari.feature.library.registration.RegistrationRoute
 import io.github.sekari.feature.settings.SettingsRoute
 import io.github.sekari.ui.HistoryScreen
 import io.github.sekari.ui.LibraryShell
@@ -21,7 +21,6 @@ import io.github.sekari.ui.MoreScreen
 @Composable
 internal fun SekariNavHost(
     snackbar: SnackbarHostState,
-    openUrl: (String) -> Unit,
     onMessage: (String) -> Unit,
 ) {
     val activityOwner = checkNotNull(LocalViewModelStoreOwner.current)
@@ -47,7 +46,6 @@ internal fun SekariNavHost(
                 LibraryShell(
                     destination = destination,
                     onSelectTab = { tab -> backStack.selectTab(tab) },
-                    onAdd = onAdd,
                     onBack = {
                         if (backStack.lastOrNull() == destination) onBack()
                     },
@@ -57,25 +55,36 @@ internal fun SekariNavHost(
                         SekariDestination.Library -> {
                             LibraryRoute(
                                 padding = padding,
-                                openUrl = openUrl,
                                 onAdd = onAdd,
                             )
                         }
 
                         SekariDestination.History -> {
-                            HistoryScreen(emptyList(), false, null, padding) {}
+                            HistoryScreen(
+                                history = emptyList(),
+                                loading = false,
+                                error = null,
+                                padding = padding,
+                            ) {}
                         }
 
                         SekariDestination.More -> {
-                            MoreScreen(padding) { backStack.openSettings() }
+                            MoreScreen(padding = padding) { backStack.openSettings() }
                         }
 
                         SekariDestination.Settings -> {
-                            SettingsRoute(padding, onMessage, activityOwner)
+                            SettingsRoute(
+                                padding = padding,
+                                onMessage = onMessage,
+                                activityOwner = activityOwner,
+                            )
                         }
 
                         is SekariDestination.Registration -> {
-                            CoverRegistrationRoute(snackbar, onMessage) {
+                            RegistrationRoute(
+                                snackbar = snackbar,
+                                onMessage = onMessage,
+                            ) {
                                 if (backStack.lastOrNull() == destination) onBack()
                             }
                         }

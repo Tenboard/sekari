@@ -18,6 +18,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.roundToInt
@@ -26,8 +27,9 @@ class CoverStorage @Inject constructor(
     @ApplicationContext context: Context,
 ) {
     private val resolver = context.contentResolver
-    private val directory = File(context.cacheDir, "registration-covers")
+    private val directory = registrationCoverDirectory(context.cacheDir)
     private val cacheDirectory = context.cacheDir
+    private val savedDirectory = File(context.filesDir, "covers")
 
     suspend fun importCover(uri: Uri): String {
         require(uri.scheme == "content") { "사진 선택기로 이미지를 선택해 주세요." }
@@ -37,20 +39,7 @@ class CoverStorage @Inject constructor(
                 val source = File.createTempFile("cover-", ".tmp", cacheDirectory)
                 val bitmaps = mutableSetOf<Bitmap>()
                 try {
-                    resolver.openInputStream(uri)?.use { input ->
-                        source.outputStream().use { output ->
-                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                            var total = 0L
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                total += count
-                                require(total <= MAX_INPUT_BYTES) { "표지는 20MB 이하의 이미지로 선택해 주세요." }
-                                output.write(buffer, 0, count)
-                            }
-                        }
-                    } ?: throw IOException("이미지를 읽을 수 없습니다.")
+                    resolver.openInputStream(uri)?.use { copyCover(it, source) } ?: throw IOException("이미지를 읽을 수 없습니다.")
                     val decoded = decode(source, 768).also { bitmaps += it }
                     val matrix =
                         Matrix().apply {
@@ -133,12 +122,59 @@ class CoverStorage @Inject constructor(
         }
     }
 
-    fun fileFor(fileName: String): File? = if (FILE_NAME.matches(fileName)) File(directory, fileName) else null
+    fun fileFor(fileName: String): File? = if (isValidFileName(fileName)) File(directory, fileName) else null
 
-    suspend fun delete(fileName: String) =
+    suspend fun persistCover(preview: File): String {
+        var created: File? = null
+        try {
+            return withContext(Dispatchers.IO) {
+                val source = preview.canonicalFile
+                require(isValidFileName(preview.name) && source == File(directory.canonicalFile, preview.name) && source.isFile) {
+                    "등록 화면의 표지 파일을 찾을 수 없습니다."
+                }
+                check(savedDirectory.mkdirs() || savedDirectory.isDirectory) { "표지 저장 공간을 만들 수 없습니다." }
+                val target = File(savedDirectory, "${UUID.randomUUID()}.${source.extension}")
+                check(target.createNewFile()) { "새 표지 파일을 만들 수 없습니다." }
+                created = target
+                source.inputStream().use { copyCover(it, target) }
+                currentCoroutineContext().ensureActive()
+                target.name
+            }
+        } catch (error: Throwable) {
+            withContext(NonCancellable + Dispatchers.IO) { created?.delete() }
+            throw error
+        }
+    }
+
+    fun savedFileFor(fileName: String): File? = if (isValidFileName(fileName)) File(savedDirectory, fileName) else null
+
+    private suspend fun copyCover(
+        input: InputStream,
+        target: File,
+    ) {
+        val context = currentCoroutineContext()
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0L
+        target.outputStream().use { output ->
+            while (true) {
+                context.ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                require(total <= MAX_INPUT_BYTES) { "표지는 20MB 이하의 이미지로 선택해 주세요." }
+                output.write(buffer, 0, count)
+            }
+        }
+        require(total > 0) { "표지 파일이 비어 있습니다." }
+    }
+
+    suspend fun delete(fileName: String) = deleteFile(fileFor(fileName))
+
+    suspend fun deleteSavedCover(fileName: String) = deleteFile(savedFileFor(fileName))
+
+    private suspend fun deleteFile(file: File?) =
         withContext(Dispatchers.IO) {
-            require(FILE_NAME.matches(fileName)) { "올바르지 않은 표지 파일 이름입니다." }
-            val file = File(directory, fileName)
+            requireNotNull(file) { "올바르지 않은 표지 파일 이름입니다." }
             check(!file.exists() || file.delete()) { "표지 파일을 지우지 못했습니다." }
         }
 
@@ -179,9 +215,13 @@ class CoverStorage @Inject constructor(
     }
 
     companion object {
-        private val FILE_NAME = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.jpg")
+        private val FILE_NAME = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png|webp)")
         private const val MAX_INPUT_BYTES = 20L * 1024 * 1024
         private const val MAX_PIXELS = 80_000_000L
         private const val MAX_DIMENSION = 20_000
+
+        internal fun isValidFileName(fileName: String): Boolean = FILE_NAME.matches(fileName)
     }
 }
+
+internal fun registrationCoverDirectory(cacheDirectory: File) = File(cacheDirectory, "registration-covers")

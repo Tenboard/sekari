@@ -60,21 +60,24 @@ internal fun HistoryScreen(
     val zone = ZoneId.systemDefault()
     val today = LocalDate.now(zone)
     val grouped =
-        remember(history, zone) {
+        remember(
+            key1 = history,
+            key2 = zone,
+        ) {
             history.groupBy { Instant.ofEpochMilli(it.openedAt).atZone(zone).toLocalDate() }
         }
     LazyColumn(
-        Modifier
+        modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .consumeWindowInsets(padding)
             .testTag("historyList"),
-        contentPadding = screenPadding(padding),
+        contentPadding = screenPadding(padding = padding),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
             Text(
-                "앱에서 열어 본 작품",
+                text = "앱에서 열어 본 작품",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 12.dp),
@@ -82,33 +85,40 @@ internal fun HistoryScreen(
         }
         when {
             loading -> {
-                item { LoadingState("기록 불러오는 중") }
+                item { LoadingState(label = "기록 불러오는 중") }
             }
 
             error != null -> {
-                item { ErrorState(error) }
+                item { ErrorState(message = error) }
             }
 
             history.isEmpty() -> {
-                item { EmptyState(AppSymbol.HISTORY, "아직 기록이 없어요", "열람 기록을 모아 볼 수 있는 공간이에요.") }
+                item {
+                    EmptyState(
+                        symbol = AppSymbol.HISTORY,
+                        title = "아직 기록이 없어요",
+                        description = "열람 기록을 모아 볼 수 있는 공간이에요.",
+                    )
+                }
             }
 
             else -> {
                 grouped.forEach { (date, visits) ->
                     item(key = "date-$date") {
                         Text(
-                            when (date) {
-                                today -> "오늘"
-                                today.minusDays(1) -> "어제"
-                                else -> date.format(DateTimeFormatter.ofPattern("yyyy년 M월 d일", Locale.KOREAN))
-                            },
+                            text =
+                                when (date) {
+                                    today -> "오늘"
+                                    today.minusDays(1) -> "어제"
+                                    else -> date.format(DateTimeFormatter.ofPattern("yyyy년 M월 d일", Locale.KOREAN))
+                                },
                             style = MaterialTheme.typography.titleSmall,
                             modifier = Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() },
                         )
                     }
                     items(visits, key = { "visit-${it.id}" }) { visit ->
                         Row(
-                            Modifier
+                            modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable(onClickLabel = "작품 링크 다시 열기") { onOpen(visit) }
                                 .padding(vertical = 6.dp)
@@ -116,10 +126,17 @@ internal fun HistoryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            BookCover(visit.coverFile, visit.title, Modifier.width(56.dp))
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            BookCover(
+                                file = visit.coverFile,
+                                title = visit.title,
+                                modifier = Modifier.width(56.dp),
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 Text(
-                                    visit.title,
+                                    text = visit.title,
                                     style = MaterialTheme.typography.titleMedium,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
@@ -130,12 +147,12 @@ internal fun HistoryScreen(
                                         .atZone(zone)
                                         .format(DateTimeFormatter.ofPattern("a h:mm", Locale.KOREAN))
                                 Text(
-                                    "${visit.source} · $time",
+                                    text = "${visit.source} · $time",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            AppIcon(AppSymbol.NEXT)
+                            AppIcon(symbol = AppSymbol.NEXT)
                         }
                     }
                 }
@@ -150,26 +167,35 @@ internal fun MoreScreen(
     onSettings: () -> Unit,
 ) {
     LazyColumn(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).consumeWindowInsets(padding),
-        contentPadding = screenPadding(padding),
+        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).consumeWindowInsets(padding),
+        contentPadding = screenPadding(padding = padding),
     ) {
         item {
             Column(
-                Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                AppIcon(AppSymbol.LIBRARY, modifier = Modifier.size(48.dp))
-                Text("세카리", style = MaterialTheme.typography.headlineSmall)
-                Text("나의 만화와 라이트노벨 서재", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                AppIcon(
+                    symbol = AppSymbol.LIBRARY,
+                    modifier = Modifier.size(48.dp),
+                )
+                Text(
+                    text = "세카리",
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                Text(
+                    text = "나의 만화와 라이트노벨 서재",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         item {
             ListItem(
-                headlineContent = { Text("설정") },
-                supportingContent = { Text("앱 테마") },
-                leadingContent = { AppIcon(AppSymbol.SETTINGS) },
-                trailingContent = { AppIcon(AppSymbol.NEXT) },
+                headlineContent = { Text(text = "설정") },
+                supportingContent = { Text(text = "앱 테마") },
+                leadingContent = { AppIcon(symbol = AppSymbol.SETTINGS) },
+                trailingContent = { AppIcon(symbol = AppSymbol.NEXT) },
                 modifier = Modifier.clickable(onClick = onSettings).testTag("settingsButton"),
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
             )

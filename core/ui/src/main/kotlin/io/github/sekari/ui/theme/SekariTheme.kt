@@ -17,5 +17,8 @@ fun SekariTheme(
         } else {
             lightColorScheme(primary = Color(0xFF315E50), background = Color(0xFFFAF8F4), surface = Color(0xFFFAF8F4))
         }
-    MaterialTheme(colorScheme = colors, content = content)
+    MaterialTheme(
+        colorScheme = colors,
+        content = content,
+    )
 }

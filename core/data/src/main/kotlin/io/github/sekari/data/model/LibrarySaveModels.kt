@@ -1,5 +1,25 @@
 package io.github.sekari.data.model
 
+import io.github.sekari.data.EditionUnit
+import io.github.sekari.data.metadata.WorkMetadataResult
+
+data class NewWorkRequest(
+    val title: String,
+    val kind: String,
+    val authorDisplay: String? = null,
+    val items: List<NewWorkItem> = emptyList(),
+    val coverFileName: String? = null,
+    val resolvedShortLinkPlatforms: Map<String, Platform> = emptyMap(),
+)
+
+data class NewWorkItem(
+    val platform: Platform,
+    val unit: EditionUnit? = null,
+    val rawInput: String = "",
+    val metadata: WorkMetadataResult? = null,
+    val ranges: List<LongRange> = emptyList(),
+)
+
 data class SaveRequest(
     val existingEditionId: Long? = null,
     val title: String,

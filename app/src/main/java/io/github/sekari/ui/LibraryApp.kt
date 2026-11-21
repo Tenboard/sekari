@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -41,10 +40,10 @@ internal enum class HomeTab(
 @Composable
 fun LibraryApp(
     appModel: AppViewModel,
-    openUrl: (String) -> Unit,
     onTheme: @Composable (Boolean) -> Unit,
 ) {
     val mode by appModel.theme.collectAsStateWithLifecycle()
+    val message by appModel.message.collectAsStateWithLifecycle()
     val dark =
         when (mode) {
             ThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -53,14 +52,17 @@ fun LibraryApp(
         }
     onTheme(dark)
     val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(appModel.message) {
-        appModel.message?.let {
+    LaunchedEffect(key1 = message) {
+        message?.let {
             snackbar.showSnackbar(it)
             appModel.clearMessage()
         }
     }
-    SekariTheme(dark) {
-        SekariNavHost(snackbar, openUrl, appModel::notify)
+    SekariTheme(darkTheme = dark) {
+        SekariNavHost(
+            snackbar = snackbar,
+            onMessage = appModel::notify,
+        )
     }
 }
 
@@ -69,12 +71,12 @@ fun LibraryApp(
 internal fun LibraryShell(
     destination: SekariDestination,
     onSelectTab: (SekariDestination) -> Unit,
-    onAdd: () -> Unit,
     onBack: () -> Unit,
     snackbar: SnackbarHostState,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val registration = destination is SekariDestination.Registration
+    val library = destination == SekariDestination.Library
     val settings = destination == SekariDestination.Settings
     val tab =
         when (destination) {
@@ -83,15 +85,18 @@ internal fun LibraryShell(
             else -> HomeTab.LIBRARY
         }
     Scaffold(
-        contentWindowInsets = if (registration) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
+        contentWindowInsets = if (registration || library) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
         topBar = {
-            if (!registration) {
+            if (!registration && !library) {
                 TopAppBar(
-                    title = { Text(if (settings) "설정" else tab.label) },
+                    title = { Text(text = if (settings) "설정" else tab.label) },
                     navigationIcon = {
                         if (settings) {
                             IconButton(onClick = onBack) {
-                                AppIcon(AppSymbol.BACK, description = "더보기로 돌아가기")
+                                AppIcon(
+                                    symbol = AppSymbol.BACK,
+                                    description = "더보기로 돌아가기",
+                                )
                             }
                         }
                     },
@@ -105,23 +110,16 @@ internal fun LibraryShell(
                         NavigationBarItem(
                             selected = tab == target,
                             onClick = { onSelectTab(target.destination) },
-                            icon = { AppIcon(target.symbol) },
-                            label = { Text(target.label) },
+                            icon = { AppIcon(symbol = target.symbol) },
+                            label = { Text(text = target.label) },
                             modifier = Modifier.testTag("tab-${target.name}"),
                         )
                     }
                 }
             }
         },
-        floatingActionButton = {
-            if (destination == SekariDestination.Library) {
-                FloatingActionButton(onClick = onAdd, modifier = Modifier.testTag("addBook")) {
-                    AppIcon(AppSymbol.ADD, description = "작품 추가")
-                }
-            }
-        },
         snackbarHost = {
-            if (!registration) SnackbarHost(snackbar)
+            if (!registration) SnackbarHost(hostState = snackbar)
         },
         content = content,
     )

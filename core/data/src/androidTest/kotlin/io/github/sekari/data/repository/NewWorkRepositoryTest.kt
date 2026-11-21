@@ -4,6 +4,7 @@ import android.database.sqlite.SQLiteConstraintException
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.sekari.data.Edition
 import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.LibraryDatabase
 import io.github.sekari.data.Work
@@ -199,6 +200,134 @@ class NewWorkRepositoryTest {
         }
 
     @Test
+    fun findsExactTitlesOfTheSameKindWithTheirPlatformHoldings() =
+        runBlocking {
+            val request = NewWorkRequest(title = "같은 제목", kind = "COMIC")
+            val first = repository.saveNewWork(request)
+            val ridi = NewWorkItem(platform = Platform.RIDI, unit = EditionUnit.VOLUME, ranges = listOf(1L..3L, 7L..7L))
+            val withHoldings = request.copy(items = listOf(ridi))
+            val second = repository.saveNewWork(withHoldings)
+            val otherKind = repository.saveNewWork(request.copy(kind = "LIGHT_NOVEL"))
+            val otherTitle = repository.saveNewWork(request.copy(title = "같은 제목 외전"))
+
+            val matches = repository.findMatchingWorks(title = "  같은 제목  ", kind = "COMIC")
+            assertEquals(listOf(second, first), matches.map { it.work.id })
+            val edition = matches.first().editions.single()
+            val holding = edition.holdings.single()
+            assertEquals(EditionUnit.VOLUME, edition.edition.unit)
+            assertEquals(Platform.RIDI.name, holding.platform)
+            assertEquals(ridi.ranges, holding.ranges.map { it.startNumber..it.endNumber }.sortedBy(LongRange::first))
+            assertTrue(matches.last().editions.isEmpty())
+            assertAddRejected(otherTitle, withHoldings, "선택한 작품")
+            assertAddRejected(otherKind, withHoldings, "선택한 작품")
+            assertAddRejected(0, withHoldings, "선택한 작품")
+            assertEquals(listOf(first, second, otherKind, otherTitle), savedWorkIds())
+            assertEquals(
+                second,
+                repository.entries
+                    .first()
+                    .single()
+                    .work.id,
+            )
+        }
+
+    @Test
+    fun rejectsAddingWithoutItemsOrWhenAnyItemLacksAnEditionUnit() =
+        runBlocking {
+            val linkOnly = NewWorkItem(platform = Platform.RIDI, rawInput = "https://ridibooks.com/books/42")
+            val request = NewWorkRequest(title = "작품 제목", kind = "COMIC", items = listOf(linkOnly))
+            val workId = repository.saveNewWork(request)
+            val original = requireNotNull(repository.observeWorkDetail(workId).first())
+            val validItem = NewWorkItem(platform = Platform.NAVER_SERIES, unit = EditionUnit.EPISODE, ranges = listOf(1L..3L))
+
+            assertAddRejected(workId, request.copy(items = emptyList()), "항목을 입력")
+            assertAddRejected(workId, request, "권 또는 화를 선택")
+            assertAddRejected(workId, request.copy(items = listOf(validItem, linkOnly)), "권 또는 화를 선택")
+            assertEquals(original, repository.observeWorkDetail(workId).first())
+        }
+
+    @Test
+    fun addsToAnExistingWorkAndKeepsItsMetadataAndOriginalPlatformLinks() =
+        runBlocking {
+            val ridi = NewWorkItem(
+                platform = Platform.RIDI,
+                unit = EditionUnit.VOLUME,
+                rawInput = "원래 공유 제목\nhttps://ridibooks.com/books/42",
+                ranges = listOf(1L..3L),
+            )
+            val request = NewWorkRequest(
+                title = "작품 제목",
+                kind = "COMIC",
+                authorDisplay = "기존 작가",
+                coverFileName = "bb1dd9ef-9c12-4c1e-bf1d-e61e305d71cb.png",
+                items = listOf(ridi),
+            )
+            val workId = repository.saveNewWork(request)
+            val original = repository.entries.first().single()
+            val originalLink = original.links.single()
+            val series = NewWorkItem(platform = Platform.NAVER_SERIES, unit = EditionUnit.VOLUME, ranges = listOf(1L..2L))
+            val episodes = ridi.copy(unit = EditionUnit.EPISODE)
+            val additionalVolumes = ridi.copy(rawInput = "다른 공유 제목\n${originalLink.url}", ranges = listOf(7L..8L))
+            val addedTo = repository.addToWork(
+                workId,
+                request.copy(authorDisplay = "다른 작가", coverFileName = null, items = listOf(additionalVolumes, series, episodes)),
+            )
+
+            assertEquals(workId, addedTo)
+            assertEquals(listOf(original.work), repository.works.first())
+            val entries = repository.entries.first().associateBy { it.edition.unit }
+            val volumes = entries.getValue(EditionUnit.VOLUME)
+            val episodeLink = entries.getValue(EditionUnit.EPISODE).links.single()
+            assertEquals(original.edition, volumes.edition)
+            assertEquals(originalLink, volumes.links.single { it.platform == Platform.RIDI.name })
+            assertEquals(listOf(1L..3L, 7L..8L), rangesFor(originalLink.id))
+            assertEquals(listOf(1L..2L), rangesFor(volumes.links.single { it.platform == Platform.NAVER_SERIES.name }.id))
+            assertEquals(listOf(1L..3L), rangesFor(episodeLink.id))
+        }
+
+    @Test
+    fun rejectsExistingRangeAndLinkConflictsWithoutChangingTheLibrary() =
+        runBlocking {
+            val ridi = NewWorkItem(
+                platform = Platform.RIDI,
+                unit = EditionUnit.VOLUME,
+                rawInput = "https://ridibooks.com/books/42",
+                ranges = listOf(1L..3L),
+            )
+            val request = NewWorkRequest(title = "작품 제목", kind = "COMIC", items = listOf(ridi))
+            val workId = repository.saveNewWork(request)
+            val original = repository.observeWorkDetail(workId).first()
+            val validFirst = ridi.copy(unit = EditionUnit.EPISODE)
+            val overlapping = ridi.copy(rawInput = "https://ridibooks.com/books/43", ranges = listOf(3L..4L))
+            assertAddRejected(workId, request.copy(items = listOf(validFirst, overlapping)), "기존 보유 범위")
+            assertAddRejected(workId, request.copy(items = listOf(ridi.copy(ranges = emptyList()))), "이미 등록된 링크")
+            assertEquals(original, repository.observeWorkDetail(workId).first())
+        }
+
+    @Test
+    fun keepsNamedAndUnspecifiedEditionsDistinctAndFailsOnAmbiguousUnnamedEditions() =
+        runBlocking {
+            val request = NewWorkRequest(title = "작품 제목", kind = "COMIC")
+            val workId = repository.saveNewWork(request)
+            val dao = database.dao()
+            val named = dao.insertEdition(Edition(workId = workId, label = "개정판", unit = EditionUnit.VOLUME))
+            val unspecified = dao.insertEdition(Edition(workId = workId))
+            val ridi = NewWorkItem(platform = Platform.RIDI, unit = EditionUnit.VOLUME, ranges = listOf(1L..3L))
+            val addition = request.copy(items = listOf(ridi))
+            repository.addToWork(workId, addition)
+
+            val entries = repository.entries.first().associateBy { it.edition.id }
+            assertTrue(entries.getValue(named).links.isEmpty())
+            assertTrue(entries.getValue(unspecified).links.isEmpty())
+            val newEntry = entries.values.single { it.links.isNotEmpty() }
+            assertEquals(EditionUnit.VOLUME, newEntry.edition.unit)
+            assertEquals("", newEntry.edition.label)
+
+            dao.insertEdition(Edition(workId = workId, unit = EditionUnit.VOLUME))
+            assertAddRejected(workId, addition, "추가할 판본을 정할 수 없어요")
+        }
+
+    @Test
     fun aFailureWritingTheSecondRangeRollsBackOnlyTheNewRegistration() =
         runBlocking {
             val existingId = repository.saveNewWork(NewWorkRequest(title = "기존 작품", kind = "COMIC"))
@@ -244,6 +373,19 @@ class NewWorkRepositoryTest {
             fail("유효하지 않은 등록 요청을 거부해야 합니다.")
         } catch (_: IllegalArgumentException) {
             assertTrue(savedWorkIds().isEmpty())
+        }
+    }
+
+    private suspend fun assertAddRejected(
+        workId: Long,
+        request: NewWorkRequest,
+        message: String,
+    ) {
+        try {
+            repository.addToWork(workId, request)
+            fail("유효하지 않은 기존 작품 추가 요청을 거부해야 합니다.")
+        } catch (error: IllegalArgumentException) {
+            assertTrue(error.message.orEmpty().contains(message))
         }
     }
 

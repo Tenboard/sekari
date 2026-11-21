@@ -16,7 +16,17 @@ internal class TestRegistrationRepository(
 
     override fun observeWorkDetail(workId: Long): Flow<WorkDetailRecord?> = error("이 테스트에서 작품 상세 조회가 호출됐습니다.")
 
+    override suspend fun findMatchingWorks(
+        title: String,
+        kind: String,
+    ): List<WorkDetailRecord> = emptyList()
+
     override suspend fun saveNewWork(request: NewWorkRequest): Long = saveNewWork.invoke(request)
+
+    override suspend fun addToWork(
+        workId: Long,
+        request: NewWorkRequest,
+    ): Nothing = error("이 테스트에서 기존 작품 추가가 호출됐습니다.")
 
     override suspend fun save(request: SaveRequest): Nothing = error("이 테스트에서 저장이 호출됐습니다.")
 }

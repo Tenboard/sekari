@@ -1,0 +1,284 @@
+package io.github.sekari.feature.library.detail
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import io.github.sekari.domain.model.LibraryCardSummary
+import io.github.sekari.domain.model.LibraryEditionDetail
+import io.github.sekari.domain.model.LibraryEditionUnit
+import io.github.sekari.domain.model.LibraryPlatformHolding
+import io.github.sekari.domain.model.LibraryWorkDetail
+import io.github.sekari.feature.library.kindLabel
+import io.github.sekari.feature.library.platformLabel
+import io.github.sekari.ui.component.BookCover
+import io.github.sekari.ui.icon.AppIcon
+import io.github.sekari.ui.icon.AppSymbol
+import io.github.sekari.ui.theme.SekariTheme
+import java.io.File
+
+@Composable
+internal fun DetailScreen(
+    state: DetailState,
+    savedCoverFile: (String) -> File?,
+    onClose: () -> Unit,
+) {
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = { DetailTopBar(onClose = onClose) },
+    ) { outerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(outerPadding)
+                .consumeWindowInsets(outerPadding)
+                .testTag("detailContent"),
+            contentAlignment = Alignment.Center,
+        ) {
+            when (state) {
+                is DetailState.Ready -> WorkDetailContent(
+                    detail = state.detail,
+                    savedCoverFile = savedCoverFile,
+                )
+
+                DetailState.Loading -> CircularProgressIndicator()
+
+                DetailState.Missing -> Text(text = "작품을 찾을 수 없습니다.")
+
+                DetailState.Error -> Text(text = "작품 정보를 불러오지 못했습니다.")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WorkDetailContent(
+    detail: LibraryWorkDetail,
+    savedCoverFile: (String) -> File?,
+) {
+    val editionsByUnit = remember(detail.editions) {
+        detail.editions.sortedBy { it.unit?.ordinal ?: Int.MAX_VALUE }.groupBy { it.unit }
+    }
+    var selectedEditionId by rememberSaveable(detail.summary.workId) { mutableStateOf<Long?>(null) }
+    val edition = detail.editions.find { it.id == selectedEditionId } ?: editionsByUnit.values.firstOrNull()?.first()
+    val unitLabel = when (edition?.unit) {
+        LibraryEditionUnit.VOLUME -> "권"
+        LibraryEditionUnit.EPISODE -> "화"
+        null -> "편"
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        DetailHeader(
+            detail = detail,
+            edition = edition,
+            unitLabel = unitLabel,
+            savedCoverFile = savedCoverFile,
+        )
+        if (edition == null) {
+            Text(text = "등록된 판본이 없습니다.")
+            return@Column
+        }
+
+        val units = editionsByUnit.keys.toList()
+        PrimaryTabRow(selectedTabIndex = units.indexOf(edition.unit)) {
+            units.forEach { unit ->
+                Tab(
+                    selected = edition.unit == unit,
+                    onClick = { if (unit != edition.unit) selectedEditionId = editionsByUnit.getValue(unit).first().id },
+                    text = { Text(text = unit?.label ?: "기타 판본") },
+                )
+            }
+        }
+        val editions = editionsByUnit.getValue(edition.unit)
+        if (editions.size > 1) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                editions.forEachIndexed { index, item ->
+                    FilterChip(
+                        selected = item.id == edition.id,
+                        onClick = { selectedEditionId = item.id },
+                        label = { Text(text = item.label.ifBlank { "판본 ${index + 1}" }) },
+                    )
+                }
+            }
+        }
+        EditionHoldings(
+            edition = edition,
+            unitLabel = unitLabel,
+        )
+    }
+}
+
+@Composable
+private fun DetailHeader(
+    detail: LibraryWorkDetail,
+    edition: LibraryEditionDetail?,
+    unitLabel: String,
+    savedCoverFile: (String) -> File?,
+) {
+    val summary = detail.summary
+    val editionLabel = edition?.let { it.unit?.label ?: it.label.ifBlank { "판본 미지정" } }
+    val count = edition?.ownedCount ?: 0
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val coverWidth = (maxWidth * 0.28f).coerceAtMost(112.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            BookCover(
+                file = summary.coverFileName?.let(savedCoverFile),
+                title = summary.title,
+                modifier = Modifier.width(coverWidth),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = summary.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = detail.authorDisplay?.takeIf(String::isNotBlank) ?: "작가 미입력",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = listOfNotNull(kindLabel(summary.kind), editionLabel).joinToString(" · "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = if (count > 0) "총 $count$unitLabel 보유" else "보유 범위 미입력",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditionHoldings(
+    edition: LibraryEditionDetail,
+    unitLabel: String,
+) {
+    if (edition.holdingsByPlatform.isEmpty()) Text(text = "등록된 플랫폼이 없습니다.")
+    edition.holdingsByPlatform.forEach { (platform, holdings) ->
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = platformLabel(platform),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            holdings.forEach { holding ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = holding.ranges
+                            .joinToString { range ->
+                                if (range.first == range.last) "${range.first}$unitLabel" else "${range.first}~${range.last}$unitLabel"
+                            }.ifEmpty { "범위 미입력" },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    holding.originalUrl?.let { url ->
+                        Text(
+                            text = url,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DetailTopBar(onClose: () -> Unit) {
+    TopAppBar(
+        title = { Text(text = "작품 정보") },
+        navigationIcon = {
+            IconButton(onClick = onClose) {
+                AppIcon(
+                    symbol = AppSymbol.BACK,
+                    description = "뒤로 가기",
+                )
+            }
+        },
+    )
+}
+
+@Preview(name = "작품 정보", showBackground = true, widthDp = 360)
+@Preview(name = "큰 글꼴", showBackground = true, widthDp = 320, fontScale = 2f)
+@Composable
+private fun DetailScreenPreview() {
+    val detail = LibraryWorkDetail(
+        summary = LibraryCardSummary(
+            workId = 1,
+            title = "별을 따라 걷는 밤",
+            kind = "COMIC",
+        ),
+        authorDisplay = "한여름 글 · 은하 그림",
+        editions = listOf(
+            LibraryEditionDetail(
+                id = 1,
+                unit = LibraryEditionUnit.VOLUME,
+                label = "",
+                holdingsByPlatform = mapOf("RIDI" to listOf(LibraryPlatformHolding(1, null, null, listOf(1L..10L)))),
+            ),
+        ),
+    )
+    SekariTheme(darkTheme = isSystemInDarkTheme()) {
+        DetailScreen(
+            state = DetailState.Ready(detail),
+            savedCoverFile = { null },
+            onClose = {},
+        )
+    }
+}

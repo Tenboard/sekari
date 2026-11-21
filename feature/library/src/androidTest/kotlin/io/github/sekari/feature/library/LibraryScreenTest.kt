@@ -12,7 +12,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
@@ -29,12 +29,19 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sekari.data.Edition
+import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.LibraryEntry
 import io.github.sekari.data.PlatformLink
 import io.github.sekari.data.Work
+import io.github.sekari.data.model.NewWorkItem
+import io.github.sekari.data.model.NewWorkRequest
+import io.github.sekari.data.model.Platform
+import io.github.sekari.data.repository.InMemoryLibrary
 import io.github.sekari.domain.model.LibraryCardSummary
-import io.github.sekari.domain.model.LibraryEditionUnit
+import io.github.sekari.domain.usecase.ObserveLibraryCardsUseCase
 import io.github.sekari.ui.theme.SekariTheme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -53,7 +60,7 @@ class LibraryScreenTest {
         compose.onNodeWithContentDescription("서재 검색").performClick()
         searchInput().performTextInput("별")
 
-        compose.onNodeWithContentDescription("별을 따라 걷는 밤", substring = true).assertIsDisplayed().assertHasNoClickAction()
+        compose.onNodeWithContentDescription("별을 따라 걷는 밤", substring = true).assertIsDisplayed().assertHasClickAction()
         compose.onNodeWithContentDescription("책장 속 작은 모험", substring = true).assertDoesNotExist()
         compose.onNodeWithContentDescription("작품 추가").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, additions) }
@@ -119,45 +126,36 @@ class LibraryScreenTest {
     }
 
     @Test
-    fun volumeAndEpisodeCardsHaveTheirOwnLabelsAndTitleOnlyCardsHaveNoLabel() {
-        val work = cards.first()
-        val titleOnly = cards.last()
-        val volume = work.copy(editionId = titleOnly.workId, editionUnit = LibraryEditionUnit.VOLUME)
-        val episode = work.copy(editionId = titleOnly.workId + 1, editionUnit = LibraryEditionUnit.EPISODE)
-        compose.setContent {
-            TestLibrary(items = listOf(volume, episode, titleOnly))
+    fun aWorkWithVolumesAndEpisodesGetsOneCardAndASameTitleWorkGetsItsOwn() =
+        runBlocking {
+            InMemoryLibrary(compose.activity).use { library ->
+                val request = NewWorkRequest(title = "동명 만화", kind = "COMIC")
+                val volume = NewWorkItem(platform = Platform.RIDI, unit = EditionUnit.VOLUME, ranges = listOf(1L..3L))
+                val episode = NewWorkItem(platform = Platform.NAVER_SERIES, unit = EditionUnit.EPISODE, ranges = listOf(1L..10L))
+                val withEditionsId = library.repository.saveNewWork(request.copy(items = listOf(volume, episode)))
+                val titleOnlyId = library.repository.saveNewWork(request)
+                val items = ObserveLibraryCardsUseCase(library.repository)().first()
+                val opened = mutableListOf<Long>()
+                compose.setContent {
+                    TestLibrary(
+                        items = items,
+                        onOpenWork = { opened.add(it) },
+                    )
+                }
+
+                val description = "${request.title}, 만화"
+                compose.onNodeWithText("2").assertIsDisplayed()
+                compose.onAllNodesWithContentDescription(description).assertCountEquals(2)
+                for (workId in listOf(withEditionsId, titleOnlyId)) {
+                    compose
+                        .onNodeWithTag("book-$workId")
+                        .assert(hasContentDescription(description))
+                        .assertIsDisplayed()
+                        .performClick()
+                }
+                compose.runOnIdle { assertEquals(listOf(withEditionsId, titleOnlyId), opened) }
+            }
         }
-
-        compose.onAllNodesWithContentDescription(work.title, substring = true).assertCountEquals(2)
-        compose
-            .onNodeWithTag("edition-${volume.editionId}")
-            .assert(hasContentDescription("${work.title}, 만화, 단행본"))
-            .assertIsDisplayed()
-            .assertHasNoClickAction()
-        compose
-            .onNodeWithTag("edition-${episode.editionId}")
-            .assert(hasContentDescription("${work.title}, 만화, 연재"))
-            .assertIsDisplayed()
-            .assertHasNoClickAction()
-        compose
-            .onNodeWithTag("book-${titleOnly.workId}")
-            .assert(hasContentDescription("${titleOnly.title}, 만화"))
-            .assertIsDisplayed()
-            .assertHasNoClickAction()
-    }
-
-    @Test
-    fun editionsWithoutAUnitKeepTheirSavedLabelOrUseTheUnspecifiedLabel() {
-        val work = cards.first()
-        val named = work.copy(editionId = 10, editionLabel = "소장판")
-        val unnamed = work.copy(editionId = 11, editionLabel = "")
-        compose.setContent {
-            TestLibrary(items = listOf(named, unnamed))
-        }
-
-        compose.onNodeWithTag("edition-${named.editionId}").assert(hasContentDescription("${work.title}, 만화, 소장판"))
-        compose.onNodeWithTag("edition-${unnamed.editionId}").assert(hasContentDescription("${work.title}, 만화, 판본 미지정"))
-    }
 
     @Test
     fun entrySheetOnlyNumbersAndOpensAvailableLinks() {
@@ -200,6 +198,7 @@ class LibraryScreenTest {
     private fun TestLibrary(
         items: List<LibraryCardSummary> = cards,
         onAdd: () -> Unit = {},
+        onOpenWork: (Long) -> Unit = {},
     ) {
         var query by rememberSaveable { mutableStateOf("") }
         SekariTheme(darkTheme = false) {
@@ -212,6 +211,7 @@ class LibraryScreenTest {
                 onSearch = { query = it },
                 savedCoverFile = { null },
                 onAdd = onAdd,
+                onOpenWork = onOpenWork,
             )
         }
     }

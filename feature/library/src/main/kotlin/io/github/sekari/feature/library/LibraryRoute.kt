@@ -10,6 +10,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun LibraryRoute(
     padding: PaddingValues,
     onAdd: () -> Unit,
+    onOpenWork: (Long) -> Unit,
 ) {
     val model: LibraryViewModel = hiltViewModel()
     val items by model.items.collectAsStateWithLifecycle()
@@ -25,5 +26,6 @@ fun LibraryRoute(
         savedCoverFile = model::savedCoverFile,
         onSearch = model::search,
         onAdd = onAdd,
+        onOpenWork = onOpenWork,
     )
 }

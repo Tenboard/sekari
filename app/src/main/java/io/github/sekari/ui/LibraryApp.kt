@@ -75,7 +75,7 @@ internal fun LibraryShell(
     snackbar: SnackbarHostState,
     content: @Composable (PaddingValues) -> Unit,
 ) {
-    val registration = destination is SekariDestination.Registration
+    val fullScreen = destination is SekariDestination.Registration || destination is SekariDestination.Detail
     val library = destination == SekariDestination.Library
     val settings = destination == SekariDestination.Settings
     val tab =
@@ -85,9 +85,9 @@ internal fun LibraryShell(
             else -> HomeTab.LIBRARY
         }
     Scaffold(
-        contentWindowInsets = if (registration || library) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
+        contentWindowInsets = if (fullScreen || library) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
         topBar = {
-            if (!registration && !library) {
+            if (!fullScreen && !library) {
                 TopAppBar(
                     title = { Text(text = if (settings) "설정" else tab.label) },
                     navigationIcon = {
@@ -104,7 +104,7 @@ internal fun LibraryShell(
             }
         },
         bottomBar = {
-            if (!registration) {
+            if (!fullScreen) {
                 NavigationBar {
                     HomeTab.entries.forEach { target ->
                         NavigationBarItem(
@@ -119,7 +119,7 @@ internal fun LibraryShell(
             }
         },
         snackbarHost = {
-            if (!registration) SnackbarHost(hostState = snackbar)
+            if (!fullScreen) SnackbarHost(hostState = snackbar)
         },
         content = content,
     )

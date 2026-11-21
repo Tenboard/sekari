@@ -42,6 +42,8 @@ import io.github.sekari.data.metadata.MetadataLookupResult
 import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.repository.InMemoryLibrary
+import io.github.sekari.data.repository.LibraryRepository
+import io.github.sekari.data.repository.WorkMetadataRepository
 import io.github.sekari.feature.library.registration.metadata.KakaoMetadataWebView
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewResult
 import io.github.sekari.ui.theme.SekariTheme
@@ -268,7 +270,7 @@ class RegistrationMetadataIntegrationTest {
                 val session = showRegistration(
                     loadCoverPreview = server.coverLoader(context.cacheDir)::load,
                     lookupMetadata = server.lookup::lookup,
-                    saveNewWork = library.repository::saveNewWork,
+                    library = library.repository,
                 )
                 compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
                 compose.onNodeWithTag("registrationAuthor").performScrollTo().performTextReplacement("직접 입력한 작가")
@@ -455,7 +457,7 @@ class RegistrationMetadataIntegrationTest {
                 val session = showRegistration(
                     loadCoverPreview = server.coverLoader(context.cacheDir)::load,
                     lookupMetadata = server.lookup::lookup,
-                    saveNewWork = library.repository::saveNewWork,
+                    library = library.repository,
                 )
                 startFetch("https://ridibooks.com/books/1019109406")
                 awaitCover("불러온 표지")
@@ -483,10 +485,11 @@ class RegistrationMetadataIntegrationTest {
     fun registerButtonSavesTitleOnlyOnceAcrossRepeatedClicks() {
         InMemoryLibrary(instrumentation.targetContext).use { library ->
             val proceed = CompletableDeferred<Unit>()
-            val session = showRegistration(saveNewWork = {
+            val repository = TestRegistrationRepository {
                 proceed.await()
                 library.repository.saveNewWork(it)
-            })
+            }
+            val session = showRegistration(library = repository)
             val title = "표지 없는 작품"
             compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
             val button = compose.onNodeWithTag("registerBook").performScrollTo().assertIsEnabled()
@@ -513,12 +516,13 @@ class RegistrationMetadataIntegrationTest {
         InMemoryLibrary(context).use { library ->
             val committed = CompletableDeferred<Unit>()
             val deliver = CompletableDeferred<Unit>()
-            val session = showRegistration(saveNewWork = {
+            val repository = TestRegistrationRepository {
                 val id = library.repository.saveNewWork(it)
                 committed.complete(Unit)
                 deliver.await()
                 id
-            })
+            }
+            val session = showRegistration(library = repository)
             val job = requireNotNull(session.model.viewModelScope.coroutineContext[Job])
             try {
                 compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
@@ -548,10 +552,11 @@ class RegistrationMetadataIntegrationTest {
         val title = "표지 재선택 작품"
         InMemoryLibrary(context).use { library ->
             val requests = CopyOnWriteArrayList<NewWorkRequest>()
-            val session = showRegistration(saveNewWork = { request ->
+            val repository = TestRegistrationRepository { request ->
                 requests += request
                 library.repository.saveNewWork(request)
-            })
+            }
+            val session = showRegistration(library = repository)
             try {
                 compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
                 compose.onNodeWithTag("registrationAuthor").performScrollTo().performTextReplacement("직접 입력한 작가")
@@ -598,11 +603,12 @@ class RegistrationMetadataIntegrationTest {
             val storage = CoverStorage(instrumentation.targetContext)
             val attempts = CopyOnWriteArrayList<String>()
             val title = "직접 선택한 표지의 작품"
-            val session = showRegistration(saveNewWork = { request ->
+            val repository = TestRegistrationRepository { request ->
                 attempts += requireNotNull(request.coverFileName)
                 if (attempts.size == 1) throw IOException("테스트 저장 실패")
                 library.repository.saveNewWork(request)
-            })
+            }
+            val session = showRegistration(library = repository)
             try {
                 compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
                 val preview = selectManualCover(session)
@@ -825,9 +831,9 @@ class RegistrationMetadataIntegrationTest {
     private fun showRegistration(
         webViewUnavailable: Boolean = false,
         expireDuringWebViewCreation: Boolean = false,
-        metadataTimeoutMillis: Long = 15_000,
+        metadataTimeoutMillis: Long = REGISTRATION_METADATA_TIMEOUT_MILLIS,
         loadCoverPreview: suspend (String) -> File? = { null },
-        saveNewWork: suspend (NewWorkRequest) -> Long = { error("이 테스트에서 등록이 호출됐습니다.") },
+        library: LibraryRepository = TestRegistrationRepository(),
         lookupMetadata: suspend (String) -> MetadataLookupResult = ::target,
     ): Session {
         val html = instrumentation.context.assets
@@ -836,15 +842,16 @@ class RegistrationMetadataIntegrationTest {
         lateinit var created: Session
         instrumentation.runOnMainSync {
             val model = RegistrationViewModel(
-                covers = CoverStorage(instrumentation.targetContext),
+                covers = TestCoverRepository(CoverStorage(instrumentation.targetContext), loadCoverPreview),
                 saved = SavedStateHandle(),
-                lookupMetadata = { url ->
-                    created.resolvedUrls += url
-                    lookupMetadata(url)
-                },
-                metadataTimeoutMillis = metadataTimeoutMillis,
-                loadCoverPreview = loadCoverPreview,
-                saveNewWork = saveNewWork,
+                lookupMetadata = LookupRegistrationMetadataUseCase(
+                    repository = WorkMetadataRepository { url ->
+                        created.resolvedUrls += url
+                        lookupMetadata(url)
+                    },
+                    timeoutMillis = metadataTimeoutMillis,
+                ),
+                library = library,
             )
             created = Session(model)
             store.put("registration", model)

@@ -1,0 +1,22 @@
+package io.github.sekari.feature.library.registration
+
+import io.github.sekari.data.LibraryEntry
+import io.github.sekari.data.Work
+import io.github.sekari.data.WorkDetailRecord
+import io.github.sekari.data.model.NewWorkRequest
+import io.github.sekari.data.model.SaveRequest
+import io.github.sekari.data.repository.LibraryRepository
+import kotlinx.coroutines.flow.Flow
+
+internal class TestRegistrationRepository(
+    private val saveNewWork: suspend (NewWorkRequest) -> Long = { error("이 테스트에서 등록이 호출됐습니다.") },
+) : LibraryRepository {
+    override val works: Flow<List<Work>> get() = error("이 테스트에서 작품 목록 조회가 호출됐습니다.")
+    override val entries: Flow<List<LibraryEntry>> get() = error("이 테스트에서 판본 목록 조회가 호출됐습니다.")
+
+    override fun observeWorkDetail(workId: Long): Flow<WorkDetailRecord?> = error("이 테스트에서 작품 상세 조회가 호출됐습니다.")
+
+    override suspend fun saveNewWork(request: NewWorkRequest): Long = saveNewWork.invoke(request)
+
+    override suspend fun save(request: SaveRequest): Nothing = error("이 테스트에서 저장이 호출됐습니다.")
+}

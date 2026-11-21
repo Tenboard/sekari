@@ -4,7 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import io.github.sekari.data.CoverStorage
+import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.domain.model.LibraryCardSummary
 import io.github.sekari.domain.usecase.ObserveLibraryCardsUseCase
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,7 +21,7 @@ import javax.inject.Inject
 internal class LibraryViewModel @Inject constructor(
     observeLibraryCards: ObserveLibraryCardsUseCase,
     private val saved: SavedStateHandle,
-    private val covers: CoverStorage,
+    private val covers: CoverRepository,
 ) : ViewModel() {
     private val _loading = MutableStateFlow(true)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()

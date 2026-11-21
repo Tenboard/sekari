@@ -1,6 +1,7 @@
 package io.github.sekari.data.metadata
 
 import io.github.sekari.data.model.Platform
+import io.github.sekari.data.repository.WorkMetadataRepository
 import io.github.sekari.data.validation.WebUrl
 import io.github.sekari.data.validation.platformFromHost
 import kotlinx.coroutines.currentCoroutineContext
@@ -12,8 +13,8 @@ class WorkMetadataLookup @Inject constructor(
     private val ridiParser: RidiMetadataParser,
     private val seriesParser: SeriesMetadataParser,
     private val kakaoResolver: KakaoPageResolver,
-) {
-    suspend fun lookup(originalUrl: String): MetadataLookupResult {
+) : WorkMetadataRepository {
+    override suspend fun lookup(originalUrl: String): MetadataLookupResult {
         currentCoroutineContext().ensureActive()
         MetadataUrlPolicy.validate(originalUrl)?.let { reason ->
             return MetadataLookupResult.Failure.Fetch(HtmlFetchResult.Failure(originalUrl, reason))

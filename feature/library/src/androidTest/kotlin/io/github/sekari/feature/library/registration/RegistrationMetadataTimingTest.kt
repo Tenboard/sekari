@@ -44,6 +44,7 @@ import io.github.sekari.data.metadata.MetadataParseResult
 import io.github.sekari.data.metadata.RidiMetadataParser
 import io.github.sekari.data.metadata.SeriesMetadataParser
 import io.github.sekari.data.metadata.WorkMetadataLookup
+import io.github.sekari.data.repository.WorkMetadataRepository
 import io.github.sekari.feature.library.registration.metadata.KakaoMetadataWebView
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewResult
 import io.github.sekari.ui.theme.SekariTheme
@@ -149,20 +150,21 @@ class RegistrationMetadataTimingTest {
         val lookup = WorkMetadataLookup(fetcher, RidiMetadataParser(), SeriesMetadataParser(), KakaoPageResolver(fetcher))
         instrumentation.runOnMainSync {
             val model = RegistrationViewModel(
-                covers = CoverStorage(instrumentation.targetContext),
+                covers = TestCoverRepository(CoverStorage(instrumentation.targetContext)),
                 saved = SavedStateHandle(),
-                loadCoverPreview = { null },
-                saveNewWork = { error("측정 중 등록이 호출됐습니다.") },
-                lookupMetadata = { originalUrl ->
-                    sample.resolveCount++
-                    sample.resolveStarted = now()
-                    assertEquals(ORIGINAL_URL, originalUrl)
-                    try {
-                        lookup.lookup(originalUrl).also { sample.resolveResult = it }
-                    } finally {
-                        sample.resolveEnded = now()
-                    }
-                },
+                lookupMetadata = LookupRegistrationMetadataUseCase(
+                    repository = WorkMetadataRepository { originalUrl ->
+                        sample.resolveCount++
+                        sample.resolveStarted = now()
+                        assertEquals(ORIGINAL_URL, originalUrl)
+                        try {
+                            lookup.lookup(originalUrl).also { sample.resolveResult = it }
+                        } finally {
+                            sample.resolveEnded = now()
+                        }
+                    },
+                ),
+                library = TestRegistrationRepository(),
             )
             sample.model = model
             store.put("timed-registration", model)

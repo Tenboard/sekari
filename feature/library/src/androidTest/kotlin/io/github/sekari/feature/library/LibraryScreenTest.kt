@@ -29,10 +29,11 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sekari.data.Edition
-import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.LibraryEntry
 import io.github.sekari.data.PlatformLink
 import io.github.sekari.data.Work
+import io.github.sekari.domain.model.LibraryCardSummary
+import io.github.sekari.domain.model.LibraryEditionUnit
 import io.github.sekari.ui.theme.SekariTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -119,33 +120,27 @@ class LibraryScreenTest {
 
     @Test
     fun volumeAndEpisodeCardsHaveTheirOwnLabelsAndTitleOnlyCardsHaveNoLabel() {
-        val work = entries.first().work
-        val titleOnly = entries.last().work
-        val volume = Edition(id = titleOnly.id, workId = work.id, unit = EditionUnit.VOLUME)
-        val episode = Edition(id = volume.id + 1, workId = work.id, unit = EditionUnit.EPISODE)
+        val work = cards.first()
+        val titleOnly = cards.last()
+        val volume = work.copy(editionId = titleOnly.workId, editionUnit = LibraryEditionUnit.VOLUME)
+        val episode = work.copy(editionId = titleOnly.workId + 1, editionUnit = LibraryEditionUnit.EPISODE)
         compose.setContent {
-            TestLibrary(
-                items = listOf(
-                    LibraryItem(work = work, edition = volume),
-                    LibraryItem(work = work, edition = episode),
-                    LibraryItem(work = titleOnly),
-                ),
-            )
+            TestLibrary(items = listOf(volume, episode, titleOnly))
         }
 
         compose.onAllNodesWithContentDescription(work.title, substring = true).assertCountEquals(2)
         compose
-            .onNodeWithTag("edition-${volume.id}")
+            .onNodeWithTag("edition-${volume.editionId}")
             .assert(hasContentDescription("${work.title}, 만화, 단행본"))
             .assertIsDisplayed()
             .assertHasNoClickAction()
         compose
-            .onNodeWithTag("edition-${episode.id}")
+            .onNodeWithTag("edition-${episode.editionId}")
             .assert(hasContentDescription("${work.title}, 만화, 연재"))
             .assertIsDisplayed()
             .assertHasNoClickAction()
         compose
-            .onNodeWithTag("book-${titleOnly.id}")
+            .onNodeWithTag("book-${titleOnly.workId}")
             .assert(hasContentDescription("${titleOnly.title}, 만화"))
             .assertIsDisplayed()
             .assertHasNoClickAction()
@@ -153,20 +148,21 @@ class LibraryScreenTest {
 
     @Test
     fun editionsWithoutAUnitKeepTheirSavedLabelOrUseTheUnspecifiedLabel() {
-        val work = entries.first().work
-        val named = Edition(id = 10, workId = work.id, label = "소장판")
-        val unnamed = Edition(id = 11, workId = work.id)
+        val work = cards.first()
+        val named = work.copy(editionId = 10, editionLabel = "소장판")
+        val unnamed = work.copy(editionId = 11, editionLabel = "")
         compose.setContent {
-            TestLibrary(items = listOf(LibraryItem(work, named), LibraryItem(work, unnamed)))
+            TestLibrary(items = listOf(named, unnamed))
         }
 
-        compose.onNodeWithTag("edition-${named.id}").assert(hasContentDescription("${work.title}, 만화, 소장판"))
-        compose.onNodeWithTag("edition-${unnamed.id}").assert(hasContentDescription("${work.title}, 만화, 판본 미지정"))
+        compose.onNodeWithTag("edition-${named.editionId}").assert(hasContentDescription("${work.title}, 만화, 소장판"))
+        compose.onNodeWithTag("edition-${unnamed.editionId}").assert(hasContentDescription("${work.title}, 만화, 판본 미지정"))
     }
 
     @Test
     fun entrySheetOnlyNumbersAndOpensAvailableLinks() {
-        val entry = entries.first()
+        val work = Work(id = 1, title = "별을 따라 걷는 밤", kind = "COMIC")
+        val entry = LibraryEntry(edition = Edition(id = 1, workId = work.id), work = work, links = emptyList())
         val holding = PlatformLink(editionId = entry.edition.id, platform = "NAVER_SERIES")
         val url = "https://link.ridi.com/example?from=share"
         val link =
@@ -202,7 +198,7 @@ class LibraryScreenTest {
 
     @Composable
     private fun TestLibrary(
-        items: List<LibraryItem> = entries.map { LibraryItem(work = it.work, edition = it.edition) },
+        items: List<LibraryCardSummary> = cards,
         onAdd: () -> Unit = {},
     ) {
         var query by rememberSaveable { mutableStateOf("") }
@@ -220,9 +216,9 @@ class LibraryScreenTest {
         }
     }
 
-    private val entries =
-        listOf("별을 따라 걷는 밤", "책장 속 작은 모험").mapIndexed { index, title ->
-            val id = index.toLong() + 1
-            LibraryEntry(Edition(id, id), Work(id, title, "COMIC"), emptyList())
-        }
+    private val cards =
+        listOf(
+            LibraryCardSummary(workId = 1, title = "별을 따라 걷는 밤", kind = "COMIC"),
+            LibraryCardSummary(workId = 2, title = "책장 속 작은 모험", kind = "COMIC"),
+        )
 }

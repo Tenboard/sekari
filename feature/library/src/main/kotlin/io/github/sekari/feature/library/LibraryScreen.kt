@@ -45,10 +45,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import io.github.sekari.data.Edition
-import io.github.sekari.data.EditionUnit
-import io.github.sekari.data.Work
 import io.github.sekari.data.model.Platform
+import io.github.sekari.domain.model.LibraryCardSummary
+import io.github.sekari.domain.model.LibraryEditionUnit
 import io.github.sekari.ui.component.BookCover
 import io.github.sekari.ui.component.EmptyState
 import io.github.sekari.ui.component.ErrorState
@@ -69,9 +68,12 @@ internal fun kindLabel(kind: String) =
 
 internal fun platformLabel(value: String) = Platform.entries.firstOrNull { it.name == value }?.label ?: "링크"
 
+private val LibraryCardSummary.key: String
+    get() = editionId?.let { "edition-$it" } ?: "book-$workId"
+
 @Composable
 internal fun LibraryScreen(
-    items: List<LibraryItem>,
+    items: List<LibraryCardSummary>,
     search: String,
     loading: Boolean,
     error: String?,
@@ -150,7 +152,7 @@ internal fun LibraryScreen(
 
 @Composable
 private fun LibraryGrid(
-    libraryItems: List<LibraryItem>,
+    libraryItems: List<LibraryCardSummary>,
     search: String,
     loading: Boolean,
     error: String?,
@@ -162,7 +164,7 @@ private fun LibraryGrid(
     val visible = remember(
         key1 = libraryItems,
         key2 = search,
-    ) { libraryItems.filter { it.work.title.contains(search, ignoreCase = true) } }
+    ) { libraryItems.filter { it.title.contains(search, ignoreCase = true) } }
     val fontScale = LocalDensity.current.fontScale
     LazyVerticalGrid(
         columns = GridCells.Adaptive(if (fontScale > 1.5f) 160.dp else 128.dp),
@@ -229,31 +231,32 @@ private fun LibraryGrid(
             else -> {
                 items(
                     items = visible,
-                    key = LibraryItem::key,
-                ) { item ->
-                    val work = item.work
-                    val kind = kindLabel(work.kind)
-                    val unitLabel = when (item.edition?.unit) {
-                        EditionUnit.VOLUME -> "단행본"
-                        EditionUnit.EPISODE -> "연재"
+                    key = LibraryCardSummary::key,
+                ) { card ->
+                    val kind = kindLabel(card.kind)
+                    val unitLabel = when (card.editionUnit) {
+                        LibraryEditionUnit.VOLUME -> "단행본"
+                        LibraryEditionUnit.EPISODE -> "연재"
                         null -> null
                     }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .semantics(mergeDescendants = true) {
-                                val editionDescription = unitLabel ?: item.edition?.label?.ifBlank { "판본 미지정" }
-                                contentDescription = listOfNotNull(work.title, kind, editionDescription).joinToString(", ")
-                            }.testTag(item.key),
+                                val editionDescription = unitLabel ?: card.editionId?.let {
+                                    card.editionLabel.orEmpty().ifBlank { "판본 미지정" }
+                                }
+                                contentDescription = listOfNotNull(card.title, kind, editionDescription).joinToString(", ")
+                            }.testTag(card.key),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         BookCover(
-                            file = work.coverFileName?.let(savedCoverFile),
-                            title = work.title,
+                            file = card.coverFileName?.let(savedCoverFile),
+                            title = card.title,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Text(
-                            text = work.title,
+                            text = card.title,
                             style = MaterialTheme.typography.titleSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -308,9 +311,14 @@ private fun LibraryScreenPreview() {
     val items =
         listOf("책장 속 작은 모험", "별을 따라 걷는 밤", "어느 여름의 도서관", "이야기의 다음 장").mapIndexed { index, title ->
             val id = index.toLong() + 1
-            val work = Work(id = id, title = title, kind = if (index % 2 == 0) "COMIC" else "LIGHT_NOVEL")
-            val edition = EditionUnit.entries.getOrNull(index)?.let { Edition(id = id, workId = id, unit = it) }
-            LibraryItem(work, edition)
+            val unit = LibraryEditionUnit.entries.getOrNull(index)
+            LibraryCardSummary(
+                workId = id,
+                title = title,
+                kind = if (index % 2 == 0) "COMIC" else "LIGHT_NOVEL",
+                editionId = if (unit != null) id else null,
+                editionUnit = unit,
+            )
         }
     SekariTheme(darkTheme = isSystemInDarkTheme()) {
         Surface {

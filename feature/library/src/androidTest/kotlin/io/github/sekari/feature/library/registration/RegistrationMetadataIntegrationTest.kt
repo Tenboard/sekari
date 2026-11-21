@@ -43,11 +43,14 @@ import io.github.sekari.feature.library.registration.metadata.KakaoMetadataWebVi
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewResult
 import io.github.sekari.ui.theme.SekariTheme
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -284,6 +287,7 @@ class RegistrationMetadataIntegrationTest {
                 lookupMetadata = server.lookup::lookup,
             )
             compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement("직접 수정한 제목")
+            assertPersistedCover(session, expected = null)
             startFetch(detail)
             awaitCover("불러온 표지")
 
@@ -293,6 +297,7 @@ class RegistrationMetadataIntegrationTest {
             compose.runOnIdle { session.model.onCoverPreviewDecoded(previousPreview, success = true) }
             awaitCover("직접 선택한 표지")
             assertEquals(manualFile, session.model.coverFile.value)
+            assertPersistedCover(session, expected = manualFile)
             compose
                 .onNodeWithTag("fetchMetadata-1")
                 .performScrollTo()
@@ -304,6 +309,7 @@ class RegistrationMetadataIntegrationTest {
             val restored = session.model.coverPreview.value as RegistrationCoverPreview.Ready
             assertEquals(previousPreview.file, restored.file)
             assertTrue(restored.file.isFile)
+            assertPersistedCover(session, expected = restored.file)
             compose.onNodeWithTag("registrationTitle").assertTextContains("직접 수정한 제목")
             assertEquals(listOf(detail), session.resolvedUrls)
             assertEquals(2, server.requestCount)
@@ -369,6 +375,7 @@ class RegistrationMetadataIntegrationTest {
             assertTrue(manualFile.isFile)
             val brokenFile = candidates.single()
             compose.waitUntil(5_000) { !brokenFile.exists() }
+            assertPersistedCover(session, expected = manualFile)
             compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
 
             server.image(syntheticCoverPng())
@@ -401,6 +408,23 @@ class RegistrationMetadataIntegrationTest {
             compose.onNodeWithTag("registrationAuthor").assertTextContains("직접 수정한 작가")
             assertEquals(listOf(detail), session.resolvedUrls)
             assertEquals(3, server.requestCount)
+        }
+    }
+
+    private fun assertPersistedCover(
+        session: Session,
+        expected: File?,
+    ) {
+        val name = runBlocking { withContext(Dispatchers.Main) { session.model.persistCurrentCover() } }
+        val saved = name?.let { requireNotNull(CoverStorage(instrumentation.targetContext).savedFileFor(it)) }
+        try {
+            if (expected == null) {
+                assertNull(saved)
+            } else {
+                assertArrayEquals(expected.readBytes(), requireNotNull(saved).readBytes())
+            }
+        } finally {
+            if (saved != null) assertTrue(saved.delete())
         }
     }
 

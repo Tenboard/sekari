@@ -18,6 +18,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.roundToInt
@@ -28,6 +29,7 @@ class CoverStorage @Inject constructor(
     private val resolver = context.contentResolver
     private val directory = registrationCoverDirectory(context.cacheDir)
     private val cacheDirectory = context.cacheDir
+    private val savedDirectory = File(context.filesDir, "covers")
 
     suspend fun importCover(uri: Uri): String {
         require(uri.scheme == "content") { "사진 선택기로 이미지를 선택해 주세요." }
@@ -37,20 +39,7 @@ class CoverStorage @Inject constructor(
                 val source = File.createTempFile("cover-", ".tmp", cacheDirectory)
                 val bitmaps = mutableSetOf<Bitmap>()
                 try {
-                    resolver.openInputStream(uri)?.use { input ->
-                        source.outputStream().use { output ->
-                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                            var total = 0L
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                total += count
-                                require(total <= MAX_INPUT_BYTES) { "표지는 20MB 이하의 이미지로 선택해 주세요." }
-                                output.write(buffer, 0, count)
-                            }
-                        }
-                    } ?: throw IOException("이미지를 읽을 수 없습니다.")
+                    resolver.openInputStream(uri)?.use { copyCover(it, source) } ?: throw IOException("이미지를 읽을 수 없습니다.")
                     val decoded = decode(source, 768).also { bitmaps += it }
                     val matrix =
                         Matrix().apply {
@@ -134,6 +123,50 @@ class CoverStorage @Inject constructor(
     }
 
     fun fileFor(fileName: String): File? = if (FILE_NAME.matches(fileName)) File(directory, fileName) else null
+
+    suspend fun persistCover(preview: File): String {
+        var created: File? = null
+        try {
+            return withContext(Dispatchers.IO) {
+                val source = preview.canonicalFile
+                require(FILE_NAME.matches(preview.name) && source == File(directory.canonicalFile, preview.name) && source.isFile) {
+                    "등록 화면의 표지 파일을 찾을 수 없습니다."
+                }
+                check(savedDirectory.mkdirs() || savedDirectory.isDirectory) { "표지 저장 공간을 만들 수 없습니다." }
+                val target = File(savedDirectory, "${UUID.randomUUID()}.${source.extension}")
+                check(target.createNewFile()) { "새 표지 파일을 만들 수 없습니다." }
+                created = target
+                source.inputStream().use { copyCover(it, target) }
+                currentCoroutineContext().ensureActive()
+                target.name
+            }
+        } catch (error: Throwable) {
+            withContext(NonCancellable + Dispatchers.IO) { created?.delete() }
+            throw error
+        }
+    }
+
+    fun savedFileFor(fileName: String): File? = if (FILE_NAME.matches(fileName)) File(savedDirectory, fileName) else null
+
+    private suspend fun copyCover(
+        input: InputStream,
+        target: File,
+    ) {
+        val context = currentCoroutineContext()
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0L
+        target.outputStream().use { output ->
+            while (true) {
+                context.ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                require(total <= MAX_INPUT_BYTES) { "표지는 20MB 이하의 이미지로 선택해 주세요." }
+                output.write(buffer, 0, count)
+            }
+        }
+        require(total > 0) { "표지 파일이 비어 있습니다." }
+    }
 
     suspend fun delete(fileName: String) =
         withContext(Dispatchers.IO) {

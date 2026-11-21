@@ -143,6 +143,19 @@ internal class RegistrationViewModel internal constructor(
         return _state.value.toNewWorkRequest(metadataCache)
     }
 
+    suspend fun persistCurrentCover(): String? {
+        check(!_closing.value && !_state.value.inputLocked) { "지금은 표지를 저장할 수 없어요." }
+        val preview = _coverPreview.value
+        check(!_coverLoading.value && preview != RegistrationCoverPreview.Loading) { "표지를 불러오는 중이에요." }
+        val file = if (preview is RegistrationCoverPreview.Ready) {
+            check(preview === lastDecodedCover) { "표지를 확인하는 중이에요." }
+            preview.file
+        } else {
+            coverFileName.value?.let { checkNotNull(covers.fileFor(it)) { "선택한 표지를 찾을 수 없어요." } }
+        }
+        return file?.let { covers.persistCover(it) }
+    }
+
     fun onAction(action: RegistrationAction) {
         if (_closing.value) return
         when (action) {

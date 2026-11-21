@@ -24,6 +24,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.okhttp.tls)
+    testFixturesImplementation(libs.androidx.room.runtime)
     testFixturesImplementation(libs.okhttp.mockwebserver)
     testFixturesImplementation(libs.okhttp.tls)
     androidTestImplementation(libs.androidx.room.testing)

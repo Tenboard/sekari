@@ -152,6 +152,7 @@ class RegistrationMetadataTimingTest {
                 covers = CoverStorage(instrumentation.targetContext),
                 saved = SavedStateHandle(),
                 loadCoverPreview = { null },
+                saveNewWork = { error("측정 중 등록이 호출됐습니다.") },
                 lookupMetadata = { originalUrl ->
                     sample.resolveCount++
                     sample.resolveStarted = now()

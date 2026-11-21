@@ -38,7 +38,9 @@ import io.github.sekari.data.CoverStorage
 import io.github.sekari.data.metadata.KakaoPageTarget
 import io.github.sekari.data.metadata.LocalMetadataServer
 import io.github.sekari.data.metadata.MetadataLookupResult
+import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
+import io.github.sekari.data.repository.InMemoryLibrary
 import io.github.sekari.feature.library.registration.metadata.KakaoMetadataWebView
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewResult
 import io.github.sekari.ui.theme.SekariTheme
@@ -62,6 +64,7 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -411,6 +414,139 @@ class RegistrationMetadataIntegrationTest {
         }
     }
 
+    @Test
+    fun registerButtonSavesTheFetchedRidiCoverWithoutAnotherRequest() {
+        val context = instrumentation.targetContext
+        InMemoryLibrary(context).use { library ->
+            LocalMetadataServer().use { server ->
+                val image = syntheticCoverPng()
+                server.html(publicHtml("ridi-detail.html"))
+                server.image(image)
+                val session = showRegistration(
+                    loadCoverPreview = server.coverLoader(context.cacheDir)::load,
+                    lookupMetadata = server.lookup::lookup,
+                    saveNewWork = library.repository::saveNewWork,
+                )
+                startFetch("https://ridibooks.com/books/1019109406")
+                awaitCover("불러온 표지")
+                val preview = (session.model.coverPreview.value as RegistrationCoverPreview.Ready).file
+                compose
+                    .onNodeWithTag("registerBook")
+                    .performScrollTo()
+                    .assertIsEnabled()
+                    .performClick()
+                compose.waitUntil(5_000) { session.model.closed.value }
+                val name = requireNotNull(library.coverNames("마남 이치").single())
+                val saved = requireNotNull(CoverStorage(context).savedFileFor(name))
+                try {
+                    assertFalse(preview.exists())
+                    assertArrayEquals(image, saved.readBytes())
+                    assertEquals(2, server.requestCount)
+                } finally {
+                    saved.delete()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun registerButtonSavesTitleOnlyOnceAcrossRepeatedClicks() {
+        InMemoryLibrary(instrumentation.targetContext).use { library ->
+            val proceed = CompletableDeferred<Unit>()
+            val session = showRegistration(saveNewWork = {
+                proceed.await()
+                library.repository.saveNewWork(it)
+            })
+            val title = "표지 없는 작품"
+            compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+            val button = compose.onNodeWithTag("registerBook").performScrollTo().assertIsEnabled()
+            try {
+                button.performSemanticsAction(SemanticsActions.OnClick) { click ->
+                    click()
+                    click()
+                }
+                button.assertIsNotEnabled()
+                compose.onNodeWithTag("registrationTitle").assertIsNotEnabled()
+            } finally {
+                proceed.complete(Unit)
+            }
+            compose.waitUntil(5_000) { session.model.closed.value }
+            assertEquals(listOf<String?>(null), library.coverNames(title))
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun clearingTheViewModelAfterRoomCommitsKeepsTheOfflineCover() {
+        val context = instrumentation.targetContext
+        val title = "저장 완료 직후 종료"
+        InMemoryLibrary(context).use { library ->
+            val committed = CompletableDeferred<Unit>()
+            val deliver = CompletableDeferred<Unit>()
+            val session = showRegistration(saveNewWork = {
+                val id = library.repository.saveNewWork(it)
+                committed.complete(Unit)
+                deliver.await()
+                id
+            })
+            val job = requireNotNull(session.model.viewModelScope.coroutineContext[Job])
+            try {
+                compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+                val expected = selectManualCover(session).readBytes()
+                compose
+                    .onNodeWithTag("registerBook")
+                    .performScrollTo()
+                    .assertIsEnabled()
+                    .performClick()
+                compose.waitUntil(5_000) { committed.isCompleted }
+                compose.runOnIdle { store.clear() }
+                deliver.complete(Unit)
+                runBlocking { withTimeout(5_000) { job.join() } }
+                val name = requireNotNull(library.coverNames(title).single())
+                assertArrayEquals(expected, requireNotNull(CoverStorage(context).savedFileFor(name)).readBytes())
+            } finally {
+                deliver.complete(Unit)
+                library.coverNames(title).filterNotNull().forEach { CoverStorage(context).savedFileFor(it)?.delete() }
+            }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
+    fun registerButtonKeepsTheDraftOnFailureThenSavesTheSelectedCoverToRoom() {
+        InMemoryLibrary(instrumentation.targetContext).use { library ->
+            val storage = CoverStorage(instrumentation.targetContext)
+            val attempts = CopyOnWriteArrayList<String>()
+            val title = "직접 선택한 표지의 작품"
+            val session = showRegistration(saveNewWork = { request ->
+                attempts += requireNotNull(request.coverFileName)
+                if (attempts.size == 1) throw IOException("테스트 저장 실패")
+                library.repository.saveNewWork(request)
+            })
+            try {
+                compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+                val preview = selectManualCover(session)
+                val expected = preview.readBytes()
+                val button = compose.onNodeWithTag("registerBook").performScrollTo().assertIsEnabled()
+                button.performClick()
+                compose.waitUntil(5_000) { attempts.size == 1 && !session.model.saving.value }
+                assertTrue(library.coverNames(title).isEmpty())
+                assertFalse(requireNotNull(storage.savedFileFor(attempts.single())).exists())
+                assertTrue(preview.isFile)
+                compose.onNodeWithTag("registrationTitle").assertTextContains(title)
+                button.assertIsEnabled().performClick()
+                compose.waitUntil(5_000) { session.model.closed.value }
+                assertEquals(2, attempts.size)
+                val name = requireNotNull(library.coverNames(title).single())
+                assertEquals(attempts.last(), name)
+                assertFalse(preview.exists())
+                assertArrayEquals(expected, requireNotNull(storage.savedFileFor(name)).readBytes())
+            } finally {
+                attempts.forEach { storage.savedFileFor(it)?.delete() }
+            }
+        }
+    }
+
     private fun assertPersistedCover(
         session: Session,
         expected: File?,
@@ -603,6 +739,7 @@ class RegistrationMetadataIntegrationTest {
         expireDuringWebViewCreation: Boolean = false,
         metadataTimeoutMillis: Long = 15_000,
         loadCoverPreview: suspend (String) -> File? = { null },
+        saveNewWork: suspend (NewWorkRequest) -> Long = { error("이 테스트에서 등록이 호출됐습니다.") },
         lookupMetadata: suspend (String) -> MetadataLookupResult = ::target,
     ): Session {
         val html = instrumentation.context.assets
@@ -619,6 +756,7 @@ class RegistrationMetadataIntegrationTest {
                 },
                 metadataTimeoutMillis = metadataTimeoutMillis,
                 loadCoverPreview = loadCoverPreview,
+                saveNewWork = saveNewWork,
             )
             created = Session(model)
             store.put("registration", model)

@@ -176,11 +176,19 @@ class NewWorkRepositoryTest {
     fun titleOnlyCreatesIndependentWorksWithNoInventedEdition() =
         runBlocking {
             val request = NewWorkRequest(title = "같은 제목", kind = "UNKNOWN")
-            val first = repository.saveNewWork(request)
+            val coverFileName = "bb1dd9ef-9c12-4c1e-bf1d-e61e305d71cb.png"
+            assertInvalid(request.copy(coverFileName = "../$coverFileName"))
+            val first = repository.saveNewWork(request.copy(coverFileName = coverFileName))
             val second = repository.saveNewWork(request)
 
             assertNotEquals(first, second)
             assertEquals(listOf(first, second), savedWorkIds())
+            database.openHelper.readableDatabase.query("SELECT coverFileName FROM works ORDER BY id").use { rows ->
+                assertTrue(rows.moveToNext())
+                assertEquals(coverFileName, rows.getString(0))
+                assertTrue(rows.moveToNext())
+                assertTrue(rows.isNull(0))
+            }
             assertTrue(repository.entries.first().isEmpty())
         }
 

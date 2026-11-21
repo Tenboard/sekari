@@ -8,6 +8,7 @@ data class NewWorkRequest(
     val kind: String,
     val authorDisplay: String? = null,
     val items: List<NewWorkItem> = emptyList(),
+    val coverFileName: String? = null,
 )
 
 data class NewWorkItem(

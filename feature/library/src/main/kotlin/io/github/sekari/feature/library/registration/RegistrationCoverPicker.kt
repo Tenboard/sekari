@@ -46,6 +46,7 @@ internal fun RegistrationCoverPicker(
     preview: RegistrationCoverPreview,
     inputLocked: Boolean,
     coverLoading: Boolean,
+    enabled: Boolean,
     onPickCover: () -> Unit,
     onCoverPreviewDecoded: (RegistrationCoverPreview.Ready, Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -70,7 +71,7 @@ internal fun RegistrationCoverPicker(
                 contentDescription = actionLabel
                 stateDescription = display.description
             }.clickable(
-                enabled = !inputLocked && !coverLoading,
+                enabled = enabled && !inputLocked && !coverLoading,
                 role = Role.Button,
                 onClickLabel = actionLabel,
                 onClick = onPickCover,

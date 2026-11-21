@@ -172,6 +172,9 @@ class CoverStorageTest {
                     assertEquals(6, decoded.height)
                     decoded.recycle()
                 }
+                reopened.deleteSavedCover(first)
+                assertFalse(requireNotNull(reopened.savedFileFor(first)).exists())
+                assertTrue(requireNotNull(reopened.savedFileFor(second)).isFile)
             }
         }
 
@@ -209,7 +212,15 @@ class CoverStorageTest {
                     delivery.countDown()
                 }
             }
-            val request = async(dispatcher, start = CoroutineStart.UNDISPATCHED) { storage.persistCover(preview) }
+            val allowCopy = CountDownLatch(1)
+            val gatedPreview = object : File(preview.path) {
+                override fun getCanonicalFile(): File {
+                    check(allowCopy.await(5, TimeUnit.SECONDS))
+                    return super.getCanonicalFile()
+                }
+            }
+            val request = async(dispatcher, start = CoroutineStart.UNDISPATCHED) { storage.persistCover(gatedPreview) }
+            allowCopy.countDown()
             try {
                 assertTrue(delivery.await(5, TimeUnit.SECONDS))
                 assertEquals(2, File(context.filesDir, "covers").listFiles().orEmpty().size)
@@ -243,6 +254,7 @@ class CoverStorageTest {
             expectInvalid { storage.importCover(Uri.fromFile(outside)) }
             assertNull(storage.fileFor("../private.txt"))
             expectInvalid { storage.delete("../private.txt") }
+            expectInvalid { storage.deleteSavedCover("../private.txt") }
             assertEquals("keep", outside.readText())
         }
 

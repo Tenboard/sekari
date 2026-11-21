@@ -61,6 +61,7 @@ class RegistrationScreenTest {
 
     private var observedState = RegistrationUiState()
     private var pickedCovers = 0
+    private var registrations = 0
     private val actions = mutableListOf<RegistrationAction>()
 
     @Test
@@ -145,6 +146,7 @@ class RegistrationScreenTest {
         val item = initial.items.single()
         val range = item.ranges.single()
         val errors = initial.validation.items.getValue(item.id)
+        compose.onNodeWithTag("registerBook").assertIsNotEnabled()
         compose.onNodeWithText(checkNotNull(errors.linkError)).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(errors.ranges.getValue(range.id)).performScrollTo().assertIsDisplayed()
 
@@ -152,6 +154,12 @@ class RegistrationScreenTest {
         field("range-end-${range.id}").performTextReplacement("8")
 
         assertTrue(current().validation.isValid)
+        compose
+            .onNodeWithTag("registerBook")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        assertEquals(1, registrations)
         compose.onNodeWithText(checkNotNull(errors.linkError)).assertDoesNotExist()
         compose.onNodeWithText(errors.ranges.getValue(range.id)).assertDoesNotExist()
     }
@@ -315,7 +323,7 @@ class RegistrationScreenTest {
         compose.onNodeWithTag("registrationTitle").assertIsDisplayed().assertTextContains(initial.title)
         expand()
 
-        compose.onNodeWithTag("registerBook").assertIsNotEnabled()
+        compose.onNodeWithTag("registerBook").assertIsEnabled()
         val itemId = initial.items.single().id
         compose
             .onNodeWithTag("fetchMetadata-$itemId")
@@ -324,6 +332,35 @@ class RegistrationScreenTest {
             .performClick()
         assertEquals(RegistrationAction.FetchMetadata(itemId), actions.last())
         assertEquals(initial, current())
+    }
+
+    @Test
+    fun savingLocksTheDraftAndKeepsTheEmptyCoverVisible() {
+        var ready by mutableStateOf(false)
+        var saving by mutableStateOf(false)
+        compose.setContent {
+            Registration(
+                initial = populated(),
+                coverReadyForSave = ready,
+                saving = saving,
+            )
+        }
+        val button = compose.onNodeWithTag("registerBook")
+        button.assertIsNotEnabled()
+        compose.runOnIdle { ready = true }
+        button.assertIsEnabled()
+        compose.runOnIdle { saving = true }
+        button.assertIsNotEnabled().assertTextContains("저장 중…")
+        compose.onNodeWithTag("registrationTitle").assertIsNotEnabled()
+        compose.onNodeWithTag("addPlatform").assertIsNotEnabled()
+        compose
+            .onNodeWithTag("pickCover")
+            .assertIsNotEnabled()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "표지 미확인"))
+        compose.onNodeWithContentDescription("작품 추가 닫기").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("작품 초기화").assertIsNotEnabled()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        assertTrue(actions.isEmpty())
     }
 
     @Test
@@ -403,7 +440,7 @@ class RegistrationScreenTest {
             .onNodeWithTag("registerBook")
             .performScrollTo()
             .assertIsDisplayed()
-            .assertIsNotEnabled()
+            .assertIsEnabled()
         compose.onNodeWithContentDescription("작품 추가 닫기").assertIsDisplayed().performClick()
         compose.onNodeWithTag("keepRegistration").assertIsDisplayed()
         compose.onNodeWithTag("discardRegistration").assertIsDisplayed()
@@ -466,6 +503,8 @@ class RegistrationScreenTest {
     private fun Registration(
         initial: RegistrationUiState = RegistrationUiState(),
         dark: Boolean = false,
+        coverReadyForSave: Boolean = true,
+        saving: Boolean = false,
     ) {
         var state by rememberSaveable(
             stateSaver =
@@ -483,6 +522,9 @@ class RegistrationScreenTest {
                 coverLoading = false,
                 snackbar = remember { SnackbarHostState() },
                 onPickCover = { pickedCovers++ },
+                coverReadyForSave = coverReadyForSave,
+                saving = saving,
+                onRegister = { registrations++ },
                 onAction = {
                     actions += it
                     state = reduceRegistration(state, it)

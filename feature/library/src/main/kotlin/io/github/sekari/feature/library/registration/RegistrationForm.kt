@@ -69,8 +69,11 @@ internal fun RegistrationForm(
     onAction: (RegistrationAction) -> Unit,
     modifier: Modifier = Modifier,
     fetchEnabled: Boolean = true,
+    coverReadyForSave: Boolean = true,
+    saving: Boolean = false,
+    onRegister: () -> Unit = {},
 ) {
-    val enabled = !state.inputLocked
+    val enabled = !state.inputLocked && !saving
     val validation = state.validation
     Column(
         modifier = modifier
@@ -153,25 +156,16 @@ internal fun RegistrationForm(
                 .heightIn(min = 48.dp)
                 .testTag("addPlatform"),
         ) { Text(text = "플랫폼 추가") }
-        Column(
-            modifier = Modifier.padding(top = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Button(
+            onClick = onRegister,
+            enabled = enabled && coverReadyForSave && validation.isValid,
+            modifier = Modifier
+                .padding(top = 20.dp)
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .testTag("registerBook"),
         ) {
-            Button(
-                onClick = {},
-                enabled = false,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .testTag("registerBook"),
-            ) { Text(text = "새 작품으로 등록") }
-            Text(
-                text = "저장 기능은 준비 중이에요. 지금은 등록할 정보를 입력해 볼 수 있어요.",
-                modifier = Modifier.fillMaxWidth(),
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
+            Text(text = if (saving) "저장 중…" else "새 작품으로 등록")
         }
     }
 }

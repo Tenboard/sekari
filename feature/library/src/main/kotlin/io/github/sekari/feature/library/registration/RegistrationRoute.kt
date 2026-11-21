@@ -50,6 +50,8 @@ internal fun RegistrationContent(
     val coverFile by model.coverFile.collectAsStateWithLifecycle()
     val coverPreview by model.coverPreview.collectAsStateWithLifecycle()
     val coverLoading by model.coverLoading.collectAsStateWithLifecycle()
+    val coverReadyForSave by model.coverReadyForSave.collectAsStateWithLifecycle()
+    val saving by model.saving.collectAsStateWithLifecycle()
     val closing by model.closing.collectAsStateWithLifecycle()
     val closed by model.closed.collectAsStateWithLifecycle()
     val message by model.message.collectAsStateWithLifecycle()
@@ -102,6 +104,9 @@ internal fun RegistrationContent(
                 coverPreview = coverPreview,
                 onCoverPreviewDecoded = model::onCoverPreviewDecoded,
                 coverLoading = coverLoading || closing,
+                coverReadyForSave = coverReadyForSave,
+                saving = saving,
+                onRegister = model::registerNewWork,
                 snackbar = snackbar,
                 onPickCover = {
                     try {

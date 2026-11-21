@@ -734,7 +734,9 @@ class RegistrationViewModelTest {
     ): RegistrationViewModel {
         lateinit var model: RegistrationViewModel
         instrumentation.runOnMainSync {
-            model = RegistrationViewModel(covers, saved, lookupMetadata, metadataTimeoutMillis, loadCoverPreview)
+            model = RegistrationViewModel(covers, saved, lookupMetadata, metadataTimeoutMillis, loadCoverPreview) {
+                error("이 테스트에서 등록이 호출됐습니다.")
+            }
             store.put(models.size.toString(), model)
             models += model
         }

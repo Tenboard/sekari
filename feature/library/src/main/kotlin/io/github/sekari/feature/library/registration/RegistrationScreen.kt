@@ -83,6 +83,9 @@ internal fun RegistrationScreen(
     onPickCover: () -> Unit,
     coverPreview: RegistrationCoverPreview = RegistrationCoverPreview.None,
     onCoverPreviewDecoded: (RegistrationCoverPreview.Ready, Boolean) -> Unit = { _, _ -> },
+    coverReadyForSave: Boolean = true,
+    saving: Boolean = false,
+    onRegister: () -> Unit = {},
     onAction: (RegistrationAction) -> Unit,
 ) {
     val sheetState =
@@ -105,6 +108,7 @@ internal fun RegistrationScreen(
         if (keyboardVisible && sheetState.hasExpandedState) sheetState.expand()
     }
     BackHandler {
+        if (saving) return@BackHandler
         if (sheetState.currentValue == SheetValue.Expanded) {
             scope.launch { sheetState.partialExpand() }
         } else {
@@ -124,6 +128,7 @@ internal fun RegistrationScreen(
                 actions = {
                     TextButton(
                         onClick = { onAction(RegistrationAction.Reset) },
+                        enabled = !saving,
                         modifier = Modifier
                             .padding(end = 8.dp)
                             .semantics { contentDescription = "작품 초기화" },
@@ -131,6 +136,7 @@ internal fun RegistrationScreen(
 
                     TextButton(
                         onClick = { onAction(RegistrationAction.RequestClose) },
+                        enabled = !saving,
                         modifier = Modifier
                             .padding(end = 8.dp)
                             .semantics { contentDescription = "작품 추가 닫기" },
@@ -213,6 +219,9 @@ internal fun RegistrationScreen(
                         RegistrationForm(
                             state = state,
                             fetchEnabled = !coverLoading,
+                            coverReadyForSave = coverReadyForSave && !coverLoading,
+                            saving = saving,
+                            onRegister = onRegister,
                             onAction = onAction,
                             modifier = Modifier.weight(1f),
                         )
@@ -255,6 +264,7 @@ internal fun RegistrationScreen(
                 preview = coverPreview,
                 inputLocked = state.inputLocked,
                 coverLoading = coverLoading,
+                enabled = !saving,
                 onPickCover = onPickCover,
                 onCoverPreviewDecoded = onCoverPreviewDecoded,
                 modifier = Modifier.followSheetCover(

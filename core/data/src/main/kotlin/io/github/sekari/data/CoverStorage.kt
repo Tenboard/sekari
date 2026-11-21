@@ -122,14 +122,14 @@ class CoverStorage @Inject constructor(
         }
     }
 
-    fun fileFor(fileName: String): File? = if (FILE_NAME.matches(fileName)) File(directory, fileName) else null
+    fun fileFor(fileName: String): File? = if (isValidFileName(fileName)) File(directory, fileName) else null
 
     suspend fun persistCover(preview: File): String {
         var created: File? = null
         try {
             return withContext(Dispatchers.IO) {
                 val source = preview.canonicalFile
-                require(FILE_NAME.matches(preview.name) && source == File(directory.canonicalFile, preview.name) && source.isFile) {
+                require(isValidFileName(preview.name) && source == File(directory.canonicalFile, preview.name) && source.isFile) {
                     "등록 화면의 표지 파일을 찾을 수 없습니다."
                 }
                 check(savedDirectory.mkdirs() || savedDirectory.isDirectory) { "표지 저장 공간을 만들 수 없습니다." }
@@ -146,7 +146,7 @@ class CoverStorage @Inject constructor(
         }
     }
 
-    fun savedFileFor(fileName: String): File? = if (FILE_NAME.matches(fileName)) File(savedDirectory, fileName) else null
+    fun savedFileFor(fileName: String): File? = if (isValidFileName(fileName)) File(savedDirectory, fileName) else null
 
     private suspend fun copyCover(
         input: InputStream,
@@ -168,10 +168,13 @@ class CoverStorage @Inject constructor(
         require(total > 0) { "표지 파일이 비어 있습니다." }
     }
 
-    suspend fun delete(fileName: String) =
+    suspend fun delete(fileName: String) = deleteFile(fileFor(fileName))
+
+    suspend fun deleteSavedCover(fileName: String) = deleteFile(savedFileFor(fileName))
+
+    private suspend fun deleteFile(file: File?) =
         withContext(Dispatchers.IO) {
-            require(FILE_NAME.matches(fileName)) { "올바르지 않은 표지 파일 이름입니다." }
-            val file = File(directory, fileName)
+            requireNotNull(file) { "올바르지 않은 표지 파일 이름입니다." }
             check(!file.exists() || file.delete()) { "표지 파일을 지우지 못했습니다." }
         }
 
@@ -216,6 +219,8 @@ class CoverStorage @Inject constructor(
         private const val MAX_INPUT_BYTES = 20L * 1024 * 1024
         private const val MAX_PIXELS = 80_000_000L
         private const val MAX_DIMENSION = 20_000
+
+        internal fun isValidFileName(fileName: String): Boolean = FILE_NAME.matches(fileName)
     }
 }
 

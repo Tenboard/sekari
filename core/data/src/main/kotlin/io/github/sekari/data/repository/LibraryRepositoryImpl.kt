@@ -1,6 +1,7 @@
 package io.github.sekari.data.repository
 
 import androidx.room.withTransaction
+import io.github.sekari.data.CoverStorage
 import io.github.sekari.data.Edition
 import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.HoldingRange
@@ -32,8 +33,14 @@ internal class LibraryRepositoryImpl @Inject constructor(
         database.withTransaction {
             validateWork(request.title, request.kind)
             require(request.authorDisplay == null || request.authorDisplay.length <= MAX_SHARE_LENGTH) { "작가 표시가 너무 깁니다." }
+            require(request.coverFileName == null || CoverStorage.isValidFileName(request.coverFileName)) { "올바르지 않은 표지 파일 이름입니다." }
             val workId = dao.insertWork(
-                Work(title = request.title.trim(), kind = request.kind, authorDisplay = request.authorDisplay?.takeIf(String::isNotBlank)),
+                Work(
+                    title = request.title.trim(),
+                    kind = request.kind,
+                    authorDisplay = request.authorDisplay?.takeIf(String::isNotBlank),
+                    coverFileName = request.coverFileName,
+                ),
             )
             for ((unit, items) in request.items.groupBy(NewWorkItem::unit)) {
                 saveEdition(workId, unit, items)

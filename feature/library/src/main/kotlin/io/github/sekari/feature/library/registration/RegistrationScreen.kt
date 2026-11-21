@@ -73,6 +73,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.sekari.data.model.Platform
+import io.github.sekari.domain.model.countDistinctOwnedNumbers
 import io.github.sekari.ui.theme.SekariTheme
 import kotlinx.coroutines.launch
 import java.io.File
@@ -312,21 +313,10 @@ internal fun registrationPlatformSummary(items: List<RegistrationItem>): String 
         .joinToString(" · ") { (platform, platformItems) ->
             val counts = RegistrationUnit.entries.mapNotNull { unit ->
                 val ranges = platformItems.filter { it.unit == unit }.flatMap { it.ranges }.mapNotNull { it.toNumberRange() }
-                if (ranges.isEmpty()) null else "${ranges.countDistinctNumbers()}${unit.label}"
+                if (ranges.isEmpty()) null else "${ranges.countDistinctOwnedNumbers()}${unit.label}"
             }
             if (counts.isEmpty()) platform.label else "${platform.label} ${counts.joinToString(", ")}"
         }
-
-private fun List<LongRange>.countDistinctNumbers(): Long {
-    var count = 0L
-    var lastCounted = 0L
-    for (range in sortedBy { it.first }) {
-        if (range.last <= lastCounted) continue
-        count += range.last - maxOf(lastCounted, range.first - 1)
-        lastCounted = range.last
-    }
-    return count
-}
 
 @Composable
 internal fun RegistrationSkeleton(modifier: Modifier = Modifier) {

@@ -18,6 +18,13 @@ data class LibraryEditionDetail(
         .countDistinctOwnedNumbers()
 }
 
+enum class LibraryEditionUnit(
+    val label: String,
+) {
+    VOLUME("단행본"),
+    EPISODE("연재"),
+}
+
 data class LibraryPlatformHolding(
     val linkId: Long,
     val originalUrl: String?,

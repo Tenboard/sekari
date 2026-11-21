@@ -105,11 +105,6 @@ data class LibraryEntry(
     @Relation(parentColumn = "id", entityColumn = "editionId") val links: List<PlatformLink>,
 )
 
-data class WorkWithEditions(
-    @Embedded val work: Work,
-    @Relation(parentColumn = "id", entityColumn = "workId") val editions: List<Edition>,
-)
-
 data class WorkDetailRecord(
     @Embedded val work: Work,
     @Relation(parentColumn = "id", entityColumn = "workId", entity = Edition::class)
@@ -132,9 +127,8 @@ data class PlatformLinkWithRanges(
 
 @Dao
 interface LibraryDao {
-    @Transaction
     @Query("SELECT * FROM works ORDER BY id DESC")
-    fun observeWorks(): Flow<List<WorkWithEditions>>
+    fun observeWorks(): Flow<List<Work>>
 
     @Transaction
     @Query("SELECT * FROM works WHERE id = :workId")

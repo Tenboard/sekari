@@ -14,12 +14,14 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -123,33 +125,35 @@ class CoverPreviewLoaderTest {
     @Test
     fun cancellationBeforeFileDeliveryReleasesTheCompletedDownload() =
         runBlocking {
-            val finished = CountDownLatch(1)
+            val allowResponse = CountDownLatch(1)
+            val callbackFinished = CountDownLatch(1)
+            val image = byteArrayOf(1, 2, 3)
             val client = createMetadataHttpClient()
                 .newBuilder()
                 .addInterceptor { chain ->
+                    if (!allowResponse.await(10, TimeUnit.SECONDS)) throw IOException("Test did not release the response")
                     Response
                         .Builder()
                         .request(chain.request())
                         .protocol(Protocol.HTTP_1_1)
                         .code(200)
                         .message("OK")
-                        .body(byteArrayOf(1, 2, 3).toResponseBody("image/png".toMediaType()))
+                        .body(image.toResponseBody("image/png".toMediaType()))
                         .build()
                 }.build()
-            client.dispatcher.idleCallback = Runnable { finished.countDown() }
+            client.dispatcher.idleCallback = Runnable { callbackFinished.countDown() }
             val request = async(start = CoroutineStart.UNDISPATCHED) { CoverPreviewLoader(client, cache.root).load(ridi) }
             try {
-                assertTrue(finished.await(5, TimeUnit.SECONDS))
-                assertEquals(
-                    3L,
-                    directory
-                        .listFiles()
-                        .orEmpty()
-                        .single()
-                        .length(),
-                )
+                // The caller has suspended. Keep its thread occupied until the callback has closed the file.
+                allowResponse.countDown()
+                assertTrue("Download callback did not finish", callbackFinished.await(10, TimeUnit.SECONDS))
+                val file = checkNotNull(directory.listFiles()).single()
+                assertArrayEquals(image, file.readBytes())
+                assertTrue("Request ended before cancellation", request.isActive)
+
                 request.cancelAndJoin()
-                assertTrue(directory.listFiles().orEmpty().isEmpty())
+                assertTrue("Caller received the result before cancellation", request.isCancelled)
+                assertFalse("Undelivered cover was left in the cache: $file", file.exists())
             } finally {
                 request.cancelAndJoin()
                 client.dispatcher.executorService.shutdown()

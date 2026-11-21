@@ -451,6 +451,9 @@ class RegistrationStateTest {
                     assertEquals(RegistrationMetadataState.Succeeded(1), succeeded.metadata)
                     assertEquals("마남 이치", succeeded.title)
                     assertEquals(item.copy(platform = resolvedPlatform, metadataResult = result), succeeded.items.single())
+                    val restored = requireNotNull(registrationStateFromSavedValues(succeeded.toSavedValues()))
+                    val expected = if (originalUrl == naverUrl) mapOf(naverUrl to resolvedPlatform) else emptyMap()
+                    assertEquals(expected, restored.resolvedShortLinkPlatforms)
                 }
             }
         }
@@ -482,16 +485,62 @@ class RegistrationStateTest {
         assertEquals(1L, failure.itemId)
         assertTrue(failure.message.contains(Platform.RIDI.label))
         assertTrue(failure.message.contains(Platform.NAVER_SERIES.label))
-        assertEquals(state.copy(metadata = failure), failed)
+        assertEquals(state.copy(metadata = failure, resolvedShortLinkPlatforms = mapOf(naverUrl to Platform.NAVER_SERIES)), failed)
         assertFalse(failed.inputLocked)
+        assertFalse(failed.validation.isValid)
 
-        val corrected = reduceRegistration(failed, RegistrationAction.PlatformChanged(1, Platform.NAVER_SERIES))
+        val restored = requireNotNull(registrationStateFromSavedValues(failed.toSavedValues()))
+        assertFalse(restored.validation.isValid)
+        val corrected = reduceRegistration(restored, RegistrationAction.PlatformChanged(1, Platform.NAVER_SERIES))
+        assertEquals(
+            Platform.NAVER_SERIES,
+            corrected
+                .toNewWorkRequest()
+                .items
+                .single()
+                .platform,
+        )
         val retry = reduceRegistration(corrected, RegistrationAction.MetadataStarted(1, 11))
         val succeeded = reduceRegistration(retry, success.copy(requestId = 11))
         assertEquals(RegistrationMetadataState.Succeeded(1), succeeded.metadata)
         assertEquals(corrected.items.single().copy(metadataResult = seriesResult), succeeded.items.single())
         assertEquals(state.title, succeeded.title)
         assertEquals("HTML 작가", succeeded.author)
+    }
+
+    @Test
+    fun aMismatchCanBeRecordedAndRestoredEvenWhenTheDraftHasNoRoomForOneMoreCharacter() {
+        val padding = "x".repeat(13_000)
+        val draft = RegistrationUiState(
+            title = "직접 입력한 제목",
+            authorEdited = true,
+            items = listOf(RegistrationItem(1, Platform.RIDI, naverUrl)) + (2L..5L).map { id ->
+                RegistrationItem(id, Platform.RIDI, "https://ridibooks.com/books/$id?padding=$padding")
+            },
+            nextId = 6,
+        )
+        var minimum = 0
+        var maximum = MAX_SHARE_LENGTH
+        while (minimum < maximum) {
+            val length = (minimum + maximum + 1) / 2
+            val fits = registrationDraftFitsSavedState(draft.copy(author = "가".repeat(length)).toSavedValues())
+            if (fits) minimum = length else maximum = length - 1
+        }
+        assertTrue(minimum in 1 until MAX_SHARE_LENGTH)
+        val boundary = draft.copy(author = "가".repeat(minimum))
+        assertFalse(registrationDraftFitsSavedState(boundary.copy(author = boundary.author + "가").toSavedValues()))
+        val loading = reduceRegistration(boundary, RegistrationAction.MetadataStarted(1, 10))
+        assertTrue(registrationDraftFitsSavedState(loading.toSavedValues()))
+        val result =
+            WorkMetadataResult(naverUrl, "https://series.naver.com/comic/detail.series?productNo=17", Platform.NAVER_SERIES, WorkMetadata())
+        val failed = reduceRegistration(loading, RegistrationAction.MetadataSucceeded(10, result))
+
+        val restored = requireNotNull(registrationStateFromSavedValues(failed.toSavedValues()))
+
+        assertEquals(boundary.author, restored.author)
+        assertFalse(restored.validation.isValid)
+        val corrected = reduceRegistration(restored, RegistrationAction.PlatformChanged(1, Platform.NAVER_SERIES))
+        assertTrue(corrected.validation.isValid)
     }
 
     @Test
@@ -638,7 +687,7 @@ class RegistrationStateTest {
         val saved = succeeded.toSavedValues()
         val restored = registrationStateFromSavedValues(saved)!!
 
-        assertEquals("2", saved.first())
+        assertEquals("3", saved.first())
         assertEquals(succeeded.title, restored.title)
         assertEquals(succeeded.author, restored.author)
         assertEquals(succeeded.items.single().copy(metadataResult = null), restored.items.single())

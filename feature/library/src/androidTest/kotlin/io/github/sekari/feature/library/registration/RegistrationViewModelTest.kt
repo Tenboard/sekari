@@ -7,22 +7,27 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.CoverStorage
+import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.metadata.HtmlFetchFailureReason
 import io.github.sekari.data.metadata.HtmlFetchResult
 import io.github.sekari.data.metadata.KakaoPageTarget
+import io.github.sekari.data.metadata.LocalMetadataServer
 import io.github.sekari.data.metadata.MetadataCandidate
 import io.github.sekari.data.metadata.MetadataLookupResult
 import io.github.sekari.data.metadata.MetadataParseFailureReason
 import io.github.sekari.data.metadata.RenderedMetadataHtml
 import io.github.sekari.data.metadata.WorkMetadata
 import io.github.sekari.data.metadata.WorkMetadataResult
+import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.ValueSource
+import io.github.sekari.data.repository.InMemoryLibrary
 import io.github.sekari.data.validation.MAX_SHARE_LENGTH
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewFailureReason
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewResult
 import io.github.sekari.feature.library.registration.metadata.RegistrationWebViewRequest
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
@@ -37,6 +42,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -74,6 +80,86 @@ class RegistrationViewModelTest {
 
             val restored = createModel(SavedStateHandle(mapOf("registrationDraft" to requireNotNull(draft))))
             assertEquals(changed, restored.state.value)
+        }
+
+    @Test
+    fun restoredShortLinkMustMatchTheResolvedPlatformBeforeSavingWithoutAnotherRequest() =
+        runBlocking {
+            val originalUrl = "https://naver.me/5FERtD2Z"
+            val title = "직접 입력한 작품"
+            val saved = SavedStateHandle()
+            LocalMetadataServer().use { server ->
+                server.redirect("https://m.series.naver.com/comic/detail.series?productNo=13278059")
+                val fixture = "metadata/public/2026-11-18/naver-series-detail.html"
+                server.html(
+                    instrumentation.context.assets
+                        .open(fixture)
+                        .bufferedReader()
+                        .use { it.readText() },
+                )
+                InMemoryLibrary(instrumentation.targetContext).use { library ->
+                    val model = createModel(saved, lookupMetadata = server.lookup::lookup, saveNewWork = library.repository::saveNewWork)
+                    instrumentation.runOnMainSync {
+                        model.onAction(RegistrationAction.TitleChanged(title))
+                        model.onAction(RegistrationAction.PlatformChanged(1, Platform.RIDI))
+                        model.onAction(RegistrationAction.UnitChanged(1, RegistrationUnit.VOLUME))
+                        model.onAction(RegistrationAction.RangeStartChanged(1, 2, "4"))
+                        model.onAction(RegistrationAction.RangeEndChanged(1, 2, "6"))
+                    }
+                    startLookup(model, originalUrl)
+                    withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+                    assertEquals(2, server.requestCount)
+                    val draft = withContext(Dispatchers.Main) {
+                        assertThrows(IllegalArgumentException::class.java) { model.createNewWorkRequest() }
+                        ArrayList(requireNotNull(saved.get<ArrayList<String>>("registrationDraft")))
+                    }
+
+                    val restored = createModel(
+                        SavedStateHandle(mapOf("registrationDraft" to draft)),
+                        lookupMetadata = server.lookup::lookup,
+                        saveNewWork = library.repository::saveNewWork,
+                    )
+                    assertEquals(
+                        Platform.RIDI,
+                        restored.state.value.items
+                            .single()
+                            .platform,
+                    )
+                    withContext(Dispatchers.Main) {
+                        assertThrows(IllegalArgumentException::class.java) { restored.createNewWorkRequest() }
+                        restored.registerNewWork()
+                    }
+                    withTimeout(5_000) { restored.saving.first { !it } }
+                    assertFalse(restored.closed.value)
+                    assertTrue(
+                        library.repository.works
+                            .first()
+                            .isEmpty(),
+                    )
+
+                    withContext(Dispatchers.Main) {
+                        restored.onAction(RegistrationAction.PlatformChanged(1, Platform.NAVER_SERIES))
+                        assertEquals(
+                            listOf(4L..6L),
+                            restored
+                                .createNewWorkRequest()
+                                .items
+                                .single()
+                                .ranges,
+                        )
+                        restored.registerNewWork()
+                    }
+                    withTimeout(5_000) { restored.closed.first { it } }
+                    val entry = library.repository.entries
+                        .first()
+                        .single()
+                    assertEquals(title, entry.work.title)
+                    assertEquals(EditionUnit.VOLUME, entry.edition.unit)
+                    assertEquals(Platform.NAVER_SERIES.name, entry.links.single().platform)
+                    assertEquals(originalUrl, entry.links.single().url)
+                    assertEquals(2, server.requestCount)
+                }
+            }
         }
 
     @Test
@@ -456,19 +542,13 @@ class RegistrationViewModelTest {
     @Test
     fun cachedMetadataAtTheSavedDraftBoundarySucceedsWithoutLeavingInputLocked() =
         runBlocking {
-            assertCachedMetadataAtSavedStateBoundary(
-                platform = Platform.KAKAO_PAGE,
-                expectedMetadata = RegistrationMetadataState.Succeeded(2),
-            )
+            assertCachedMetadataAtSavedStateBoundary(Platform.KAKAO_PAGE)
         }
 
     @Test
-    fun cachedPlatformChangeThatOverflowsTheSavedDraftFailsWithoutLeavingInputLocked() =
+    fun cachedPlatformCanBeInferredAtTheSavedDraftBoundary() =
         runBlocking {
-            assertCachedMetadataAtSavedStateBoundary(
-                platform = Platform.UNKNOWN,
-                expectedMetadata = RegistrationMetadataState.Failed(2, "불러온 정보를 입력란에 반영하지 못했어요."),
-            )
+            assertCachedMetadataAtSavedStateBoundary(Platform.UNKNOWN)
         }
 
     @Test
@@ -667,10 +747,7 @@ class RegistrationViewModelTest {
         return file
     }
 
-    private suspend fun assertCachedMetadataAtSavedStateBoundary(
-        platform: Platform,
-        expectedMetadata: RegistrationMetadataState,
-    ) {
+    private suspend fun assertCachedMetadataAtSavedStateBoundary(platform: Platform) {
         val draft =
             RegistrationUiState(
                 items =
@@ -722,22 +799,22 @@ class RegistrationViewModelTest {
         assertEquals(boundaryAuthor, boundary.author)
         assertTrue(registrationDraftFitsSavedState(lastValidDraft))
         assertFalse(registrationDraftFitsSavedState(boundary.copy(author = boundaryAuthor + "가").toSavedValues()))
-        assertFalse(registrationDraftFitsSavedState(boundary.copy(metadata = expectedMetadata).toSavedValues()))
 
         instrumentation.runOnMainSync { model.onAction(RegistrationAction.FetchMetadata(2)) }
         val completed = model.state.value
-        assertEquals(expectedMetadata, completed.metadata)
+        assertEquals(RegistrationMetadataState.Succeeded(2), completed.metadata)
         assertFalse(completed.inputLocked)
         assertEquals(2, lookupCount)
         assertNull(model.metadataWebViewRequest.value)
-        assertEquals(lastValidDraft, completed.copy(metadata = RegistrationMetadataState.Cancelled).toSavedValues())
         val cachedItem = completed.items.single { it.id == 2L }
-        assertEquals(platform, cachedItem.platform)
-        assertEquals(if (expectedMetadata is RegistrationMetadataState.Succeeded) success().metadata else null, cachedItem.metadataResult)
-        instrumentation.runOnMainSync { assertEquals(lastValidDraft, saved.get<ArrayList<String>>("registrationDraft")) }
+        assertEquals(Platform.KAKAO_PAGE, cachedItem.platform)
+        assertEquals(success().metadata, cachedItem.metadataResult)
+        val completedDraft = completed.toSavedValues()
+        assertTrue(registrationDraftFitsSavedState(completedDraft))
+        instrumentation.runOnMainSync { assertEquals(completedDraft, saved.get<ArrayList<String>>("registrationDraft")) }
 
-        val restored = createModel(SavedStateHandle(mapOf("registrationDraft" to lastValidDraft)))
-        assertEquals(lastValidDraft, restored.state.value.toSavedValues())
+        val restored = createModel(SavedStateHandle(mapOf("registrationDraft" to completedDraft)))
+        assertEquals(completedDraft, restored.state.value.toSavedValues())
         assertFalse(restored.state.value.inputLocked)
         assertNull(restored.metadataWebViewRequest.value)
         assertTrue(
@@ -757,12 +834,11 @@ class RegistrationViewModelTest {
         lookupMetadata: suspend (String) -> MetadataLookupResult = { MetadataLookupResult.RequiresWebView(target) },
         metadataTimeoutMillis: Long = 15_000,
         loadCoverPreview: suspend (String) -> File? = { null },
+        saveNewWork: suspend (NewWorkRequest) -> Long = { error("이 테스트에서 등록이 호출됐습니다.") },
     ): RegistrationViewModel {
         lateinit var model: RegistrationViewModel
         instrumentation.runOnMainSync {
-            model = RegistrationViewModel(covers, saved, lookupMetadata, metadataTimeoutMillis, loadCoverPreview) {
-                error("이 테스트에서 등록이 호출됐습니다.")
-            }
+            model = RegistrationViewModel(covers, saved, lookupMetadata, metadataTimeoutMillis, loadCoverPreview, saveNewWork)
             store.put(models.size.toString(), model)
             models += model
         }

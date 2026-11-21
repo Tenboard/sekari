@@ -259,18 +259,13 @@ internal class RegistrationViewModel internal constructor(
 
     private fun publishState(updated: RegistrationUiState): Boolean {
         val values = updated.toSavedValues()
-        val fitsSavedState = registrationDraftFitsSavedState(values)
-        if (!fitsSavedState) {
-            val current = _state.value
-            val inputChanged = updated.copy(metadata = current.metadata).toSavedValues() != current.toSavedValues()
-            if (inputChanged) {
-                _message.value = "작성 내용이 너무 길어요. 입력을 줄이거나 불필요한 플랫폼·범위를 삭제해 주세요."
-                return false
-            }
+        if (!registrationDraftFitsSavedState(values)) {
+            _message.value = "작성 내용이 너무 길어요. 입력을 줄이거나 불필요한 플랫폼·범위를 삭제해 주세요."
+            return false
         }
         val previousTitle = _state.value.title
         _state.value = updated
-        if (fitsSavedState) saved["registrationDraft"] = values
+        saved["registrationDraft"] = values
         val results = updated.items.mapNotNull { it.metadataResult }
         val urls = results.mapNotNull { it.metadata.coverImageUrl?.value }.toSet()
         if (coverPreviewUrl != null && (coverPreviewUrl !in urls || unconfirmedAutoCover?.hasTitleConflict(updated.title) == true)) {
@@ -417,7 +412,7 @@ internal class RegistrationViewModel internal constructor(
         if (!isCurrentMetadataRequest(requestId)) return
         val updated = reduceRegistration(_state.value, RegistrationAction.MetadataSucceeded(requestId, result))
         if (updated.metadata is RegistrationMetadataState.Loading || !publishState(updated)) {
-            failMetadata(requestId, "불러온 정보를 입력란에 반영하지 못했어요.")
+            failMetadata(requestId, "불러온 정보를 입력란에 반영하지 못했어요.", updated.resolvedShortLinkPlatforms)
             return
         }
         metadataCache[result.originalUrl] = result
@@ -523,9 +518,11 @@ internal class RegistrationViewModel internal constructor(
     private fun failMetadata(
         requestId: Long,
         message: String,
+        resolvedShortLinkPlatforms: Map<String, Platform> = _state.value.resolvedShortLinkPlatforms,
     ) {
         if (isCurrentMetadataRequest(requestId)) {
-            publishState(reduceRegistration(_state.value, RegistrationAction.MetadataFailed(requestId, message)))
+            val failed = reduceRegistration(_state.value, RegistrationAction.MetadataFailed(requestId, message))
+            publishState(failed.copy(resolvedShortLinkPlatforms = resolvedShortLinkPlatforms))
         }
     }
 
@@ -584,7 +581,7 @@ internal class RegistrationViewModel internal constructor(
         for (url in _candidateCovers.value.keys) releaseCover(url)
         _coverLoading.value = false
         cancelMetadata()
-        _state.value = RegistrationUiState()
+        _state.value = _state.value.resetDraft()
         saved.remove<ArrayList<String>>("registrationDraft")
         saved.remove<String>("selectedCover")
         coverImport?.cancel()

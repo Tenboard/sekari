@@ -5,6 +5,17 @@ import io.github.sekari.data.model.Platform
 // Leave room in saved instance state for navigation and the rest of the activity.
 private const val MAX_DRAFT_ESTIMATED_BYTES = 128 * 1024
 
+// Fixed-width codes let a lookup record its outcome even when the draft is at the saved-state limit.
+private val Platform.draftCode: Char
+    get() = when (this) {
+        Platform.UNKNOWN -> '-'
+        Platform.RIDI -> 'R'
+        Platform.NAVER_SERIES -> 'S'
+        Platform.KAKAO_PAGE -> 'K'
+    }
+
+private fun platformFromDraftCode(code: Char): Platform = requireNotNull(Platform.entries.firstOrNull { it.draftCode == code })
+
 internal fun registrationDraftFitsSavedState(values: List<String>): Boolean {
     var estimatedBytes = 0L
     for (value in values) {
@@ -16,14 +27,20 @@ internal fun registrationDraftFitsSavedState(values: List<String>): Boolean {
 
 internal fun RegistrationUiState.toSavedValues(): ArrayList<String> =
     arrayListOf<String>().apply {
-        addAll(listOf("2", title, author, kind.name))
+        addAll(listOf("3", title, author, kind.name))
         add(savedFieldOrigin(titleEdited, titleSourceItemId))
         add(savedFieldOrigin(authorEdited, authorSourceItemId))
         add(nextId.toString())
-        add((metadata is RegistrationMetadataState.Loading || metadata == RegistrationMetadataState.Cancelled).toString())
+        add(if (metadata is RegistrationMetadataState.Loading || metadata == RegistrationMetadataState.Cancelled) "1" else "0")
         add(items.size.toString())
         for (item in items) {
-            addAll(listOf(item.id.toString(), item.platform.name, item.rawLink, item.unit?.name.orEmpty(), item.ranges.size.toString()))
+            val resolved = if (resolvedShortLinkPlatforms.isNotEmpty()) {
+                resolvedShortLinkPlatforms[parseRegistrationLink(item.rawLink).url]
+            } else {
+                null
+            }
+            val platforms = "${item.platform.draftCode}${resolved?.draftCode ?: Platform.UNKNOWN.draftCode}"
+            addAll(listOf(item.id.toString(), platforms, item.rawLink, item.unit?.name.orEmpty(), item.ranges.size.toString()))
             for (range in item.ranges) addAll(listOf(range.id.toString(), range.start, range.end))
         }
     }
@@ -40,23 +57,43 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
     fun read(): String = values[index++]
     return try {
         val version = read()
-        require(version == "1" || version == "2")
+        require(version == "1" || version == "2" || version == "3")
         val title = read()
         val author = read()
         val kind = RegistrationKind.valueOf(read())
         val titleOrigin = read()
         val authorOrigin = read()
         val nextId = read().toLong()
-        val cancelled = read().toBooleanStrict()
+        val interrupted = read()
+        val cancelled = if (version == "3") {
+            require(interrupted == "0" || interrupted == "1")
+            interrupted == "1"
+        } else {
+            interrupted.toBooleanStrict()
+        }
         val itemCount = read().toInt().also { require(it >= 0 && it <= (values.size - index) / 5) }
         val ids = mutableSetOf<Long>()
+        val resolvedPlatforms = mutableMapOf<String, Platform>()
 
         fun readId(): Long = read().toLong().also { require(it > 0 && it < nextId && ids.add(it)) }
         val items =
             List(itemCount) {
                 val id = readId()
-                val platform = Platform.valueOf(read())
+                val platforms = read()
                 val rawLink = read()
+                val platform = if (version == "3") {
+                    require(platforms.length == 2)
+                    val resolved = platformFromDraftCode(platforms[1])
+                    if (resolved != Platform.UNKNOWN) {
+                        val link = parseRegistrationLink(rawLink)
+                        require(link.detectedPlatform == Platform.UNKNOWN && link.canLookupMetadata(Platform.UNKNOWN))
+                        val previous = resolvedPlatforms.put(requireNotNull(link.url), resolved)
+                        require(previous == null || previous == resolved)
+                    }
+                    platformFromDraftCode(platforms[0])
+                } else {
+                    Platform.valueOf(platforms)
+                }
                 val unit = read().takeIf { it.isNotEmpty() }?.let(RegistrationUnit::valueOf)
                 val rangeCount = read().toInt().also { require(it >= 0 && it <= (values.size - index) / 3) }
                 val ranges = List(rangeCount) { RegistrationRange(readId(), read(), read()) }
@@ -66,7 +103,7 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
 
         fun sourceItemId(origin: String): Long? {
             if (origin == "true" || origin == "false") return null
-            require(version == "2")
+            require(version != "1")
             return origin.toLong().also { id -> require(items.any { it.id == id }) }
         }
 
@@ -79,6 +116,7 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
             authorEdited = authorOrigin == "true",
             titleSourceItemId = sourceItemId(titleOrigin),
             authorSourceItemId = sourceItemId(authorOrigin),
+            resolvedShortLinkPlatforms = resolvedPlatforms,
             metadata = if (cancelled) RegistrationMetadataState.Cancelled else RegistrationMetadataState.NotRequested,
             nextId = nextId,
         )

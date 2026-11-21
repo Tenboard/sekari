@@ -82,11 +82,14 @@ internal data class RegistrationUiState(
     val showDiscardConfirmation: Boolean = false,
     val closeRequested: Boolean = false,
     val nextId: Long = 3,
+    val resolvedShortLinkPlatforms: Map<String, Platform> = emptyMap(),
 ) {
     val inputLocked: Boolean get() = metadata is Loading || closeRequested
     val hasInput: Boolean
         get() = title.isNotEmpty() || author.isNotEmpty() || kind != RegistrationKind.UNKNOWN || items.any { it.hasInput }
     val validation: RegistrationValidation get() = validateRegistration(this)
+
+    fun resetDraft(): RegistrationUiState = RegistrationUiState(resolvedShortLinkPlatforms = resolvedShortLinkPlatforms)
 }
 
 private fun RegistrationUiState.clearAutoFilledFieldsFrom(itemId: Long): RegistrationUiState =
@@ -108,6 +111,11 @@ internal data class RegistrationLinkInfo(
 }
 
 private fun Platform.conflictsWith(other: Platform): Boolean = this != Platform.UNKNOWN && other != Platform.UNKNOWN && this != other
+
+private fun platformMismatchMessage(
+    selected: Platform,
+    confirmed: Platform,
+): String = "선택한 플랫폼은 ${selected.label}이고 링크에서 확인된 플랫폼은 ${confirmed.label}예요. 플랫폼이나 링크를 수정해 주세요."
 
 internal fun WorkMetadataResult.hasTitleConflict(title: String): Boolean {
     val candidate = metadata.title?.value ?: return false
@@ -189,11 +197,16 @@ private fun validateRegistration(state: RegistrationUiState): RegistrationValida
         }
         val rangeErrors = item.ranges.mapNotNull { range -> rangeError(range)?.let { range.id to it } }.toMap()
         val hasRange = item.ranges.any { it.start.isNotBlank() || it.end.isNotBlank() }
-        val mismatch = item.platform.conflictsWith(link.detectedPlatform)
+        val linkPlatform = state.resolvedShortLinkPlatforms[link.url] ?: link.detectedPlatform
+        val linkError = when {
+            link.error != null -> link.error
+            item.platform.conflictsWith(linkPlatform) -> platformMismatchMessage(item.platform, linkPlatform)
+            else -> null
+        }
         errors[item.id] =
             RegistrationItemErrors(
                 platformError = if (item.platform == Platform.UNKNOWN && (item.rawLink.isNotBlank() || hasRange)) "플랫폼을 선택해 주세요." else null,
-                linkError = link.error ?: if (mismatch) "선택한 플랫폼과 링크가 달라요. 플랫폼이나 링크를 수정해 주세요." else null,
+                linkError = linkError,
                 unitError = if (hasRange && item.unit == null) "권 또는 화를 선택해 주세요." else null,
                 groupError = if (item.rawLink.isBlank() && !hasRange) "보유 범위를 입력하거나 항목을 삭제해 주세요." else null,
                 ranges = rangeErrors,
@@ -380,11 +393,16 @@ internal fun reduceRegistration(
             ) {
                 return state
             }
+            val verifiedState = if (link.detectedPlatform == Platform.UNKNOWN) {
+                state.copy(resolvedShortLinkPlatforms = state.resolvedShortLinkPlatforms + (result.originalUrl to result.resolvedPlatform))
+            } else {
+                state
+            }
             if (item.platform.conflictsWith(result.resolvedPlatform)) {
-                return state.copy(
+                return verifiedState.copy(
                     metadata = RegistrationMetadataState.Failed(
                         item.id,
-                        "선택한 플랫폼은 ${item.platform.label}이고 링크에서 확인된 플랫폼은 ${result.resolvedPlatform.label}예요. 플랫폼이나 링크를 수정해 주세요.",
+                        platformMismatchMessage(item.platform, result.resolvedPlatform),
                     ),
                 )
             }
@@ -394,7 +412,7 @@ internal fun reduceRegistration(
             val author = result.metadata.authorDisplay?.value?.takeIf {
                 state.author.isEmpty() && !state.authorEdited && it.length <= MAX_SHARE_LENGTH && !result.hasTitleConflict(state.title)
             }
-            return state.copy(
+            return verifiedState.copy(
                 title = title ?: state.title,
                 titleSourceItemId = if (title != null) item.id else state.titleSourceItemId,
                 author = author ?: state.author,
@@ -539,7 +557,7 @@ internal fun reduceRegistration(
         }
 
         RegistrationAction.Reset -> {
-            RegistrationUiState()
+            state.resetDraft()
         }
     }
 }

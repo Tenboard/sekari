@@ -130,6 +130,28 @@ class RegistrationSaveRequestTest {
     }
 
     @Test
+    fun versionTwoDraftRestoresFieldOriginsAndLeavesAnUncheckedShortLinkUsable() {
+        val url = "https://naver.me/legacy"
+        val legacy = listOf("2", "기존 제목", "내 작가", "UNKNOWN", "1", "true", "2", "false", "1", "1", "RIDI", url, "", "0")
+
+        val restored = requireNotNull(registrationStateFromSavedValues(legacy))
+
+        assertEquals(1L, restored.titleSourceItemId)
+        assertEquals(emptyMap<String, Platform>(), restored.resolvedShortLinkPlatforms)
+        assertEquals(
+            Platform.RIDI,
+            restored
+                .toNewWorkRequest()
+                .items
+                .single()
+                .platform,
+        )
+        val replaced = restored.loadLink(1, 11, bookB).toNewWorkRequest()
+        assertEquals("작품 B", replaced.title)
+        assertEquals("내 작가", replaced.authorDisplay)
+    }
+
+    @Test
     fun titleAloneIgnoresBlankPlatformRowsAndDoesNotRequireMetadata() {
         val state = RegistrationUiState(title = "직접 입력", metadata = RegistrationMetadataState.Failed(1, "조회 실패"))
 
@@ -218,6 +240,36 @@ class RegistrationSaveRequestTest {
         val newLink = state.copy(items = listOf(changed)).toNewWorkRequest(cache)
         assertEquals(changed.rawLink, newLink.items.single().rawInput)
         assertNull(newLink.items.single().metadata)
+    }
+
+    @Test
+    fun restoredResolutionValidatesEveryRowWithThatUrlAndDoesNotApplyToAReplacementUrl() {
+        val original = "https://naver.me/book?source=1"
+        val draft = RegistrationUiState(
+            title = "작품",
+            items = listOf(
+                RegistrationItem(1, Platform.NAVER_SERIES, original, RegistrationUnit.VOLUME),
+                RegistrationItem(2, Platform.RIDI, "공유한 작품\n$original", RegistrationUnit.EPISODE),
+            ),
+            resolvedShortLinkPlatforms = mapOf(original to Platform.NAVER_SERIES),
+            nextId = 3,
+        )
+        val restored = requireNotNull(registrationStateFromSavedValues(draft.toSavedValues()))
+
+        assertNull(
+            restored.validation.items
+                .getValue(1)
+                .linkError,
+        )
+        assertThrows(IllegalArgumentException::class.java) { restored.toNewWorkRequest() }
+        val corrected = reduceRegistration(restored, RegistrationAction.PlatformChanged(2, Platform.NAVER_SERIES))
+        assertEquals(listOf(Platform.NAVER_SERIES, Platform.NAVER_SERIES), corrected.toNewWorkRequest().items.map { it.platform })
+
+        val newUrl = "https://naver.me/book?source=2"
+        val replaced = reduceRegistration(restored, RegistrationAction.LinkChanged(2, newUrl))
+        val item = replaced.toNewWorkRequest().items.last()
+        assertEquals(Platform.RIDI, item.platform)
+        assertEquals(newUrl, item.rawInput)
     }
 
     @Test

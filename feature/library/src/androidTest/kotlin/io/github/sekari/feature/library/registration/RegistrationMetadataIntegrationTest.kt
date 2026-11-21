@@ -73,6 +73,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -583,6 +584,81 @@ class RegistrationMetadataIntegrationTest {
                 )
                 assertEquals(3, repository.works.first().size)
             }
+        }
+    }
+
+    @Test
+    fun matchingWorksWithLinksAndNoHoldingsShowTheirEditionUnits() {
+        val title = "동명 링크 작품"
+        InMemoryLibrary(instrumentation.targetContext).use { library ->
+            val repository = library.repository
+            runBlocking {
+                val request = NewWorkRequest(title = title, kind = "COMIC", authorDisplay = "같은 작가")
+                val ridi = NewWorkItem(Platform.RIDI, EditionUnit.VOLUME, rawInput = "https://ridibooks.com/books/1019109406")
+                repository.saveNewWork(request.copy(items = listOf(ridi)))
+                repository.saveNewWork(request.copy(items = listOf(ridi.copy(unit = EditionUnit.EPISODE))))
+            }
+            val session = showRegistration(library = repository)
+            compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+            compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            compose
+                .onNodeWithTag("registerBook")
+                .performScrollTo()
+                .assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
+
+            compose.waitUntil(5_000) {
+                session.model.workChoice.value != null && !session.model.saving.value
+            }
+            compose.onNodeWithTag("matchingWorkDialog").assertIsDisplayed()
+            compose.onNodeWithText("리디 · 단행본(권) · 보유 범위 없음", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("리디 · 연재(화) · 보유 범위 없음", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("작품 번호", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun matchingWorksShowThumbnailsOnlyForAvailableSavedCovers() {
+        val context = instrumentation.targetContext
+        val title = "표지 비교 작품"
+        val cover = requireNotNull(CoverStorage(context).savedFileFor("${UUID.randomUUID()}.png"))
+        try {
+            cover.parentFile?.mkdirs()
+            cover.writeBytes(syntheticCoverPng())
+            InMemoryLibrary(context).use { library ->
+                val repository = library.repository
+                val (covered, missingCover) = runBlocking {
+                    val request = NewWorkRequest(title = title, kind = "COMIC", coverFileName = cover.name)
+                    val covered = repository.saveNewWork(request)
+                    val missingCover = repository.saveNewWork(
+                        request.copy(
+                            authorDisplay = "다른 작가",
+                            coverFileName = "${UUID.randomUUID()}.png",
+                            items = listOf(NewWorkItem(Platform.RIDI, EditionUnit.VOLUME, ranges = listOf(2L..4L))),
+                        ),
+                    )
+                    covered to missingCover
+                }
+                val session = showRegistration(library = repository)
+                compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+                compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+                compose
+                    .onNodeWithTag("registerBook")
+                    .performScrollTo()
+                    .assertIsEnabled()
+                    .performSemanticsAction(SemanticsActions.OnClick)
+
+                compose.waitUntil(5_000) {
+                    session.model.workChoice.value != null && !session.model.saving.value
+                }
+                compose.onNodeWithTag("matchingWorkDialog").assertIsDisplayed()
+                compose.onNodeWithTag("matchingWorkCover-$covered", useUnmergedTree = true).assertIsDisplayed()
+                compose.onNodeWithTag("matchingWorkCover-$missingCover", useUnmergedTree = true).assertDoesNotExist()
+                compose.onNodeWithText("다른 작가 · 만화", useUnmergedTree = true).assertIsDisplayed()
+                compose.onNodeWithText("리디 · 2~4권", useUnmergedTree = true).assertIsDisplayed()
+            }
+        } finally {
+            cover.delete()
         }
     }
 

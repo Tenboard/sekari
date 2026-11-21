@@ -47,6 +47,7 @@ import javax.inject.Inject
 internal data class RegistrationWorkChoice(
     val works: List<WorkDetailRecord>,
     val canAddToExistingWork: Boolean,
+    val coverFiles: Map<Long, File>,
 )
 
 @HiltViewModel
@@ -185,7 +186,15 @@ internal class RegistrationViewModel @Inject constructor(
                 if (checkMatchingWorks) {
                     val matches = library.findMatchingWorks(request.title, request.kind)
                     if (matches.isNotEmpty()) {
-                        _workChoice.value = RegistrationWorkChoice(matches, request.canAddToExistingWork)
+                        val coverFiles = withContext(Dispatchers.IO) {
+                            buildMap {
+                                for ((work) in matches) {
+                                    val file = work.coverFileName?.let(covers::savedFileFor)
+                                    if (file != null && file.isFile) put(work.id, file)
+                                }
+                            }
+                        }
+                        _workChoice.value = RegistrationWorkChoice(matches, request.canAddToExistingWork, coverFiles)
                         return@launch
                     }
                 }

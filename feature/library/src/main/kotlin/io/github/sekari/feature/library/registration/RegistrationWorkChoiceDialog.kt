@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
@@ -32,10 +33,13 @@ import io.github.sekari.data.PlatformLinkWithRanges
 import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.feature.library.kindLabel
 import io.github.sekari.feature.library.platformLabel
+import io.github.sekari.ui.component.BookCover
+import java.io.File
 
 @Composable
 internal fun RegistrationWorkChoiceDialog(
     works: List<WorkDetailRecord>,
+    coverFiles: Map<Long, File>,
     saving: Boolean,
     canAddToExistingWork: Boolean,
     onDismiss: () -> Unit,
@@ -122,6 +126,15 @@ internal fun RegistrationWorkChoiceDialog(
                                 enabled = canSelect,
                             )
                         }
+                        coverFiles[work.id]?.let { coverFile ->
+                            BookCover(
+                                file = coverFile,
+                                title = work.title,
+                                modifier = Modifier
+                                    .width(36.dp)
+                                    .testTag("matchingWorkCover-${work.id}"),
+                            )
+                        }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = work.title,
@@ -189,7 +202,14 @@ private fun WorkDetailRecord.holdingLabels(): List<String> =
                     }
                     "$number$unit"
                 }
-            listOf(platformLabel(platform), edition.label, ranges.ifEmpty { "보유 범위 없음" })
+            val rangeLabel = ranges.ifEmpty {
+                when (edition.unit) {
+                    EditionUnit.VOLUME -> "단행본(권) · 보유 범위 없음"
+                    EditionUnit.EPISODE -> "연재(화) · 보유 범위 없음"
+                    null -> "보유 범위 없음"
+                }
+            }
+            listOf(platformLabel(platform), edition.label, rangeLabel)
                 .filter(String::isNotBlank)
                 .joinToString(" · ")
         }

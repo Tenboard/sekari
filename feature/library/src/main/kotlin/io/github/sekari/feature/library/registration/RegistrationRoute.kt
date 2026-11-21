@@ -123,6 +123,7 @@ internal fun RegistrationContent(
     workChoice?.let { choice ->
         RegistrationWorkChoiceDialog(
             works = choice.works,
+            coverFiles = choice.coverFiles,
             saving = saving,
             canAddToExistingWork = choice.canAddToExistingWork,
             onDismiss = model::dismissWorkChoice,

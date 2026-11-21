@@ -16,7 +16,10 @@ internal fun registrationDraftFitsSavedState(values: List<String>): Boolean {
 
 internal fun RegistrationUiState.toSavedValues(): ArrayList<String> =
     arrayListOf<String>().apply {
-        addAll(listOf("1", title, author, kind.name, titleEdited.toString(), authorEdited.toString(), nextId.toString()))
+        addAll(listOf("2", title, author, kind.name))
+        add(savedFieldOrigin(titleEdited, titleSourceItemId))
+        add(savedFieldOrigin(authorEdited, authorSourceItemId))
+        add(nextId.toString())
         add((metadata is RegistrationMetadataState.Loading || metadata == RegistrationMetadataState.Cancelled).toString())
         add(items.size.toString())
         for (item in items) {
@@ -25,18 +28,24 @@ internal fun RegistrationUiState.toSavedValues(): ArrayList<String> =
         }
     }
 
+private fun savedFieldOrigin(
+    edited: Boolean,
+    sourceItemId: Long?,
+): String = if (edited || sourceItemId == null) edited.toString() else sourceItemId.toString()
+
 internal fun registrationStateFromSavedValues(values: List<String>): RegistrationUiState? {
     if (!registrationDraftFitsSavedState(values)) return null
     var index = 0
 
     fun read(): String = values[index++]
     return try {
-        require(read() == "1")
+        val version = read()
+        require(version == "1" || version == "2")
         val title = read()
         val author = read()
         val kind = RegistrationKind.valueOf(read())
-        val titleEdited = read().toBooleanStrict()
-        val authorEdited = read().toBooleanStrict()
+        val titleOrigin = read()
+        val authorOrigin = read()
         val nextId = read().toLong()
         val cancelled = read().toBooleanStrict()
         val itemCount = read().toInt().also { require(it >= 0 && it <= (values.size - index) / 5) }
@@ -54,13 +63,22 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
                 RegistrationItem(id, platform, rawLink, unit, ranges)
             }
         require(index == values.size && nextId > 0 && nextId < Long.MAX_VALUE - 2)
+
+        fun sourceItemId(origin: String): Long? {
+            if (origin == "true" || origin == "false") return null
+            require(version == "2")
+            return origin.toLong().also { id -> require(items.any { it.id == id }) }
+        }
+
         RegistrationUiState(
             title = title,
             author = author,
             kind = kind,
             items = items,
-            titleEdited = titleEdited,
-            authorEdited = authorEdited,
+            titleEdited = titleOrigin == "true",
+            authorEdited = authorOrigin == "true",
+            titleSourceItemId = sourceItemId(titleOrigin),
+            authorSourceItemId = sourceItemId(authorOrigin),
             metadata = if (cancelled) RegistrationMetadataState.Cancelled else RegistrationMetadataState.NotRequested,
             nextId = nextId,
         )

@@ -76,6 +76,8 @@ internal data class RegistrationUiState(
     val items: List<RegistrationItem> = listOf(RegistrationItem(1, ranges = listOf(RegistrationRange(2)))),
     val titleEdited: Boolean = false,
     val authorEdited: Boolean = false,
+    val titleSourceItemId: Long? = null,
+    val authorSourceItemId: Long? = null,
     val metadata: RegistrationMetadataState = RegistrationMetadataState.NotRequested,
     val showDiscardConfirmation: Boolean = false,
     val closeRequested: Boolean = false,
@@ -86,6 +88,14 @@ internal data class RegistrationUiState(
         get() = title.isNotEmpty() || author.isNotEmpty() || kind != RegistrationKind.UNKNOWN || items.any { it.hasInput }
     val validation: RegistrationValidation get() = validateRegistration(this)
 }
+
+private fun RegistrationUiState.clearAutoFilledFieldsFrom(itemId: Long): RegistrationUiState =
+    copy(
+        title = if (titleSourceItemId == itemId) "" else title,
+        titleSourceItemId = titleSourceItemId.takeUnless { it == itemId },
+        author = if (authorSourceItemId == itemId) "" else author,
+        authorSourceItemId = authorSourceItemId.takeUnless { it == itemId },
+    )
 
 internal data class RegistrationLinkInfo(
     val url: String? = null,
@@ -350,23 +360,17 @@ internal fun reduceRegistration(
                     ),
                 )
             }
+            val title = result.metadata.title?.value?.takeIf {
+                state.title.isEmpty() && !state.titleEdited && it.length <= 500
+            }
+            val author = result.metadata.authorDisplay?.value?.takeIf {
+                state.author.isEmpty() && !state.authorEdited && it.length <= MAX_SHARE_LENGTH
+            }
             return state.copy(
-                title =
-                    if (state.title.isEmpty() && !state.titleEdited) {
-                        result.metadata.title
-                            ?.value
-                            ?.takeIf { it.length <= 500 } ?: state.title
-                    } else {
-                        state.title
-                    },
-                author =
-                    if (state.author.isEmpty() && !state.authorEdited) {
-                        result.metadata.authorDisplay
-                            ?.value
-                            ?.takeIf { it.length <= MAX_SHARE_LENGTH } ?: state.author
-                    } else {
-                        state.author
-                    },
+                title = title ?: state.title,
+                titleSourceItemId = if (title != null) item.id else state.titleSourceItemId,
+                author = author ?: state.author,
+                authorSourceItemId = if (author != null) item.id else state.authorSourceItemId,
                 items =
                     state.items.map {
                         if (it.id == item.id) it.copy(platform = result.resolvedPlatform, metadataResult = result) else it
@@ -404,11 +408,11 @@ internal fun reduceRegistration(
         changeItem(itemId) { item -> item.copy(ranges = item.ranges.map { if (it.id == rangeId) transform(it) else it }) }
     return when (action) {
         is RegistrationAction.TitleChanged -> {
-            state.copy(title = action.value, titleEdited = true)
+            state.copy(title = action.value, titleEdited = true, titleSourceItemId = null)
         }
 
         is RegistrationAction.AuthorChanged -> {
-            state.copy(author = action.value, authorEdited = true)
+            state.copy(author = action.value, authorEdited = true, authorSourceItemId = null)
         }
 
         is RegistrationAction.KindChanged -> {
@@ -424,7 +428,9 @@ internal fun reduceRegistration(
         }
 
         is RegistrationAction.RemoveItem -> {
-            state.copy(items = state.items.filterNot { it.id == action.itemId }, metadata = RegistrationMetadataState.NotRequested)
+            state
+                .clearAutoFilledFieldsFrom(action.itemId)
+                .copy(items = state.items.filterNot { it.id == action.itemId }, metadata = RegistrationMetadataState.NotRequested)
         }
 
         is RegistrationAction.PlatformChanged -> {
@@ -434,9 +440,17 @@ internal fun reduceRegistration(
         }
 
         is RegistrationAction.LinkChanged -> {
-            changeItem(action.itemId) {
+            val updated = changeItem(action.itemId) {
                 it.copy(rawLink = action.value, metadataResult = null)
             }.copy(metadata = RegistrationMetadataState.NotRequested)
+            if (action.itemId != state.titleSourceItemId && action.itemId != state.authorSourceItemId) return updated
+
+            val previousLink = state.items.first { it.id == action.itemId }.rawLink
+            if (parseRegistrationLink(previousLink).url == parseRegistrationLink(action.value).url) {
+                updated
+            } else {
+                updated.clearAutoFilledFieldsFrom(action.itemId)
+            }
         }
 
         is RegistrationAction.UnitChanged -> {

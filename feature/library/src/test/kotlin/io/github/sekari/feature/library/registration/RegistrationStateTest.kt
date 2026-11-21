@@ -637,7 +637,7 @@ class RegistrationStateTest {
         val saved = succeeded.toSavedValues()
         val restored = registrationStateFromSavedValues(saved)!!
 
-        assertEquals("1", saved.first())
+        assertEquals("2", saved.first())
         assertEquals(succeeded.title, restored.title)
         assertEquals(succeeded.author, restored.author)
         assertEquals(succeeded.items.single().copy(metadataResult = null), restored.items.single())
@@ -706,6 +706,8 @@ class RegistrationStateTest {
     @Test
     fun malformedDraftsAreRejectedInsteadOfPartiallyRestoringFields() {
         val values = linkedState().toSavedValues()
+        val rangeIdAsTitleSource = values.toMutableList().apply { this[4] = "2" }
+        assertNull(registrationStateFromSavedValues(rangeIdAsTitleSource))
         assertNull(registrationStateFromSavedValues(emptyList()))
         assertNull(registrationStateFromSavedValues(values.dropLast(1)))
         assertNull(registrationStateFromSavedValues(values + "trailing"))

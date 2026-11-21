@@ -113,6 +113,7 @@ internal fun LibraryScreen(
                     AppIcon(
                         symbol = AppSymbol.ADD,
                         description = "작품 추가",
+                        tint = MaterialTheme.colorScheme.primary,
                     )
                 }
                 Box {

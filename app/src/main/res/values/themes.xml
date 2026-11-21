@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <color name="launcher_background">#133B31</color>
+    <color name="launch_window_background">#F6FAF8</color>
+    <bool name="launch_window_light_status_bar">true</bool>
+
     <style name="Theme.Sekari" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightStatusBar">@bool/launch_window_light_status_bar</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:windowBackground">#FAF8F4</item>
+        <item name="android:windowBackground">@color/launch_window_background</item>
     </style>
 </resources>

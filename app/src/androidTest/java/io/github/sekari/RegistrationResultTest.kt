@@ -8,10 +8,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.provider.MediaStore
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
@@ -192,8 +189,8 @@ class RegistrationResultTest {
         assertTrue(saved.delete())
         compose.activityRule.scenario.recreate()
         val placeholderColors = setOf(
-            lightColorScheme().surfaceContainerHigh.toArgb(),
-            darkColorScheme().surfaceContainerHigh.toArgb(),
+            Color.parseColor("#DFEEE6"),
+            Color.parseColor("#292929"),
         )
         awaitShelfCover { it in placeholderColors }
     }

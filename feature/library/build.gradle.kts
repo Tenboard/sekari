@@ -1,7 +1,16 @@
+import com.google.devtools.ksp.gradle.KspAATask
+
 plugins {
     id("sekari.android.library")
     id("sekari.android.compose")
     id("sekari.android.hilt")
+}
+
+// KSP sets its defaults during task registration. Regenerate this module's Hilt factories together.
+afterEvaluate {
+    tasks.withType<KspAATask>().configureEach {
+        kspConfig.incremental.set(false)
+    }
 }
 
 android {

@@ -12,7 +12,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -53,7 +52,7 @@ class LibraryScreenTest {
         compose.onNodeWithContentDescription("서재 검색").performClick()
         searchInput().performTextInput("별")
 
-        compose.onNodeWithContentDescription("별을 따라 걷는 밤", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("별을 따라 걷는 밤", substring = true).assertIsDisplayed().assertHasNoClickAction()
         compose.onNodeWithContentDescription("책장 속 작은 모험", substring = true).assertDoesNotExist()
         compose.onNodeWithContentDescription("작품 추가").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, additions) }
@@ -139,17 +138,30 @@ class LibraryScreenTest {
             .onNodeWithTag("edition-${volume.id}")
             .assert(hasContentDescription("${work.title}, 만화, 단행본"))
             .assertIsDisplayed()
-            .assertHasClickAction()
+            .assertHasNoClickAction()
         compose
             .onNodeWithTag("edition-${episode.id}")
             .assert(hasContentDescription("${work.title}, 만화, 연재"))
             .assertIsDisplayed()
-            .assertHasClickAction()
+            .assertHasNoClickAction()
         compose
             .onNodeWithTag("book-${titleOnly.id}")
             .assert(hasContentDescription("${titleOnly.title}, 만화"))
             .assertIsDisplayed()
             .assertHasNoClickAction()
+    }
+
+    @Test
+    fun editionsWithoutAUnitKeepTheirSavedLabelOrUseTheUnspecifiedLabel() {
+        val work = entries.first().work
+        val named = Edition(id = 10, workId = work.id, label = "소장판")
+        val unnamed = Edition(id = 11, workId = work.id)
+        compose.setContent {
+            TestLibrary(items = listOf(LibraryItem(work, named), LibraryItem(work, unnamed)))
+        }
+
+        compose.onNodeWithTag("edition-${named.id}").assert(hasContentDescription("${work.title}, 만화, 소장판"))
+        compose.onNodeWithTag("edition-${unnamed.id}").assert(hasContentDescription("${work.title}, 만화, 판본 미지정"))
     }
 
     @Test
@@ -202,7 +214,7 @@ class LibraryScreenTest {
                 error = null,
                 padding = PaddingValues(),
                 onSearch = { query = it },
-                onEntry = {},
+                savedCoverFile = { null },
                 onAdd = onAdd,
             )
         }

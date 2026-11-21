@@ -21,7 +21,6 @@ import io.github.sekari.ui.MoreScreen
 @Composable
 internal fun SekariNavHost(
     snackbar: SnackbarHostState,
-    openUrl: (String) -> Unit,
     onMessage: (String) -> Unit,
 ) {
     val activityOwner = checkNotNull(LocalViewModelStoreOwner.current)
@@ -56,7 +55,6 @@ internal fun SekariNavHost(
                         SekariDestination.Library -> {
                             LibraryRoute(
                                 padding = padding,
-                                openUrl = openUrl,
                                 onAdd = onAdd,
                             )
                         }

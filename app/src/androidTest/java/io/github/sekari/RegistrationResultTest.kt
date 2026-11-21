@@ -8,11 +8,16 @@ import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.provider.MediaStore
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -52,6 +57,16 @@ class RegistrationResultTest {
     private val databaseFile get() = context.getDatabasePath("sekari.db")
 
     @Test
+    fun aWorkWithOnlyATitleAndCoverAppearsInTheShelf() {
+        compose.onNodeWithTag("addBook").performClick()
+        compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+        pickCover(Color.RED)
+        compose.onNodeWithTag("registerBook").performScrollTo().performClick()
+
+        awaitShelfCover { pixel -> Color.red(pixel) > 240 && Color.green(pixel) < 10 && Color.blue(pixel) < 10 }
+    }
+
+    @Test
     fun missingPreviewKeepsTheFormAndPickingAnotherCoverReturnsToLibrary() {
         val author = "직접 입력한 작가"
         val link = "https://ridibooks.com/books/1019109406"
@@ -89,11 +104,31 @@ class RegistrationResultTest {
         assertSnackbar("새 작품을 등록했어요.")
         compose.onNodeWithTag("tab-LIBRARY").assertIsDisplayed()
         compose.onNodeWithTag("registrationForm").assertDoesNotExist()
-        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(title, substring = true).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithContentDescription(title, substring = true).assertIsDisplayed()
-        SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
-            val saved = requireNotNull(CoverStorage(context).savedFileFor(savedCovers(db).single()))
-            assertArrayEquals(replacement, saved.readBytes())
+        val saved = SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            requireNotNull(CoverStorage(context).savedFileFor(savedCovers(db).single()))
+        }
+        assertArrayEquals(replacement, saved.readBytes())
+
+        val blueCover = { pixel: Int -> Color.blue(pixel) > 240 && Color.red(pixel) < 10 && Color.green(pixel) < 10 }
+        awaitShelfCover(blueCover)
+        compose.activityRule.scenario.recreate()
+        awaitShelfCover(blueCover)
+
+        assertTrue(saved.delete())
+        compose.activityRule.scenario.recreate()
+        val placeholderColors = setOf(
+            lightColorScheme().surfaceContainerHigh.toArgb(),
+            darkColorScheme().surfaceContainerHigh.toArgb(),
+        )
+        awaitShelfCover { it in placeholderColors }
+    }
+
+    private fun awaitShelfCover(matches: (Int) -> Boolean) {
+        compose.waitUntil(5_000) {
+            val cards = compose.onAllNodesWithContentDescription(title, substring = true).fetchSemanticsNodes()
+            if (cards.isEmpty()) return@waitUntil false
+            val card = compose.onNodeWithContentDescription(title, substring = true).captureToImage().asAndroidBitmap()
+            matches(card.getPixel(card.width / 4, card.height / 5))
         }
     }
 

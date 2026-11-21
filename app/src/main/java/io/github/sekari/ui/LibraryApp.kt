@@ -40,7 +40,6 @@ internal enum class HomeTab(
 @Composable
 fun LibraryApp(
     appModel: AppViewModel,
-    openUrl: (String) -> Unit,
     onTheme: @Composable (Boolean) -> Unit,
 ) {
     val mode by appModel.theme.collectAsStateWithLifecycle()
@@ -62,7 +61,6 @@ fun LibraryApp(
     SekariTheme(darkTheme = dark) {
         SekariNavHost(
             snackbar = snackbar,
-            openUrl = openUrl,
             onMessage = appModel::notify,
         )
     }

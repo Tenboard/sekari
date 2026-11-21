@@ -29,12 +29,13 @@ import io.github.sekari.ui.icon.AppSymbol
 fun screenPadding(
     padding: PaddingValues,
     bottom: Int = 24,
+    horizontal: Int = 16,
 ): PaddingValues {
     val direction = LocalLayoutDirection.current
     return PaddingValues(
-        padding.calculateStartPadding(direction) + 16.dp,
+        padding.calculateStartPadding(direction) + horizontal.dp,
         padding.calculateTopPadding() + 12.dp,
-        padding.calculateEndPadding(direction) + 16.dp,
+        padding.calculateEndPadding(direction) + horizontal.dp,
         padding.calculateBottomPadding() + bottom.dp,
     )
 }

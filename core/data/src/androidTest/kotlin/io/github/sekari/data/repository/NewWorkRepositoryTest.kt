@@ -86,9 +86,10 @@ class NewWorkRepositoryTest {
 
             val entries = repository.entries.first()
             assertEquals(3, entries.size)
-            assertEquals(listOf(Work(id, "사용자가 정한 제목", "UNKNOWN", "작가 표시")), entries.map { it.work }.distinct())
+            val work = Work(id, "사용자가 정한 제목", "UNKNOWN", "작가 표시")
+            assertEquals(listOf(work), entries.map { it.work }.distinct())
             val workWithEditions = repository.works.first().single()
-            assertEquals(id, workWithEditions.work.id)
+            assertEquals(work, workWithEditions.work)
             assertEquals(entries.map { it.edition }.toSet(), workWithEditions.editions.toSet())
             val editions = entries.associateBy { it.edition.unit }
             val volumes = editions.getValue(EditionUnit.VOLUME).links
@@ -186,14 +187,14 @@ class NewWorkRepositoryTest {
 
             assertNotEquals(first, second)
             assertEquals(listOf(first, second), savedWorkIds())
-            database.openHelper.readableDatabase.query("SELECT coverFileName FROM works ORDER BY id").use { rows ->
-                assertTrue(rows.moveToNext())
-                assertEquals(coverFileName, rows.getString(0))
-                assertTrue(rows.moveToNext())
-                assertTrue(rows.isNull(0))
-            }
             val works = repository.works.first()
-            assertEquals(listOf(second, first), works.map { it.work.id })
+            assertEquals(
+                listOf(
+                    Work(second, request.title, request.kind),
+                    Work(first, request.title, request.kind, coverFileName = coverFileName),
+                ),
+                works.map { it.work },
+            )
             assertTrue(works.all { it.editions.isEmpty() })
             assertTrue(repository.entries.first().isEmpty())
         }

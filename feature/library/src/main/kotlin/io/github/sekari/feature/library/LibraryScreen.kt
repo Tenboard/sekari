@@ -2,7 +2,6 @@ package io.github.sekari.feature.library
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,6 +58,7 @@ import io.github.sekari.ui.component.screenPadding
 import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
 import io.github.sekari.ui.theme.SekariTheme
+import java.io.File
 
 internal fun kindLabel(kind: String) =
     when (kind) {
@@ -76,8 +76,8 @@ internal fun LibraryScreen(
     loading: Boolean,
     error: String?,
     padding: PaddingValues,
+    savedCoverFile: (String) -> File?,
     onSearch: (String) -> Unit,
-    onEntry: (Long) -> Unit,
     onAdd: () -> Unit,
 ) {
     var searching by rememberSaveable { mutableStateOf(search.isNotEmpty()) }
@@ -91,7 +91,10 @@ internal fun LibraryScreen(
         onBack = closeSearch,
     )
     Scaffold(
-        modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(padding)
+            .consumeWindowInsets(padding),
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             SearchableTopAppBar(
@@ -138,8 +141,8 @@ internal fun LibraryScreen(
             loading = loading,
             error = error,
             padding = contentPadding,
+            savedCoverFile = savedCoverFile,
             onSearch = onSearch,
-            onEntry = onEntry,
             onAdd = onAdd,
         )
     }
@@ -152,8 +155,8 @@ private fun LibraryGrid(
     loading: Boolean,
     error: String?,
     padding: PaddingValues,
+    savedCoverFile: (String) -> File?,
     onSearch: (String) -> Unit,
-    onEntry: (Long) -> Unit,
     onAdd: () -> Unit,
 ) {
     val visible = remember(
@@ -165,13 +168,15 @@ private fun LibraryGrid(
         columns = GridCells.Adaptive(if (fontScale > 1.5f) 160.dp else 128.dp),
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                MaterialTheme.colorScheme.background,
-            ).consumeWindowInsets(padding)
+            .background(color = MaterialTheme.colorScheme.background)
+            .consumeWindowInsets(padding)
             .testTag("libraryGrid"),
-        contentPadding = screenPadding(padding = padding),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        contentPadding = screenPadding(
+            padding = padding,
+            horizontal = 8,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Row(
@@ -233,13 +238,9 @@ private fun LibraryGrid(
                         EditionUnit.EPISODE -> "연재"
                         null -> null
                     }
-                    val openEdition = item.edition?.let { edition ->
-                        Modifier.clickable(onClickLabel = "작품 정보 보기") { onEntry(edition.id) }
-                    } ?: Modifier
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .then(openEdition)
                             .semantics(mergeDescendants = true) {
                                 val editionDescription = unitLabel ?: item.edition?.label?.ifBlank { "판본 미지정" }
                                 contentDescription = listOfNotNull(work.title, kind, editionDescription).joinToString(", ")
@@ -247,14 +248,14 @@ private fun LibraryGrid(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         BookCover(
-                            file = null,
+                            file = work.coverFileName?.let(savedCoverFile),
                             title = work.title,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Text(
                             text = work.title,
                             style = MaterialTheme.typography.titleSmall,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.clearAndSetSemantics {},
                         )
@@ -319,9 +320,9 @@ private fun LibraryScreenPreview() {
                 loading = false,
                 error = null,
                 padding = PaddingValues(),
+                savedCoverFile = { null },
                 onSearch = {
                 },
-                onEntry = {},
                 onAdd = {},
             )
         }

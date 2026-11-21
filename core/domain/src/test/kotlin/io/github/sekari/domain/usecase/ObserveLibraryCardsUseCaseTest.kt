@@ -2,15 +2,10 @@ package io.github.sekari.domain.usecase
 
 import io.github.sekari.data.Edition
 import io.github.sekari.data.EditionUnit
-import io.github.sekari.data.LibraryEntry
 import io.github.sekari.data.Work
 import io.github.sekari.data.WorkWithEditions
-import io.github.sekari.data.model.NewWorkRequest
-import io.github.sekari.data.model.SaveRequest
-import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.domain.model.LibraryCardSummary
 import io.github.sekari.domain.model.LibraryEditionUnit
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -29,8 +24,10 @@ class ObserveLibraryCardsUseCaseTest {
                 Edition(id = 12, workId = comic.id, unit = EditionUnit.EPISODE),
                 Edition(id = 8, workId = comic.id, unit = EditionUnit.VOLUME),
             )
-            val works = listOf(WorkWithEditions(novel, emptyList()), WorkWithEditions(comic, editions))
-            val repository = ReadOnlyRepository(flowOf(emptyList(), works))
+            val storedWorks = listOf(WorkWithEditions(novel, emptyList()), WorkWithEditions(comic, editions))
+            val repository = object : ReadOnlyLibraryRepository() {
+                override val works = flowOf(emptyList(), storedWorks)
+            }
 
             val emissions = ObserveLibraryCardsUseCase(repository)().toList()
 
@@ -47,15 +44,6 @@ class ObserveLibraryCardsUseCaseTest {
             val episode = volume.copy(editionId = 12, editionUnit = LibraryEditionUnit.EPISODE)
             val legacyEdition = volume.copy(editionId = 15, editionUnit = null, editionLabel = "소장판")
             assertEquals(listOf(emptyList(), listOf(noEdition, volume, episode, legacyEdition)), emissions)
+            assertEquals(listOf(null, "단행본", "연재", null), emissions.last().map(LibraryCardSummary::unitLabel))
         }
-
-    private class ReadOnlyRepository(
-        override val works: Flow<List<WorkWithEditions>>,
-    ) : LibraryRepository {
-        override val entries: Flow<List<LibraryEntry>> get() = error("Unexpected edition query")
-
-        override suspend fun saveNewWork(request: NewWorkRequest): Nothing = error("Unexpected write")
-
-        override suspend fun save(request: SaveRequest): Nothing = error("Unexpected write")
-    }
 }

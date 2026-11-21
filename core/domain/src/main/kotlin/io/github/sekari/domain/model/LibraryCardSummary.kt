@@ -8,6 +8,13 @@ data class LibraryCardSummary(
     val editionId: Long? = null,
     val editionUnit: LibraryEditionUnit? = null,
     val editionLabel: String? = null,
-)
+) {
+    val unitLabel: String? get() = editionUnit?.label
+}
 
-enum class LibraryEditionUnit { VOLUME, EPISODE }
+enum class LibraryEditionUnit(
+    val label: String,
+) {
+    VOLUME("단행본"),
+    EPISODE("연재"),
+}

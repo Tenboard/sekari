@@ -24,17 +24,19 @@ class ObserveLibraryCardsUseCase @Inject constructor(
         }
 }
 
-private fun Work.toCardSummary(edition: Edition?): LibraryCardSummary =
+internal fun Work.toCardSummary(edition: Edition? = null): LibraryCardSummary =
     LibraryCardSummary(
         workId = id,
         title = title,
         kind = kind,
         coverFileName = coverFileName,
         editionId = edition?.id,
-        editionUnit = when (edition?.unit) {
-            EditionUnit.VOLUME -> LibraryEditionUnit.VOLUME
-            EditionUnit.EPISODE -> LibraryEditionUnit.EPISODE
-            null -> null
-        },
+        editionUnit = edition?.unit?.toLibraryUnit(),
         editionLabel = edition?.label,
     )
+
+internal fun EditionUnit.toLibraryUnit(): LibraryEditionUnit =
+    when (this) {
+        EditionUnit.VOLUME -> LibraryEditionUnit.VOLUME
+        EditionUnit.EPISODE -> LibraryEditionUnit.EPISODE
+    }

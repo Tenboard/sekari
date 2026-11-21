@@ -1,0 +1,140 @@
+package io.github.sekari.data.repository
+
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.sekari.data.Edition
+import io.github.sekari.data.EditionDetailRecord
+import io.github.sekari.data.EditionUnit
+import io.github.sekari.data.HoldingRange
+import io.github.sekari.data.LibraryDatabase
+import io.github.sekari.data.PlatformLink
+import io.github.sekari.data.PlatformLinkWithRanges
+import io.github.sekari.data.Work
+import io.github.sekari.data.WorkDetailRecord
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class WorkDetailRepositoryTest {
+    private val database = Room
+        .inMemoryDatabaseBuilder(InstrumentationRegistry.getInstrumentation().targetContext, LibraryDatabase::class.java)
+        .build()
+    private val dao = database.dao()
+    private val repository = LibraryRepositoryImpl(database)
+
+    @After
+    fun closeDatabase() {
+        database.close()
+    }
+
+    @Test
+    fun returnsAllEditionsOfOneWorkAndKeepsEachLinksRangesTogether() =
+        runBlocking {
+            val work = Work(id = 1, title = "같은 제목", kind = "COMIC", authorDisplay = "작가", coverFileName = "cover.png")
+            dao.insertWork(work)
+            val otherWorkId = dao.insertWork(work.copy(id = 0, kind = "LIGHT_NOVEL"))
+            val volume = Edition(id = 1, workId = work.id, unit = EditionUnit.VOLUME)
+            dao.insertEdition(volume)
+            val episode = Edition(id = 2, workId = work.id, unit = EditionUnit.EPISODE)
+            dao.insertEdition(episode)
+            val revisedVolume = volume.copy(id = 3, label = "개정판")
+            dao.insertEdition(revisedVolume)
+            val otherEditionId = dao.insertEdition(Edition(workId = otherWorkId, label = "소장판"))
+            val ridi = PlatformLink(
+                id = 1,
+                editionId = volume.id,
+                platform = "RIDI",
+                url = "https://link.ridi.com/book?from=share",
+                finalUrl = "https://ridibooks.com/books/42",
+            )
+            val series = PlatformLink(id = 2, editionId = volume.id, platform = "NAVER_SERIES")
+            val linkOnly = ridi.copy(id = 3, url = "https://ridibooks.com/books/43", finalUrl = null)
+            for (link in listOf(ridi, series, linkOnly)) {
+                dao.insertLink(link)
+            }
+            val episodeLink = ridi.copy(id = 4, editionId = episode.id)
+            dao.insertLink(episodeLink)
+            dao.insertLink(series.copy(id = 0, editionId = otherEditionId))
+            val ridiRanges = listOf(HoldingRange(1, ridi.id, 7, 10), HoldingRange(2, ridi.id, 1, 3))
+            val seriesRanges = listOf(HoldingRange(3, series.id, 1, 3))
+            val episodeRanges = listOf(HoldingRange(4, episodeLink.id, 1, 30))
+            for (range in ridiRanges + seriesRanges + episodeRanges) {
+                dao.insertHoldingRange(range)
+            }
+
+            val detail = requireNotNull(repository.observeWorkDetail(work.id).first())
+            assertEquals(work, detail.work)
+            val byEdition = detail.editions.associate { (edition, holdings) ->
+                edition to holdings.map { it.copy(ranges = it.ranges.sortedBy(HoldingRange::id)) }.toSet()
+            }
+            assertEquals(
+                mapOf(
+                    volume to setOf(
+                        PlatformLinkWithRanges(ridi.id, ridi.platform, ridi.url, ridi.finalUrl, ridiRanges),
+                        PlatformLinkWithRanges(series.id, series.platform, null, null, seriesRanges),
+                        PlatformLinkWithRanges(linkOnly.id, linkOnly.platform, linkOnly.url, null, emptyList()),
+                    ),
+                    episode to setOf(PlatformLinkWithRanges(episodeLink.id, ridi.platform, ridi.url, ridi.finalUrl, episodeRanges)),
+                    revisedVolume to emptySet(),
+                ),
+                byEdition,
+            )
+        }
+
+    @Test
+    fun returnsAnEmptyListForAWorkWithNoEditionsAndNullForAMissingWork() =
+        runBlocking {
+            val work = Work(id = 3, title = "제목만 등록", kind = "UNKNOWN")
+            dao.insertWork(work)
+            val titleOnly = WorkDetailRecord(work, emptyList())
+            val details = repository.observeWorkDetail(work.id)
+            assertEquals(titleOnly, details.first())
+
+            val legacy = Edition(id = 5, workId = work.id, label = "소장판")
+            dao.insertEdition(legacy)
+            assertEquals(WorkDetailRecord(work, listOf(EditionDetailRecord(legacy, emptyList()))), details.first())
+
+            database.openHelper.writableDatabase.execSQL("DELETE FROM editions WHERE id = ?", arrayOf(legacy.id))
+            assertEquals(titleOnly, details.first())
+            database.openHelper.writableDatabase.execSQL("DELETE FROM works WHERE id = ?", arrayOf(work.id))
+            assertNull(details.first())
+        }
+
+    @Test
+    fun insertingAHoldingRangeUpdatesOnlyItsEditionInTheObservedWork() =
+        runBlocking {
+            val workId = dao.insertWork(Work(title = "갱신", kind = "COMIC"))
+            val editionId = dao.insertEdition(Edition(workId = workId, unit = EditionUnit.VOLUME))
+            val linkId = dao.insertLink(PlatformLink(editionId = editionId, platform = "RIDI", url = "https://ridibooks.com/books/42"))
+            val episodeId = dao.insertEdition(Edition(workId = workId, unit = EditionUnit.EPISODE))
+            val episodeLinkId = dao.insertLink(PlatformLink(editionId = episodeId, platform = "RIDI"))
+            val episodeRange = HoldingRange(id = 1, platformLinkId = episodeLinkId, startNumber = 1, endNumber = 10)
+            dao.insertHoldingRange(episodeRange)
+            val newRange = HoldingRange(id = 2, platformLinkId = linkId, startNumber = 1, endNumber = 3)
+
+            val emissions = withTimeout(10_000) {
+                repository
+                    .observeWorkDetail(workId)
+                    .map { detail ->
+                        requireNotNull(detail).editions.associate { it.edition.id to it.holdings.single().ranges }
+                    }.distinctUntilChanged()
+                    .onEach { if (it.getValue(editionId).isEmpty()) dao.insertHoldingRange(newRange) }
+                    .take(2)
+                    .toList()
+            }
+            val before = mapOf(editionId to emptyList(), episodeId to listOf(episodeRange))
+            assertEquals(listOf(before, before + (editionId to listOf(newRange))), emissions)
+        }
+}

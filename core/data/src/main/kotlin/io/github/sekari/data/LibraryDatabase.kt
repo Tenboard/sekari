@@ -110,11 +110,35 @@ data class WorkWithEditions(
     @Relation(parentColumn = "id", entityColumn = "workId") val editions: List<Edition>,
 )
 
+data class WorkDetailRecord(
+    @Embedded val work: Work,
+    @Relation(parentColumn = "id", entityColumn = "workId", entity = Edition::class)
+    val editions: List<EditionDetailRecord>,
+)
+
+data class EditionDetailRecord(
+    @Embedded val edition: Edition,
+    @Relation(parentColumn = "id", entityColumn = "editionId", entity = PlatformLink::class)
+    val holdings: List<PlatformLinkWithRanges>,
+)
+
+data class PlatformLinkWithRanges(
+    val id: Long,
+    val platform: String,
+    val url: String?,
+    val finalUrl: String?,
+    @Relation(parentColumn = "id", entityColumn = "platformLinkId") val ranges: List<HoldingRange>,
+)
+
 @Dao
 interface LibraryDao {
     @Transaction
     @Query("SELECT * FROM works ORDER BY id DESC")
     fun observeWorks(): Flow<List<WorkWithEditions>>
+
+    @Transaction
+    @Query("SELECT * FROM works WHERE id = :workId")
+    fun observeWorkDetail(workId: Long): Flow<WorkDetailRecord?>
 
     @Transaction
     @Query("SELECT * FROM editions ORDER BY id DESC")

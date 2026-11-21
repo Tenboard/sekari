@@ -9,6 +9,7 @@ import io.github.sekari.data.LibraryDatabase
 import io.github.sekari.data.LibraryEntry
 import io.github.sekari.data.PlatformLink
 import io.github.sekari.data.Work
+import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.data.WorkWithEditions
 import io.github.sekari.data.metadata.MetadataUrlPolicy
 import io.github.sekari.data.model.NewWorkItem
@@ -30,6 +31,8 @@ internal class LibraryRepositoryImpl @Inject constructor(
     private val dao = database.dao()
     override val works: Flow<List<WorkWithEditions>> = dao.observeWorks()
     override val entries: Flow<List<LibraryEntry>> = dao.observeEntries()
+
+    override fun observeWorkDetail(workId: Long): Flow<WorkDetailRecord?> = dao.observeWorkDetail(workId)
 
     override suspend fun saveNewWork(request: NewWorkRequest): Long =
         database.withTransaction {

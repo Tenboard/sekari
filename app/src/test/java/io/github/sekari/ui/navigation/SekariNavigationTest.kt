@@ -39,6 +39,18 @@ class SekariNavigationTest {
     }
 
     @Test
+    fun openingAWorkPushesItsIdOnceAndBackReturnsToTheLibrary() {
+        val stack = mutableListOf<NavKey>(SekariDestination.Library)
+        stack.openWork(5)
+        stack.openWork(9)
+        assertEquals(listOf(SekariDestination.Library, SekariDestination.Detail(5)), stack)
+        stack.goBack()
+        assertEquals(listOf(SekariDestination.Library), stack)
+        stack.openWork(9)
+        assertEquals(SekariDestination.Detail(9), stack.last())
+    }
+
+    @Test
     fun reopeningRegistrationUsesANewEntryEvenWhileThePreviousOneIsExiting() {
         val stack = mutableListOf<NavKey>(SekariDestination.Library)
         stack.openRegistration()
@@ -56,6 +68,7 @@ class SekariNavigationTest {
         stack.selectTab(SekariDestination.History)
         stack.openSettings()
         stack.openRegistration()
+        stack.openWork(5)
         assertEquals(listOf(SekariDestination.Library, SekariDestination.History), stack)
     }
 }

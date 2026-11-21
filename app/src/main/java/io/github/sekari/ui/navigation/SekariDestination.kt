@@ -18,6 +18,11 @@ internal sealed interface SekariDestination : NavKey {
     data object Settings : SekariDestination
 
     @Serializable
+    data class Detail(
+        val workId: Long,
+    ) : SekariDestination
+
+    @Serializable
     data class Registration(
         val id: String,
     ) : SekariDestination
@@ -33,6 +38,10 @@ internal fun MutableList<NavKey>.selectTab(destination: SekariDestination) {
 
 internal fun MutableList<NavKey>.openSettings() {
     if (lastOrNull() == SekariDestination.More) add(SekariDestination.Settings)
+}
+
+internal fun MutableList<NavKey>.openWork(workId: Long) {
+    if (lastOrNull() == SekariDestination.Library) add(SekariDestination.Detail(workId))
 }
 
 internal fun MutableList<NavKey>.goBack() {

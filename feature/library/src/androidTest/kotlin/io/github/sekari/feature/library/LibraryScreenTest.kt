@@ -12,7 +12,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
@@ -60,7 +60,7 @@ class LibraryScreenTest {
         compose.onNodeWithContentDescription("서재 검색").performClick()
         searchInput().performTextInput("별")
 
-        compose.onNodeWithContentDescription("별을 따라 걷는 밤", substring = true).assertIsDisplayed().assertHasNoClickAction()
+        compose.onNodeWithContentDescription("별을 따라 걷는 밤", substring = true).assertIsDisplayed().assertHasClickAction()
         compose.onNodeWithContentDescription("책장 속 작은 모험", substring = true).assertDoesNotExist()
         compose.onNodeWithContentDescription("작품 추가").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, additions) }
@@ -135,7 +135,13 @@ class LibraryScreenTest {
                 val withEditionsId = library.repository.saveNewWork(request.copy(items = listOf(volume, episode)))
                 val titleOnlyId = library.repository.saveNewWork(request)
                 val items = ObserveLibraryCardsUseCase(library.repository)().first()
-                compose.setContent { TestLibrary(items = items) }
+                val opened = mutableListOf<Long>()
+                compose.setContent {
+                    TestLibrary(
+                        items = items,
+                        onOpenWork = { opened.add(it) },
+                    )
+                }
 
                 val description = "${request.title}, 만화"
                 compose.onNodeWithText("2").assertIsDisplayed()
@@ -145,8 +151,9 @@ class LibraryScreenTest {
                         .onNodeWithTag("book-$workId")
                         .assert(hasContentDescription(description))
                         .assertIsDisplayed()
-                        .assertHasNoClickAction()
+                        .performClick()
                 }
+                compose.runOnIdle { assertEquals(listOf(withEditionsId, titleOnlyId), opened) }
             }
         }
 
@@ -191,6 +198,7 @@ class LibraryScreenTest {
     private fun TestLibrary(
         items: List<LibraryCardSummary> = cards,
         onAdd: () -> Unit = {},
+        onOpenWork: (Long) -> Unit = {},
     ) {
         var query by rememberSaveable { mutableStateOf("") }
         SekariTheme(darkTheme = false) {
@@ -203,6 +211,7 @@ class LibraryScreenTest {
                 onSearch = { query = it },
                 savedCoverFile = { null },
                 onAdd = onAdd,
+                onOpenWork = onOpenWork,
             )
         }
     }

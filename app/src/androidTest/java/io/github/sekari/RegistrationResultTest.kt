@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -30,6 +31,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -55,6 +57,79 @@ class RegistrationResultTest {
     private val title = "등록 검증 ${UUID.randomUUID()}"
     private val draftFiles = mutableListOf<File>()
     private val databaseFile get() = context.getDatabasePath("sekari.db")
+
+    @Test
+    fun aWorkWithBothEditionTypesOpensFromOneCardAndReturnsToTheShelf() {
+        val volumeUrl = "https://ridibooks.com/books/1019109406"
+        val episodeUrl = "https://series.naver.com/comic/detail.series?productNo=1234"
+        compose.onNodeWithTag("addBook").performClick()
+        compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+        enterHolding(1, 2, "RIDI", "volume", volumeUrl, "3")
+        compose.onNodeWithTag("addPlatform").performScrollTo().performClick()
+        enterHolding(3, 4, "NAVER_SERIES", "episode", episodeUrl, "12")
+        compose.onNodeWithTag("registerBook").performScrollTo().performClick()
+
+        val cards = compose.onAllNodesWithContentDescription(title, substring = true)
+        compose.waitUntil(5_000) { cards.fetchSemanticsNodes().isNotEmpty() }
+        cards.assertCountEquals(1)
+        val card = compose.onNodeWithContentDescription(title, substring = true)
+        val entering = detailHeaderMotion { card.performClick() }
+        assertTrue("상세가 오른쪽에서 들어와야 합니다. Δx=$entering", entering < 0f)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("리디").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("1~3권").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(volumeUrl).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(episodeUrl).assertDoesNotExist()
+        compose.onNodeWithText("1~12화").assertDoesNotExist()
+
+        compose.onNodeWithText("연재").performScrollTo().performClick()
+        compose.onNodeWithText("총 12화 보유").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("네이버 시리즈").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("1~12화").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(episodeUrl).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(volumeUrl).assertDoesNotExist()
+        compose.onNodeWithText("1~3권").assertDoesNotExist()
+        compose.onNodeWithText("단행본").performScrollTo().performClick()
+        compose.onNodeWithText(volumeUrl).performScrollTo().assertIsDisplayed()
+
+        val exiting = detailHeaderMotion { compose.onNodeWithContentDescription("뒤로 가기").performClick() }
+        assertTrue("상세가 오른쪽으로 빠져야 합니다. Δx=$exiting", exiting > 0f)
+        card.assertIsDisplayed().performClick()
+        compose.onNodeWithText("작품 정보").assertIsDisplayed()
+        pressBack()
+        card.assertIsDisplayed()
+        compose.onNodeWithText("작품 정보").assertDoesNotExist()
+    }
+
+    private fun detailHeaderMotion(navigate: () -> Unit): Float {
+        val header = compose.onNodeWithText("작품 정보")
+        compose.mainClock.autoAdvance = false
+        try {
+            navigate()
+            compose.mainClock.advanceTimeBy(80)
+            val firstX = header.fetchSemanticsNode().positionInRoot.x
+            compose.mainClock.advanceTimeBy(80)
+            return header.fetchSemanticsNode().positionInRoot.x - firstX
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    private fun enterHolding(
+        itemId: Int,
+        rangeId: Int,
+        platform: String,
+        unit: String,
+        url: String,
+        end: String,
+    ) {
+        compose.onNodeWithTag("platform-$itemId").performScrollTo().performClick()
+        compose.onNodeWithTag("platform-$itemId-$platform").performClick()
+        compose.onNodeWithTag("link-$itemId").performScrollTo().performTextReplacement(url)
+        compose.onNodeWithTag("unit-$unit-$itemId").performScrollTo().performClick()
+        compose.onNodeWithTag("range-start-$rangeId").performScrollTo().performTextReplacement("1")
+        compose.onNodeWithTag("range-end-$rangeId").performScrollTo().performTextReplacement(end)
+    }
 
     @Test
     fun aWorkWithOnlyATitleAndCoverAppearsInTheShelf() {
@@ -105,7 +180,7 @@ class RegistrationResultTest {
         compose.onNodeWithTag("tab-LIBRARY").assertIsDisplayed()
         compose.onNodeWithTag("registrationForm").assertDoesNotExist()
         val saved = SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
-            requireNotNull(CoverStorage(context).savedFileFor(savedCovers(db).single()))
+            requireNotNull(savedCovers(db).single()?.let(CoverStorage(context)::savedFileFor))
         }
         assertArrayEquals(replacement, saved.readBytes())
 
@@ -179,7 +254,7 @@ class RegistrationResultTest {
         }
     }
 
-    private fun savedCovers(db: SQLiteDatabase): List<String> =
+    private fun savedCovers(db: SQLiteDatabase): List<String?> =
         db.rawQuery("SELECT coverFileName FROM works WHERE title = ?", arrayOf(title)).use { rows ->
             buildList { while (rows.moveToNext()) add(rows.getString(0)) }
         }
@@ -191,9 +266,11 @@ class RegistrationResultTest {
         val coverNames = SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
             db.beginTransaction()
             try {
-                val names = savedCovers(db)
+                val names = savedCovers(db).filterNotNull()
                 val work = "SELECT id FROM works WHERE title = ?"
                 val edition = "SELECT id FROM editions WHERE workId IN ($work)"
+                val link = "SELECT id FROM platform_links WHERE editionId IN ($edition)"
+                db.delete("holding_ranges", "platformLinkId IN ($link)", arrayOf(title))
                 db.delete("platform_links", "editionId IN ($edition)", arrayOf(title))
                 db.delete("editions", "workId IN ($work)", arrayOf(title))
                 db.delete("works", "title = ?", arrayOf(title))

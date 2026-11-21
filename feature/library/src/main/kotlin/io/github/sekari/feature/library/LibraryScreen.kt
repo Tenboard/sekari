@@ -2,6 +2,7 @@ package io.github.sekari.feature.library
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -77,6 +79,7 @@ internal fun LibraryScreen(
     savedCoverFile: (String) -> File?,
     onSearch: (String) -> Unit,
     onAdd: () -> Unit,
+    onOpenWork: (Long) -> Unit,
 ) {
     var searching by rememberSaveable { mutableStateOf(search.isNotEmpty()) }
     var menuExpanded by remember { mutableStateOf(false) }
@@ -142,6 +145,7 @@ internal fun LibraryScreen(
             savedCoverFile = savedCoverFile,
             onSearch = onSearch,
             onAdd = onAdd,
+            onOpenWork = onOpenWork,
         )
     }
 }
@@ -156,6 +160,7 @@ private fun LibraryGrid(
     savedCoverFile: (String) -> File?,
     onSearch: (String) -> Unit,
     onAdd: () -> Unit,
+    onOpenWork: (Long) -> Unit,
 ) {
     val visible = remember(
         key1 = libraryItems,
@@ -233,7 +238,8 @@ private fun LibraryGrid(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .semantics(mergeDescendants = true) {
+                            .clickable(role = Role.Button, onClickLabel = "작품 정보 열기") { onOpenWork(card.workId) }
+                            .semantics {
                                 contentDescription = "${card.title}, $kind"
                             }.testTag("book-${card.workId}"),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -297,6 +303,7 @@ private fun LibraryScreenPreview() {
                 onSearch = {
                 },
                 onAdd = {},
+                onOpenWork = {},
             )
         }
     }

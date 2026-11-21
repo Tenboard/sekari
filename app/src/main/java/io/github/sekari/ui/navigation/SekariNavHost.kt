@@ -2,21 +2,36 @@ package io.github.sekari.ui.navigation
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.runtime.metadata
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import io.github.sekari.feature.library.LibraryRoute
+import io.github.sekari.feature.library.detail.DetailRoute
 import io.github.sekari.feature.library.registration.RegistrationRoute
 import io.github.sekari.feature.settings.SettingsRoute
 import io.github.sekari.ui.HistoryScreen
 import io.github.sekari.ui.LibraryShell
 import io.github.sekari.ui.MoreScreen
+
+private val detailTransitions = metadata {
+    put(NavDisplay.TransitionKey) {
+        slideInHorizontally(animationSpec = tween()) { it } togetherWith ExitTransition.KeepUntilTransitionsFinished
+    }
+    put(NavDisplay.PopTransitionKey) { detailPopTransition() }
+    put(NavDisplay.PredictivePopTransitionKey) { detailPopTransition() }
+}
+
+private fun detailPopTransition() = EnterTransition.None togetherWith slideOutHorizontally(animationSpec = tween()) { it }
 
 @Composable
 internal fun SekariNavHost(
@@ -40,15 +55,17 @@ internal fun SekariNavHost(
                 rememberViewModelStoreNavEntryDecorator(),
             ),
         entryProvider = { key ->
-            NavEntry(key) { entryKey ->
+            NavEntry(
+                key = key,
+                metadata = if (key is SekariDestination.Detail) detailTransitions else emptyMap(),
+            ) { entryKey ->
                 val destination = entryKey as SekariDestination
+                val closeEntry: () -> Unit = { if (backStack.lastOrNull() == destination) onBack() }
                 // Switch the title, navigation bar, and body as one entry.
                 LibraryShell(
                     destination = destination,
-                    onSelectTab = { tab -> backStack.selectTab(tab) },
-                    onBack = {
-                        if (backStack.lastOrNull() == destination) onBack()
-                    },
+                    onSelectTab = { tab -> if (backStack.lastOrNull() == destination) backStack.selectTab(tab) },
+                    onBack = closeEntry,
                     snackbar = snackbar,
                 ) { padding ->
                     when (destination) {
@@ -56,6 +73,14 @@ internal fun SekariNavHost(
                             LibraryRoute(
                                 padding = padding,
                                 onAdd = onAdd,
+                                onOpenWork = backStack::openWork,
+                            )
+                        }
+
+                        is SekariDestination.Detail -> {
+                            DetailRoute(
+                                workId = destination.workId,
+                                onClose = closeEntry,
                             )
                         }
 
@@ -84,9 +109,8 @@ internal fun SekariNavHost(
                             RegistrationRoute(
                                 snackbar = snackbar,
                                 onMessage = onMessage,
-                            ) {
-                                if (backStack.lastOrNull() == destination) onBack()
-                            }
+                                onClose = closeEntry,
+                            )
                         }
                     }
                 }

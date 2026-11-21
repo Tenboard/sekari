@@ -513,6 +513,56 @@ class RegistrationMetadataIntegrationTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
+    fun emptyPreviewLeavesNoSavedFileAndAllowsRegistrationAfterPickingANewCover() {
+        val context = instrumentation.targetContext
+        val title = "표지 재선택 작품"
+        InMemoryLibrary(context).use { library ->
+            val requests = CopyOnWriteArrayList<NewWorkRequest>()
+            val session = showRegistration(saveNewWork = { request ->
+                requests += request
+                library.repository.saveNewWork(request)
+            })
+            try {
+                compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+                compose.onNodeWithTag("registrationAuthor").performScrollTo().performTextReplacement("직접 입력한 작가")
+                compose.onNodeWithTag("kind-COMIC").performScrollTo().performClick()
+                choosePlatform(Platform.RIDI)
+                compose.onNodeWithTag("link-1").performScrollTo().performTextReplacement("https://ridibooks.com/books/1019109406")
+                compose.onNodeWithTag("unit-volume-1").performScrollTo().performClick()
+                compose.onNodeWithTag("range-start-2").performScrollTo().performTextReplacement("2")
+                compose.onNodeWithTag("range-end-2").performScrollTo().performTextReplacement("4")
+                val preview = selectManualCover(session)
+                val draft = session.model.state.value
+                val savedDirectory = File(context.filesDir, "covers")
+                val previousNames = savedDirectory.list().orEmpty().toSet()
+                preview.writeBytes(byteArrayOf())
+
+                val button = compose.onNodeWithTag("registerBook").performScrollTo().assertIsEnabled()
+                button.performClick()
+                compose.waitUntil(5_000) { session.messages.isNotEmpty() && !session.model.saving.value }
+                assertEquals("표지 파일이 비어 있습니다.", session.messages.single())
+                assertTrue(requests.isEmpty())
+                assertTrue(library.coverNames(title).isEmpty())
+                assertEquals(previousNames, savedDirectory.list().orEmpty().toSet())
+                assertFalse(session.model.closed.value)
+                assertEquals(draft, session.model.state.value)
+                button.assertIsEnabled()
+
+                val replacement = selectManualCover(session, Color.BLUE)
+                val expectedBytes = replacement.readBytes()
+                button.performScrollTo().performClick()
+                compose.waitUntil(5_000) { session.model.closed.value }
+                val name = requireNotNull(library.coverNames(title).single())
+                assertEquals(draft.toNewWorkRequest().copy(coverFileName = name), requests.single())
+                assertArrayEquals(expectedBytes, requireNotNull(CoverStorage(context).savedFileFor(name)).readBytes())
+            } finally {
+                requests.mapNotNull { it.coverFileName }.forEach { CoverStorage(context).savedFileFor(it)?.delete() }
+            }
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun registerButtonKeepsTheDraftOnFailureThenSavesTheSelectedCoverToRoom() {
         InMemoryLibrary(instrumentation.targetContext).use { library ->
             val storage = CoverStorage(instrumentation.targetContext)
@@ -570,7 +620,10 @@ class RegistrationMetadataIntegrationTest {
         compose.onNode(cover).assertIsDisplayed()
     }
 
-    private fun selectManualCover(session: Session): File {
+    private fun selectManualCover(
+        session: Session,
+        color: Int = Color.RED,
+    ): File {
         val resolver = instrumentation.targetContext.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "sekari-test-cover.png")
@@ -579,8 +632,13 @@ class RegistrationMetadataIntegrationTest {
         }
         val uri = requireNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
         try {
-            requireNotNull(resolver.openOutputStream(uri)).use { it.write(syntheticCoverPng(Color.RED)) }
+            requireNotNull(resolver.openOutputStream(uri)).use { it.write(syntheticCoverPng(color)) }
+            val previous = session.model.coverFile.value
             compose.runOnIdle { session.model.selectCover(uri) }
+            compose.waitUntil(5_000) {
+                session.model.coverFile.value
+                    ?.let { it != previous } == true && !session.model.coverLoading.value
+            }
             awaitCover("직접 선택한 표지")
             return requireNotNull(session.model.coverFile.value)
         } finally {
@@ -767,7 +825,7 @@ class RegistrationMetadataIntegrationTest {
                 RegistrationContent(
                     model = created.model,
                     snackbar = remember { SnackbarHostState() },
-                    onMessage = {},
+                    onMessage = { created.messages += it },
                     onClose = {},
                     createMetadataWebView = { context, target, timeout, onResult ->
                         check(!webViewUnavailable) { "Synthetic missing WebView provider" }
@@ -858,6 +916,7 @@ class RegistrationMetadataIntegrationTest {
         val model: RegistrationViewModel,
     ) {
         val resolvedUrls = CopyOnWriteArrayList<String>()
+        val messages = CopyOnWriteArrayList<String>()
         val requests = CopyOnWriteArrayList<String>()
 
         @Volatile

@@ -45,7 +45,7 @@ internal class LibraryRepositoryImpl @Inject constructor(
                 ),
             )
             for ((unit, items) in request.items.groupBy(NewWorkItem::unit)) {
-                saveEdition(workId, unit, items)
+                saveEdition(workId, unit, items, request.resolvedShortLinkPlatforms)
             }
             workId
         }
@@ -54,6 +54,7 @@ internal class LibraryRepositoryImpl @Inject constructor(
         workId: Long,
         unit: EditionUnit?,
         items: List<NewWorkItem>,
+        resolvedShortLinkPlatforms: Map<String, Platform>,
     ) {
         for (platformItems in items.groupBy(NewWorkItem::platform).values) {
             val ranges = platformItems.flatMap(NewWorkItem::ranges).sortedBy(LongRange::first)
@@ -62,7 +63,7 @@ internal class LibraryRepositoryImpl @Inject constructor(
         val editionId = dao.insertEdition(Edition(workId = workId, unit = unit))
         val urls = mutableSetOf<String>()
         for (item in items) {
-            val link = item.toPlatformLink(editionId)
+            val link = item.toPlatformLink(editionId, resolvedShortLinkPlatforms)
             require(link.url == null || urls.add(link.url)) { "같은 판본에 같은 링크가 있어요. 보유 범위는 한 항목에 추가해 주세요." }
             val linkId = dao.insertLink(link)
             for (range in item.ranges) {
@@ -126,7 +127,10 @@ private fun validateWork(
     require(kind in setOf("COMIC", "LIGHT_NOVEL", "UNKNOWN")) { "작품 종류를 확인해 주세요." }
 }
 
-private fun NewWorkItem.toPlatformLink(editionId: Long): PlatformLink {
+internal fun NewWorkItem.toPlatformLink(
+    editionId: Long,
+    resolvedShortLinkPlatforms: Map<String, Platform>,
+): PlatformLink {
     val parsed = parseShareInput(rawInput)
     val url = parsed.originalUrl
     require(parsed.error == null) { "공유 내용에 올바른 http 또는 https 링크 하나를 입력해 주세요." }
@@ -141,9 +145,11 @@ private fun NewWorkItem.toPlatformLink(editionId: Long): PlatformLink {
             WebUrl.parseOrNull(result.finalUrl)?.host?.let(::platformFromHost) == result.resolvedPlatform
     }
     require(verified == null || verified.resolvedPlatform == platform) { "선택한 플랫폼과 최종 링크의 플랫폼이 달라요." }
+    val resolvedPlatform = resolvedShortLinkPlatforms[url]?.takeIf { parsed.canFetchMetadata && parsed.urlPlatform == Platform.UNKNOWN }
+    require(resolvedPlatform == null || resolvedPlatform == platform) { "선택한 플랫폼과 확인된 단축 링크의 플랫폼이 달라요." }
     val platformSource = when {
         parsed.urlPlatform == platform -> ValueSource.URL
-        verified != null -> ValueSource.HTML
+        verified != null || resolvedPlatform != null -> ValueSource.HTML
         parsed.sharedPlatformHint == platform -> ValueSource.SHARED_TEXT
         else -> ValueSource.USER
     }

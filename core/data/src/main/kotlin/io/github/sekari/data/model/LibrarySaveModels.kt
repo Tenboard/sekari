@@ -9,6 +9,7 @@ data class NewWorkRequest(
     val authorDisplay: String? = null,
     val items: List<NewWorkItem> = emptyList(),
     val coverFileName: String? = null,
+    val resolvedShortLinkPlatforms: Map<String, Platform> = emptyMap(),
 )
 
 data class NewWorkItem(

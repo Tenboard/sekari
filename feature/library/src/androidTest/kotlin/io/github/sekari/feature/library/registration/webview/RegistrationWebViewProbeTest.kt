@@ -565,11 +565,10 @@ class RegistrationWebViewProbeTest {
             state = when (value) {
                 is WebViewProbeResult.Failure -> reduceRegistration(state, RegistrationAction.MetadataFailed(value.requestId, value.reason))
 
-                // Test-only candidate application; the regular registration flow remains unchanged.
                 is WebViewProbeResult.Success -> state.copy(
-                    title = if (state.title.isEmpty() && !state.titleEdited) value.title else state.title,
-                    author = if (state.author.isEmpty() && !state.authorEdited) value.author.orEmpty() else state.author,
-                    metadata = RegistrationMetadataState.NotRequested,
+                    title = value.title.ifBlank { state.title },
+                    author = value.author ?: state.author,
+                    metadata = RegistrationMetadataState.Succeeded(item.id),
                 )
             }
         }

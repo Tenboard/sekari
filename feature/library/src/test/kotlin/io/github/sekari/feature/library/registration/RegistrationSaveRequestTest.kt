@@ -18,137 +18,90 @@ class RegistrationSaveRequestTest {
     private val bookB = ridiBook(202, "작품 B", "작가 B")
 
     @Test
-    fun replacingALinkSavesTheNewBooksTitleAuthorAndLink() {
+    fun changingOnlyTheSharedTextKeepsTheSameVerifiedLinkForSaving() {
         val first = RegistrationUiState().loadLink(1, 10, bookA)
-        val sameUrl = reduceRegistration(first, RegistrationAction.LinkChanged(1, "공유한 작품\n${bookA.originalUrl}"))
-        assertEquals("작품 A", sameUrl.title)
-        assertEquals("작가 A", sameUrl.author)
+        val raw = "공유한 작품\n${bookA.originalUrl}"
+        val changed = reduceRegistration(first, RegistrationAction.LinkChanged(1, raw))
+        val saved = changed.toNewWorkRequest()
 
-        val request = sameUrl.loadLink(1, 11, bookB).toNewWorkRequest()
-
-        assertEquals("작품 B", request.title)
-        assertEquals("작가 B", request.authorDisplay)
-        assertEquals(bookB.originalUrl, request.items.single().rawInput)
-        assertEquals(bookB, request.items.single().metadata)
-
-        val withoutAuthor = bookB.copy(metadata = bookB.metadata.copy(authorDisplay = null))
-        assertNull(first.loadLink(1, 11, withoutAuthor).toNewWorkRequest().authorDisplay)
+        assertEquals("작품 A", saved.title)
+        assertEquals("작가 A", saved.authorDisplay)
+        assertEquals(bookA, saved.items.single().metadata)
+        assertEquals(raw, saved.items.single().rawInput)
     }
 
     @Test
-    fun replacingALinkPreservesEachManuallyEditedFieldIncludingAnExplicitlyClearedValue() {
+    fun theLastFetchedRowsFieldsAreSavedAndOtherRowsKeepTheirLinks() {
         val first = RegistrationUiState().loadLink(1, 10, bookA)
-        val editedTitle = reduceRegistration(first, RegistrationAction.TitleChanged("내 제목"))
-        val withTitle = editedTitle.loadLink(1, 11, bookB).toNewWorkRequest()
-        assertEquals("내 제목", withTitle.title)
-        assertNull(withTitle.authorDisplay)
-
-        for (author in listOf("내 작가", "")) {
-            val editedAuthor = reduceRegistration(first, RegistrationAction.AuthorChanged(author))
-            val withAuthor = editedAuthor.loadLink(1, 11, bookB).toNewWorkRequest()
-            assertEquals("작품 B", withAuthor.title)
-            assertEquals(author.ifEmpty { null }, withAuthor.authorDisplay)
-        }
-
-        val clearedTitle = reduceRegistration(first, RegistrationAction.TitleChanged(""))
-        val afterLookup = clearedTitle.loadLink(1, 11, bookB)
-        assertEquals("", afterLookup.title)
-        assertThrows(IllegalArgumentException::class.java) { afterLookup.toNewWorkRequest() }
-    }
-
-    @Test
-    fun conflictingAuthorsStayInTheirOwnRowsUntilOneIsChosen() {
-        val titled = reduceRegistration(RegistrationUiState(), RegistrationAction.TitleChanged("내 작품"))
-        val first = titled.loadLink(1, 10, bookA)
         val added = reduceRegistration(first, RegistrationAction.AddItem)
         val otherId = added.items.last().id
         val both = added.loadLink(otherId, 11, bookB)
-        assertNull(both.toNewWorkRequest().authorDisplay)
-        assertEquals(listOf(bookA, bookB), both.items.map { it.metadataResult })
+        val latest = both.toNewWorkRequest()
 
-        val chooseB = RegistrationAction.ApplyAuthorCandidate(otherId, bookB.originalUrl)
-        assertEquals(both, reduceRegistration(both, chooseB.copy(itemId = 1)))
-        val edited = reduceRegistration(both, RegistrationAction.AuthorChanged("직접 입력한 작가"))
-        val selected = reduceRegistration(edited, chooseB)
-        assertEquals("내 작품", selected.title)
-        assertEquals("작가 B", selected.toNewWorkRequest().authorDisplay)
+        assertEquals("작품 B", latest.title)
+        assertEquals("작가 B", latest.authorDisplay)
+        assertEquals(listOf(bookA, bookB), latest.items.map { it.metadata })
 
-        val changed = reduceRegistration(selected, RegistrationAction.LinkChanged(otherId, ""))
-        assertEquals("작가 B", changed.author)
-        assertEquals(changed, reduceRegistration(changed, chooseB))
+        val edited = reduceRegistration(both, RegistrationAction.AuthorChanged("직접 수정"))
+        assertEquals("직접 수정", edited.toNewWorkRequest().authorDisplay)
+        val refreshed = edited.loadLink(1, 12, bookA).toNewWorkRequest()
+        assertEquals("작품 A", refreshed.title)
+        assertEquals("작가 A", refreshed.authorDisplay)
+        assertEquals(listOf(bookA, bookB), refreshed.items.map { it.metadata })
     }
 
     @Test
-    fun matchingTitleWithOuterWhitespaceStillFillsTheAuthor() {
-        val initial = reduceRegistration(RegistrationUiState(), RegistrationAction.TitleChanged("  작품 A "))
-        val request = initial.loadLink(1, 10, bookA).toNewWorkRequest()
-        assertEquals("  작품 A ", request.title)
-        assertEquals("작가 A", request.authorDisplay)
-    }
-
-    @Test
-    fun replacingOneRowsLinkPreservesAFieldFilledByAnotherRow() {
-        val titleOnly = bookA.copy(metadata = bookA.metadata.copy(authorDisplay = null))
-        val first = RegistrationUiState().loadLink(1, 10, titleOnly)
-        val withSecondRow = reduceRegistration(first, RegistrationAction.AddItem)
-        val otherId = withSecondRow.items.last().id
-        val second = withSecondRow.loadLink(otherId, 11, ridiBook(102, "작품 A", "작가 A"))
-
-        val changed = reduceRegistration(second, RegistrationAction.LinkChanged(otherId, bookB.originalUrl))
-
-        assertEquals("작품 A", changed.title)
-        assertNull(changed.toNewWorkRequest().authorDisplay)
-        assertEquals(titleOnly, changed.items.first().metadataResult)
-
-        val removed = reduceRegistration(second, RegistrationAction.RemoveItem(otherId))
-        assertEquals("작품 A", removed.title)
-        assertNull(removed.toNewWorkRequest().authorDisplay)
-    }
-
-    @Test
-    fun replacingALinkAfterDraftRestoreRefreshesOnlyAutoFilledFields() {
+    fun commonValuesStayUntilAnotherLookupSucceedsAndMissingFieldsArePreserved() {
         val first = RegistrationUiState().loadLink(1, 10, bookA)
-        val restored = requireNotNull(registrationStateFromSavedValues(first.toSavedValues()))
-        val request = restored.loadLink(1, 11, bookB).toNewWorkRequest()
-        assertEquals("작품 B", request.title)
-        assertEquals("작가 B", request.authorDisplay)
+        val changed = reduceRegistration(first, RegistrationAction.LinkChanged(1, bookB.originalUrl))
+        assertNull(changed.items.single().metadataResult)
+        assertEquals("작품 A", changed.title)
+        assertEquals("작가 A", changed.author)
 
-        val edited = reduceRegistration(first, RegistrationAction.AuthorChanged(""))
-        val restoredEdit = requireNotNull(registrationStateFromSavedValues(edited.toSavedValues()))
-        val withEdit = restoredEdit.loadLink(1, 11, bookB).toNewWorkRequest()
-        assertEquals("작품 B", withEdit.title)
-        assertNull(withEdit.authorDisplay)
+        val loading = reduceRegistration(changed, RegistrationAction.MetadataStarted(1, 11))
+        val failed = reduceRegistration(loading, RegistrationAction.MetadataFailed(11, "조회 실패"))
+        assertEquals("작품 A", failed.toNewWorkRequest().title)
+        assertEquals("작가 A", failed.toNewWorkRequest().authorDisplay)
+
+        val withoutAuthor = bookB.copy(metadata = bookB.metadata.copy(authorDisplay = null))
+        val updated = failed.loadLink(1, 12, withoutAuthor)
+        assertEquals("작품 B", updated.toNewWorkRequest().title)
+        assertEquals("작가 A", updated.toNewWorkRequest().authorDisplay)
+        val removed = reduceRegistration(updated, RegistrationAction.RemoveItem(1))
+        assertEquals("작품 B", removed.toNewWorkRequest().title)
+        assertEquals("작가 A", removed.toNewWorkRequest().authorDisplay)
     }
 
     @Test
-    fun replacingALinkInALegacyDraftPreservesFieldsWithUnknownOrigin() {
-        val legacy = listOf("1", "기존 제목", "", "UNKNOWN", "false", "true", "2", "false", "1", "1", "RIDI", bookA.originalUrl, "", "0")
-        val restored = requireNotNull(registrationStateFromSavedValues(legacy))
-        val request = restored.loadLink(1, 11, bookB).toNewWorkRequest()
-        assertEquals("기존 제목", request.title)
-        assertNull(request.authorDisplay)
-    }
-
-    @Test
-    fun versionTwoDraftRestoresFieldOriginsAndLeavesAnUncheckedShortLinkUsable() {
+    fun legacyDraftsKeepExistingValuesUntilTheUserFetchesAgain() {
         val url = "https://naver.me/legacy"
-        val legacy = listOf("2", "기존 제목", "내 작가", "UNKNOWN", "1", "true", "2", "false", "1", "1", "RIDI", url, "", "0")
+        for (draft in listOf(
+            listOf("1", "기존 제목", "내 작가", "UNKNOWN", "false", "true", "2", "false", "1", "1", "RIDI", url, "", "0"),
+            listOf("2", "기존 제목", "내 작가", "UNKNOWN", "1", "true", "2", "false", "1", "1", "RIDI", url, "", "0"),
+            listOf("3", "기존 제목", "내 작가", "UNKNOWN", "1", "true", "2", "0", "1", "1", "RS", url, "", "0"),
+        )) {
+            val restored = requireNotNull(registrationStateFromSavedValues(draft))
+            assertEquals("기존 제목", restored.title)
+            assertEquals("내 작가", restored.author)
+            assertEquals(Platform.RIDI, restored.items.single().platform)
+            if (draft.first() == "3") {
+                assertEquals(Platform.NAVER_SERIES, restored.resolvedShortLinkPlatforms[url])
+                assertThrows(IllegalArgumentException::class.java) { restored.toNewWorkRequest() }
+            } else {
+                assertEquals(
+                    Platform.RIDI,
+                    restored
+                        .toNewWorkRequest()
+                        .items
+                        .single()
+                        .platform,
+                )
+            }
 
-        val restored = requireNotNull(registrationStateFromSavedValues(legacy))
-
-        assertEquals(1L, restored.titleSourceItemId)
-        assertEquals(emptyMap<String, Platform>(), restored.resolvedShortLinkPlatforms)
-        assertEquals(
-            Platform.RIDI,
-            restored
-                .toNewWorkRequest()
-                .items
-                .single()
-                .platform,
-        )
-        val replaced = restored.loadLink(1, 11, bookB).toNewWorkRequest()
-        assertEquals("작품 B", replaced.title)
-        assertEquals("내 작가", replaced.authorDisplay)
+            val replaced = restored.loadLink(1, 11, bookB).toNewWorkRequest()
+            assertEquals("작품 B", replaced.title)
+            assertEquals("작가 B", replaced.authorDisplay)
+        }
     }
 
     @Test
@@ -263,7 +216,10 @@ class RegistrationSaveRequestTest {
         )
         assertThrows(IllegalArgumentException::class.java) { restored.toNewWorkRequest() }
         val corrected = reduceRegistration(restored, RegistrationAction.PlatformChanged(2, Platform.NAVER_SERIES))
-        assertEquals(listOf(Platform.NAVER_SERIES, Platform.NAVER_SERIES), corrected.toNewWorkRequest().items.map { it.platform })
+        val request = corrected.toNewWorkRequest()
+        assertEquals(listOf(Platform.NAVER_SERIES, Platform.NAVER_SERIES), request.items.map { it.platform })
+        assertEquals(mapOf(original to Platform.NAVER_SERIES), request.resolvedShortLinkPlatforms)
+        assertNull(request.items.first().metadata)
 
         val newUrl = "https://naver.me/book?source=2"
         val replaced = reduceRegistration(restored, RegistrationAction.LinkChanged(2, newUrl))

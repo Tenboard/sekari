@@ -27,9 +27,8 @@ internal fun registrationDraftFitsSavedState(values: List<String>): Boolean {
 
 internal fun RegistrationUiState.toSavedValues(): ArrayList<String> =
     arrayListOf<String>().apply {
-        addAll(listOf("3", title, author, kind.name))
-        add(savedFieldOrigin(titleEdited, titleSourceItemId))
-        add(savedFieldOrigin(authorEdited, authorSourceItemId))
+        addAll(listOf("4", title, author, kind.name))
+        add(if (titleEdited) "1" else "0")
         add(nextId.toString())
         add(if (metadata is RegistrationMetadataState.Loading || metadata == RegistrationMetadataState.Cancelled) "1" else "0")
         add(items.size.toString())
@@ -45,27 +44,22 @@ internal fun RegistrationUiState.toSavedValues(): ArrayList<String> =
         }
     }
 
-private fun savedFieldOrigin(
-    edited: Boolean,
-    sourceItemId: Long?,
-): String = if (edited || sourceItemId == null) edited.toString() else sourceItemId.toString()
-
 internal fun registrationStateFromSavedValues(values: List<String>): RegistrationUiState? {
     if (!registrationDraftFitsSavedState(values)) return null
     var index = 0
 
     fun read(): String = values[index++]
     return try {
-        val version = read()
-        require(version == "1" || version == "2" || version == "3")
+        val version = read().toInt()
+        require(version in 1..4)
         val title = read()
         val author = read()
         val kind = RegistrationKind.valueOf(read())
         val titleOrigin = read()
-        val authorOrigin = read()
+        val legacyAuthorOrigin = if (version < 4) read() else null
         val nextId = read().toLong()
         val interrupted = read()
-        val cancelled = if (version == "3") {
+        val cancelled = if (version >= 3) {
             require(interrupted == "0" || interrupted == "1")
             interrupted == "1"
         } else {
@@ -81,12 +75,12 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
                 val id = readId()
                 val platforms = read()
                 val rawLink = read()
-                val platform = if (version == "3") {
+                val platform = if (version >= 3) {
                     require(platforms.length == 2)
                     val resolved = platformFromDraftCode(platforms[1])
                     if (resolved != Platform.UNKNOWN) {
                         val link = parseRegistrationLink(rawLink)
-                        require(link.detectedPlatform == Platform.UNKNOWN && link.canLookupMetadata(Platform.UNKNOWN))
+                        require(link.detectedPlatform == Platform.UNKNOWN && link.canLookupMetadata)
                         val previous = resolvedPlatforms.put(requireNotNull(link.url), resolved)
                         require(previous == null || previous == resolved)
                     }
@@ -101,21 +95,26 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
             }
         require(index == values.size && nextId > 0 && nextId < Long.MAX_VALUE - 2)
 
-        fun sourceItemId(origin: String): Long? {
-            if (origin == "true" || origin == "false") return null
-            require(version != "1")
-            return origin.toLong().also { id -> require(items.any { it.id == id }) }
+        fun checkLegacyOrigin(origin: String) {
+            if (origin == "true" || origin == "false") return
+            val id = origin.toLong()
+            require(version >= 2 && items.any { it.id == id })
         }
 
+        val titleEdited = if (version == 4) {
+            require(titleOrigin == "0" || titleOrigin == "1")
+            titleOrigin == "1"
+        } else {
+            checkLegacyOrigin(titleOrigin)
+            checkLegacyOrigin(requireNotNull(legacyAuthorOrigin))
+            titleOrigin == "true"
+        }
         RegistrationUiState(
             title = title,
             author = author,
             kind = kind,
             items = items,
-            titleEdited = titleOrigin == "true",
-            authorEdited = authorOrigin == "true",
-            titleSourceItemId = sourceItemId(titleOrigin),
-            authorSourceItemId = sourceItemId(authorOrigin),
+            titleEdited = titleEdited,
             resolvedShortLinkPlatforms = resolvedPlatforms,
             metadata = if (cancelled) RegistrationMetadataState.Cancelled else RegistrationMetadataState.NotRequested,
             nextId = nextId,

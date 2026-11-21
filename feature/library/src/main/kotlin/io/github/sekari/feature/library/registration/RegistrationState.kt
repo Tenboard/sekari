@@ -75,9 +75,6 @@ internal data class RegistrationUiState(
     val kind: RegistrationKind = RegistrationKind.UNKNOWN,
     val items: List<RegistrationItem> = listOf(RegistrationItem(1, ranges = listOf(RegistrationRange(2)))),
     val titleEdited: Boolean = false,
-    val authorEdited: Boolean = false,
-    val titleSourceItemId: Long? = null,
-    val authorSourceItemId: Long? = null,
     val metadata: RegistrationMetadataState = RegistrationMetadataState.NotRequested,
     val showDiscardConfirmation: Boolean = false,
     val closeRequested: Boolean = false,
@@ -92,22 +89,13 @@ internal data class RegistrationUiState(
     fun resetDraft(): RegistrationUiState = RegistrationUiState(resolvedShortLinkPlatforms = resolvedShortLinkPlatforms)
 }
 
-private fun RegistrationUiState.clearAutoFilledFieldsFrom(itemId: Long): RegistrationUiState =
-    copy(
-        title = if (titleSourceItemId == itemId) "" else title,
-        titleSourceItemId = titleSourceItemId.takeUnless { it == itemId },
-        author = if (authorSourceItemId == itemId) "" else author,
-        authorSourceItemId = authorSourceItemId.takeUnless { it == itemId },
-    )
-
 internal data class RegistrationLinkInfo(
     val url: String? = null,
     val detectedPlatform: Platform = Platform.UNKNOWN,
     val supported: Boolean = false,
     val error: String? = null,
 ) {
-    fun canLookupMetadata(selected: Platform): Boolean =
-        url != null && error == null && supported && !selected.conflictsWith(detectedPlatform)
+    val canLookupMetadata: Boolean get() = url != null && error == null && supported
 }
 
 private fun Platform.conflictsWith(other: Platform): Boolean = this != Platform.UNKNOWN && other != Platform.UNKNOWN && this != other
@@ -115,18 +103,11 @@ private fun Platform.conflictsWith(other: Platform): Boolean = this != Platform.
 private fun platformMismatchMessage(
     selected: Platform,
     confirmed: Platform,
-): String = "선택한 플랫폼은 ${selected.label}이고 링크에서 확인된 플랫폼은 ${confirmed.label}예요. 플랫폼이나 링크를 수정해 주세요."
-
-internal fun WorkMetadataResult.hasTitleConflict(title: String): Boolean {
-    val candidate = metadata.title?.value ?: return false
-    return title.isNotBlank() && title.trim() != candidate.trim()
+    canLookup: Boolean,
+): String {
+    val guidance = if (canLookup) "정보를 불러오거나 플랫폼을 수정해 주세요." else "플랫폼이나 링크를 수정해 주세요."
+    return "선택한 플랫폼은 ${selected.label}이고 링크의 플랫폼은 ${confirmed.label}예요. $guidance"
 }
-
-internal fun RegistrationUiState.conflictingMetadata(
-    itemId: Long,
-    originalUrl: String,
-): WorkMetadataResult? =
-    items.firstOrNull { it.id == itemId }?.metadataResult?.takeIf { it.originalUrl == originalUrl && it.hasTitleConflict(title) }
 
 internal fun parseRegistrationLink(rawLink: String): RegistrationLinkInfo {
     val parsed = parseShareInput(rawLink)
@@ -200,7 +181,7 @@ private fun validateRegistration(state: RegistrationUiState): RegistrationValida
         val linkPlatform = state.resolvedShortLinkPlatforms[link.url] ?: link.detectedPlatform
         val linkError = when {
             link.error != null -> link.error
-            item.platform.conflictsWith(linkPlatform) -> platformMismatchMessage(item.platform, linkPlatform)
+            item.platform.conflictsWith(linkPlatform) -> platformMismatchMessage(item.platform, linkPlatform, link.canLookupMetadata)
             else -> null
         }
         errors[item.id] =
@@ -254,20 +235,6 @@ internal sealed interface RegistrationAction {
 
     data class AuthorChanged(
         val value: String,
-    ) : RegistrationAction
-
-    data class ApplyAuthorCandidate(
-        val itemId: Long,
-        val originalUrl: String,
-    ) : RegistrationAction
-
-    data class ApplyCoverCandidate(
-        val itemId: Long,
-        val originalUrl: String,
-    ) : RegistrationAction
-
-    data class CandidateCoverDecodeFailed(
-        val preview: RegistrationCoverPreview.Ready,
     ) : RegistrationAction
 
     data class KindChanged(
@@ -374,10 +341,7 @@ internal fun reduceRegistration(
             }
         }
 
-        is RegistrationAction.FetchMetadata,
-        is RegistrationAction.ApplyCoverCandidate,
-        is RegistrationAction.CandidateCoverDecodeFailed,
-        -> {
+        is RegistrationAction.FetchMetadata -> {
             return state
         }
 
@@ -388,35 +352,26 @@ internal fun reduceRegistration(
             val link = parseRegistrationLink(item.rawLink)
             if (loading.requestId != action.requestId || link.url != loading.url ||
                 item.platform != loading.platform || result.originalUrl != loading.url ||
-                !link.canLookupMetadata(item.platform) || result.resolvedPlatform == Platform.UNKNOWN ||
+                !link.canLookupMetadata || result.resolvedPlatform == Platform.UNKNOWN ||
                 link.detectedPlatform.conflictsWith(result.resolvedPlatform)
             ) {
                 return state
             }
-            val verifiedState = if (link.detectedPlatform == Platform.UNKNOWN) {
-                state.copy(resolvedShortLinkPlatforms = state.resolvedShortLinkPlatforms + (result.originalUrl to result.resolvedPlatform))
-            } else {
-                state
-            }
-            if (item.platform.conflictsWith(result.resolvedPlatform)) {
-                return verifiedState.copy(
-                    metadata = RegistrationMetadataState.Failed(
-                        item.id,
-                        platformMismatchMessage(item.platform, result.resolvedPlatform),
-                    ),
-                )
-            }
-            val title = result.metadata.title?.value?.takeIf {
-                state.title.isEmpty() && !state.titleEdited && it.length <= 500
-            }
-            val author = result.metadata.authorDisplay?.value?.takeIf {
-                state.author.isEmpty() && !state.authorEdited && it.length <= MAX_SHARE_LENGTH && !result.hasTitleConflict(state.title)
-            }
-            return verifiedState.copy(
+            val title = result.metadata.title
+                ?.value
+                ?.takeIf { it.length <= 500 }
+            val author = result.metadata.authorDisplay
+                ?.value
+                ?.takeIf { it.length <= MAX_SHARE_LENGTH }
+            return state.copy(
                 title = title ?: state.title,
-                titleSourceItemId = if (title != null) item.id else state.titleSourceItemId,
+                titleEdited = title == null && state.titleEdited,
                 author = author ?: state.author,
-                authorSourceItemId = if (author != null) item.id else state.authorSourceItemId,
+                resolvedShortLinkPlatforms = if (link.detectedPlatform == Platform.UNKNOWN) {
+                    state.resolvedShortLinkPlatforms + (result.originalUrl to result.resolvedPlatform)
+                } else {
+                    state.resolvedShortLinkPlatforms
+                },
                 items =
                     state.items.map {
                         if (it.id == item.id) it.copy(platform = result.resolvedPlatform, metadataResult = result) else it
@@ -454,21 +409,11 @@ internal fun reduceRegistration(
         changeItem(itemId) { item -> item.copy(ranges = item.ranges.map { if (it.id == rangeId) transform(it) else it }) }
     return when (action) {
         is RegistrationAction.TitleChanged -> {
-            state.copy(title = action.value, titleEdited = true, titleSourceItemId = null)
+            state.copy(title = action.value, titleEdited = true)
         }
 
         is RegistrationAction.AuthorChanged -> {
-            state.copy(author = action.value, authorEdited = true, authorSourceItemId = null)
-        }
-
-        is RegistrationAction.ApplyAuthorCandidate -> {
-            val author = state
-                .conflictingMetadata(action.itemId, action.originalUrl)
-                ?.metadata
-                ?.authorDisplay
-                ?.value ?: return state
-            if (author.length > MAX_SHARE_LENGTH) return state
-            state.copy(author = author, authorEdited = true, authorSourceItemId = null)
+            state.copy(author = action.value)
         }
 
         is RegistrationAction.KindChanged -> {
@@ -484,29 +429,23 @@ internal fun reduceRegistration(
         }
 
         is RegistrationAction.RemoveItem -> {
-            state
-                .clearAutoFilledFieldsFrom(action.itemId)
-                .copy(items = state.items.filterNot { it.id == action.itemId }, metadata = RegistrationMetadataState.NotRequested)
+            state.copy(items = state.items.filterNot { it.id == action.itemId }, metadata = RegistrationMetadataState.NotRequested)
         }
 
         is RegistrationAction.PlatformChanged -> {
-            changeItem(action.itemId) {
-                it.copy(platform = action.platform, metadataResult = null)
+            changeItem(action.itemId) { item ->
+                item.copy(
+                    platform = action.platform,
+                    metadataResult = item.metadataResult?.takeIf { it.resolvedPlatform == action.platform },
+                )
             }.copy(metadata = RegistrationMetadataState.NotRequested)
         }
 
         is RegistrationAction.LinkChanged -> {
-            val updated = changeItem(action.itemId) {
-                it.copy(rawLink = action.value, metadataResult = null)
+            changeItem(action.itemId) { item ->
+                val result = item.metadataResult?.takeIf { it.originalUrl == parseRegistrationLink(action.value).url }
+                item.copy(rawLink = action.value, metadataResult = result)
             }.copy(metadata = RegistrationMetadataState.NotRequested)
-            if (action.itemId != state.titleSourceItemId && action.itemId != state.authorSourceItemId) return updated
-
-            val previousLink = state.items.first { it.id == action.itemId }.rawLink
-            if (parseRegistrationLink(previousLink).url == parseRegistrationLink(action.value).url) {
-                updated
-            } else {
-                updated.clearAutoFilledFieldsFrom(action.itemId)
-            }
         }
 
         is RegistrationAction.UnitChanged -> {
@@ -549,7 +488,7 @@ internal fun reduceRegistration(
         is RegistrationAction.MetadataStarted -> {
             val item = state.items.firstOrNull { it.id == action.itemId } ?: return state
             val link = parseRegistrationLink(item.rawLink)
-            if (link.url == null || !link.canLookupMetadata(item.platform)) {
+            if (link.url == null || !link.canLookupMetadata) {
                 state
             } else {
                 state.copy(metadata = Loading(action.requestId, item.id, link.url, item.platform))

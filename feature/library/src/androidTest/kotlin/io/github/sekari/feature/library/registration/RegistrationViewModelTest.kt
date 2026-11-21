@@ -83,7 +83,7 @@ class RegistrationViewModelTest {
         }
 
     @Test
-    fun restoredShortLinkMustMatchTheResolvedPlatformBeforeSavingWithoutAnotherRequest() =
+    fun restoredShortLinkKeepsItsAutomaticPlatformAndStillRejectsLaterMismatches() =
         runBlocking {
             val originalUrl = "https://naver.me/5FERtD2Z"
             val title = "직접 입력한 작품"
@@ -107,9 +107,18 @@ class RegistrationViewModelTest {
                         model.onAction(RegistrationAction.RangeEndChanged(1, 2, "6"))
                     }
                     startLookup(model, originalUrl)
-                    withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+                    model.awaitSucceeded()
                     assertEquals(2, server.requestCount)
                     val draft = withContext(Dispatchers.Main) {
+                        assertEquals(
+                            Platform.NAVER_SERIES,
+                            model
+                                .createNewWorkRequest()
+                                .items
+                                .single()
+                                .platform,
+                        )
+                        model.onAction(RegistrationAction.PlatformChanged(1, Platform.RIDI))
                         assertThrows(IllegalArgumentException::class.java) { model.createNewWorkRequest() }
                         ArrayList(requireNotNull(saved.get<ArrayList<String>>("registrationDraft")))
                     }
@@ -153,10 +162,13 @@ class RegistrationViewModelTest {
                     val entry = library.repository.entries
                         .first()
                         .single()
-                    assertEquals(title, entry.work.title)
+                    assertEquals("마남 이치", entry.work.title)
                     assertEquals(EditionUnit.VOLUME, entry.edition.unit)
                     assertEquals(Platform.NAVER_SERIES.name, entry.links.single().platform)
                     assertEquals(originalUrl, entry.links.single().url)
+                    assertEquals(ValueSource.HTML.name, entry.links.single().platformSource)
+                    assertNull(entry.links.single().finalUrl)
+                    assertNull(entry.links.single().externalId)
                     assertEquals(2, server.requestCount)
                 }
             }
@@ -379,7 +391,7 @@ class RegistrationViewModelTest {
         }
 
     @Test
-    fun previouslyEditedFieldsAndOwnershipInputsSurviveMetadataCompletion() =
+    fun successfulLookupOverwritesEditedFieldsAndPreservesOwnership() =
         runBlocking {
             val model = createModel()
             instrumentation.runOnMainSync {
@@ -398,8 +410,8 @@ class RegistrationViewModelTest {
             }
             model.awaitSucceeded()
             val state = model.state.value
-            assertEquals("사용자 제목", state.title)
-            assertEquals("", state.author)
+            assertEquals("HTML 작품", state.title)
+            assertEquals("HTML 작가", state.author)
             assertEquals(Platform.KAKAO_PAGE, state.items.single().platform)
             assertEquals(target.originalUrl, state.items.single().rawLink)
             assertEquals(RegistrationUnit.VOLUME, state.items.single().unit)
@@ -643,29 +655,99 @@ class RegistrationViewModelTest {
         }
 
     @Test
-    fun changingTheTitleDuringCoverLoadingKeepsTheLateImageInItsRow() =
+    fun decodedCoverSurvivesEditingTheTitleAndRestoringTheDraft() =
         runBlocking {
+            val saved = SavedStateHandle()
             val result = success().metadata
-            val url = requireNotNull(result.metadata.coverImageUrl).value
             val pendingFile = CompletableDeferred<File>()
-            val model = createModel(
-                lookupMetadata = { MetadataLookupResult.Success(result) },
-                loadCoverPreview = { pendingFile.await() },
-            )
+            val model =
+                createModel(saved, lookupMetadata = { MetadataLookupResult.Success(result) }, loadCoverPreview = { pendingFile.await() })
             startLookup(model)
             withTimeout(5_000) { model.coverPreview.first { it == RegistrationCoverPreview.Loading } }
-            instrumentation.runOnMainSync { model.onAction(RegistrationAction.TitleChanged("내 작품")) }
-            val file = createCoverFile("png")
+            instrumentation.runOnMainSync { model.onAction(RegistrationAction.TitleChanged("수정한 제목")) }
+            val file = createCoverFile("png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
             pendingFile.complete(file)
-            withTimeout(5_000) { model.candidateCovers.first { it[url] is RegistrationCoverPreview.Ready } }
-            assertEquals(RegistrationCoverPreview.None, model.coverPreview.value)
-
-            instrumentation.runOnMainSync {
-                model.onAction(RegistrationAction.LinkChanged(1, ""))
-                model.onAction(RegistrationAction.ApplyCoverCandidate(1, result.originalUrl))
+            val preview = withTimeout(
+                5_000,
+            ) { model.coverPreview.first { it is RegistrationCoverPreview.Ready } } as RegistrationCoverPreview.Ready
+            val restoredValues = withContext(Dispatchers.Main) {
+                model.onCoverPreviewDecoded(preview, success = true)
+                model.onAction(RegistrationAction.LinkChanged(1, "공유한 작품\n${result.originalUrl}"))
+                assertEquals("수정한 제목", model.createNewWorkRequest().title)
+                assertEquals(file.name, saved.get<String>("selectedCover"))
+                saved.keys().associateWith { saved.get<Any?>(it) }
             }
-            assertEquals(RegistrationCoverPreview.None, model.coverPreview.value)
-            withTimeout(5_000) { while (file.exists()) delay(10) }
+
+            val restored = createModel(SavedStateHandle(restoredValues))
+            assertEquals("수정한 제목", restored.state.value.title)
+            assertEquals(file, restored.coverFile.value)
+            val permanent =
+                requireNotNull(covers.savedFileFor(requireNotNull(withContext(Dispatchers.Main) { restored.persistCurrentCover() })))
+            try {
+                assertTrue(file.readBytes().contentEquals(permanent.readBytes()))
+            } finally {
+                permanent.delete()
+            }
+        }
+
+    @Test
+    fun aMissingOrUndecodableLinkCoverKeepsThePreviouslyAcceptedLinkFileForSaving() =
+        runBlocking {
+            fun book(
+                id: Int,
+                title: String,
+                coverUrl: String?,
+            ): WorkMetadataResult {
+                val url = "https://ridibooks.com/books/$id"
+                return WorkMetadataResult(
+                    url,
+                    url,
+                    Platform.RIDI,
+                    WorkMetadata(
+                        title = MetadataCandidate(title, ValueSource.HTML),
+                        coverImageUrl = coverUrl?.let { MetadataCandidate(it, ValueSource.HTML) },
+                    ),
+                )
+            }
+            val first = book(1, "작품 A", "https://img.ridicdn.net/a.png")
+            val missing = book(2, "표지가 없는 작품 B", null)
+            val broken = book(3, "표지가 손상된 작품 C", "https://img.ridicdn.net/c.png")
+            val books = listOf(first, missing, broken).associateBy { it.originalUrl }
+            val accepted = createCoverFile("png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            val saved = SavedStateHandle()
+            val model = createModel(
+                saved,
+                lookupMetadata = { MetadataLookupResult.Success(books.getValue(it)) },
+                loadCoverPreview = { if (it == first.metadata.coverImageUrl?.value) accepted else createCoverFile("png") },
+            )
+
+            suspend fun finishDecode(
+                result: WorkMetadataResult,
+                success: Boolean,
+            ) {
+                val preview = withTimeout(5_000) {
+                    model.coverPreview.first { it is RegistrationCoverPreview.Ready && it.url == result.metadata.coverImageUrl?.value }
+                } as RegistrationCoverPreview.Ready
+                instrumentation.runOnMainSync { model.onCoverPreviewDecoded(preview, success) }
+            }
+            startLookup(model, first.originalUrl)
+            finishDecode(first, success = true)
+            startLookup(model, missing.originalUrl)
+            assertEquals("표지가 없는 작품 B", model.awaitSucceeded().title)
+            assertEquals(accepted, model.coverFile.value)
+            startLookup(model, broken.originalUrl)
+            finishDecode(broken, success = false)
+            assertEquals(RegistrationCoverPreview.Failed, model.coverPreview.value)
+            val name = withContext(Dispatchers.Main) {
+                assertEquals("표지가 손상된 작품 C", model.createNewWorkRequest().title)
+                assertEquals(accepted.name, saved.get<String>("selectedCover"))
+                requireNotNull(model.persistCurrentCover())
+            }
+            try {
+                assertTrue(accepted.readBytes().contentEquals(requireNotNull(covers.savedFileFor(name)).readBytes()))
+            } finally {
+                covers.deleteSavedCover(name)
+            }
         }
 
     @Test
@@ -788,7 +870,7 @@ class RegistrationViewModelTest {
         var maximum = MAX_SHARE_LENGTH
         while (minimum < maximum) {
             val candidate = (minimum + maximum + 1) / 2
-            val values = cancelled.copy(author = "가".repeat(candidate), authorEdited = true).toSavedValues()
+            val values = cancelled.copy(author = "가".repeat(candidate)).toSavedValues()
             if (registrationDraftFitsSavedState(values)) minimum = candidate else maximum = candidate - 1
         }
         assertTrue(minimum in 1 until MAX_SHARE_LENGTH)

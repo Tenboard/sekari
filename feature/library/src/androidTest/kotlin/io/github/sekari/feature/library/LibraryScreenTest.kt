@@ -11,6 +11,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
@@ -18,13 +21,16 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sekari.data.Edition
+import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.LibraryEntry
 import io.github.sekari.data.PlatformLink
 import io.github.sekari.data.Work
@@ -113,6 +119,40 @@ class LibraryScreenTest {
     }
 
     @Test
+    fun volumeAndEpisodeCardsHaveTheirOwnLabelsAndTitleOnlyCardsHaveNoLabel() {
+        val work = entries.first().work
+        val titleOnly = entries.last().work
+        val volume = Edition(id = titleOnly.id, workId = work.id, unit = EditionUnit.VOLUME)
+        val episode = Edition(id = volume.id + 1, workId = work.id, unit = EditionUnit.EPISODE)
+        compose.setContent {
+            TestLibrary(
+                items = listOf(
+                    LibraryItem(work = work, edition = volume),
+                    LibraryItem(work = work, edition = episode),
+                    LibraryItem(work = titleOnly),
+                ),
+            )
+        }
+
+        compose.onAllNodesWithContentDescription(work.title, substring = true).assertCountEquals(2)
+        compose
+            .onNodeWithTag("edition-${volume.id}")
+            .assert(hasContentDescription("${work.title}, 만화, 단행본"))
+            .assertIsDisplayed()
+            .assertHasClickAction()
+        compose
+            .onNodeWithTag("edition-${episode.id}")
+            .assert(hasContentDescription("${work.title}, 만화, 연재"))
+            .assertIsDisplayed()
+            .assertHasClickAction()
+        compose
+            .onNodeWithTag("book-${titleOnly.id}")
+            .assert(hasContentDescription("${titleOnly.title}, 만화"))
+            .assertIsDisplayed()
+            .assertHasNoClickAction()
+    }
+
+    @Test
     fun entrySheetOnlyNumbersAndOpensAvailableLinks() {
         val entry = entries.first()
         val holding = PlatformLink(editionId = entry.edition.id, platform = "NAVER_SERIES")
@@ -149,11 +189,14 @@ class LibraryScreenTest {
     private fun searchInput() = compose.onNode(hasSetTextAction() and hasContentDescription("서재 검색"))
 
     @Composable
-    private fun TestLibrary(onAdd: () -> Unit = {}) {
+    private fun TestLibrary(
+        items: List<LibraryItem> = entries.map { LibraryItem(work = it.work, edition = it.edition) },
+        onAdd: () -> Unit = {},
+    ) {
         var query by rememberSaveable { mutableStateOf("") }
         SekariTheme(darkTheme = false) {
             LibraryScreen(
-                entries = entries,
+                items = items,
                 search = query,
                 loading = false,
                 error = null,

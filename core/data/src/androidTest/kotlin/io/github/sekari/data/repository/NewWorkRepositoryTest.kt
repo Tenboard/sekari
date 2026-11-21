@@ -87,6 +87,9 @@ class NewWorkRepositoryTest {
             val entries = repository.entries.first()
             assertEquals(3, entries.size)
             assertEquals(listOf(Work(id, "사용자가 정한 제목", "UNKNOWN", "작가 표시")), entries.map { it.work }.distinct())
+            val workWithEditions = repository.works.first().single()
+            assertEquals(id, workWithEditions.work.id)
+            assertEquals(entries.map { it.edition }.toSet(), workWithEditions.editions.toSet())
             val editions = entries.associateBy { it.edition.unit }
             val volumes = editions.getValue(EditionUnit.VOLUME).links
             val ridi = volumes.single { it.platform == "RIDI" }
@@ -189,6 +192,9 @@ class NewWorkRepositoryTest {
                 assertTrue(rows.moveToNext())
                 assertTrue(rows.isNull(0))
             }
+            val works = repository.works.first()
+            assertEquals(listOf(second, first), works.map { it.work.id })
+            assertTrue(works.all { it.editions.isEmpty() })
             assertTrue(repository.entries.first().isEmpty())
         }
 

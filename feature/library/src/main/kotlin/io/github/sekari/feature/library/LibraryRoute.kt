@@ -17,13 +17,14 @@ fun LibraryRoute(
     onAdd: () -> Unit,
 ) {
     val model: LibraryViewModel = hiltViewModel()
+    val items by model.items.collectAsStateWithLifecycle()
     val entries by model.entries.collectAsStateWithLifecycle()
     val search by model.search.collectAsStateWithLifecycle()
     val loading by model.loading.collectAsStateWithLifecycle()
     val loadError by model.loadError.collectAsStateWithLifecycle()
     var selectedEdition by rememberSaveable { mutableStateOf<Long?>(null) }
     LibraryScreen(
-        entries = entries,
+        items = items,
         search = search,
         loading = loading,
         error = loadError,

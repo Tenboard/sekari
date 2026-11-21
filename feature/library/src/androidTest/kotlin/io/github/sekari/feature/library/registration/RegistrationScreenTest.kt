@@ -239,6 +239,29 @@ class RegistrationScreenTest {
     }
 
     @Test
+    fun downwardDragAtTheCollapsedLimitDoesNotBounceTheSheet() {
+        compose.setContent { Registration(initial = populated()) }
+        compose.onNodeWithTag("registrationSheet").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "반쯤 열림"),
+        )
+        val handle = compose.onNodeWithTag("registrationDragHandle", useUnmergedTree = true)
+        val collapsedY = handle.fetchSemanticsNode().boundsInRoot.top
+        compose.mainClock.autoAdvance = false
+
+        handle.performTouchInput {
+            down(position = center)
+            repeat(4) { moveBy(delta = Offset(0f, 24.dp.toPx())) }
+        }
+        assertEquals(collapsedY, handle.fetchSemanticsNode().boundsInRoot.top, 1f)
+        handle.performTouchInput { up() }
+
+        repeat(20) {
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals(collapsedY, handle.fetchSemanticsNode().boundsInRoot.top, 1f)
+        }
+    }
+
+    @Test
     fun coverFollowsTheSheetWhenADragPausesAndReverses() {
         compose.setContent { Registration(initial = populated()) }
         val cover = compose.onNodeWithTag("pickCover")

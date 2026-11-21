@@ -78,8 +78,10 @@ internal fun RegistrationForm(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .testTag("registrationForm")
+            .verticalScroll(
+                state = rememberScrollState(),
+                overscrollEffect = null,
+            ).testTag("registrationForm")
             .padding(top = 8.dp, bottom = 22.dp),
     ) {
         if (state.metadata is RegistrationMetadataState.Loading) {

@@ -25,7 +25,7 @@ class RidiMetadataParser @Inject constructor() {
             val original = WebUrl.parseOrNull(html.originalUrl)
                 ?: return@withContext MetadataParseResult.Failure(MetadataParseFailureReason.INVALID_PAGE)
             if (MetadataUrlPolicy.validate(html.originalUrl) != null ||
-                (isDetailHost(original.host) && ridiContentId(html.originalUrl) != contentId)
+                (isRidiDetailHost(original.host) && ridiContentId(html.originalUrl) != contentId)
             ) {
                 return@withContext MetadataParseResult.Failure(MetadataParseFailureReason.INVALID_PAGE)
             }
@@ -106,15 +106,6 @@ class RidiMetadataParser @Inject constructor() {
         return textCandidate(authors.joinToString(", "))
     }
 
-    private fun ridiContentId(url: String): String? {
-        val uri = WebUrl.parseOrNull(url) ?: return null
-        if (MetadataUrlPolicy.validate(url) != null || !isDetailHost(uri.host)) return null
-        return detailPath.matchEntire(uri.rawPath)?.groupValues?.get(1)
-    }
-
-    private fun isDetailHost(host: String): Boolean =
-        host.equals("ridibooks.com", ignoreCase = true) || host.equals("www.ridibooks.com", ignoreCase = true)
-
     private fun metaValues(
         document: Document,
         property: String,
@@ -139,7 +130,6 @@ class RidiMetadataParser @Inject constructor() {
     }
 
     private companion object {
-        val detailPath = Regex("/books/([0-9]+)")
         val authorPath = Regex("/author/[0-9]+")
         val commonText = setOf("리디", "리디북스", "만화는 리디")
     }

@@ -1,5 +1,6 @@
 package io.github.sekari.data.metadata
 
+import io.github.sekari.data.repository.NaverSeriesLinkRepository
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.QueueDispatcher
@@ -18,6 +19,7 @@ class LocalMetadataServer : Closeable {
     private val server = MockWebServer()
     private val client: OkHttpClient
     val lookup: WorkMetadataLookup
+    val naverSeriesLinks: NaverSeriesLinkRepository
     val requestCount: Int get() = server.requestCount
 
     init {
@@ -56,6 +58,7 @@ class LocalMetadataServer : Closeable {
             }.build()
         val fetcher = HtmlFetcher(client)
         lookup = WorkMetadataLookup(fetcher, RidiMetadataParser(), SeriesMetadataParser(), KakaoPageResolver(fetcher))
+        naverSeriesLinks = NaverSeriesLinkRepository(fetcher)
     }
 
     fun coverLoader(cacheDirectory: File): CoverPreviewLoader = CoverPreviewLoader(client, cacheDirectory)

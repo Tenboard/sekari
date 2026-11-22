@@ -1,5 +1,6 @@
 package io.github.sekari.feature.library.detail
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -13,31 +14,44 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.github.sekari.domain.model.LibraryCardSummary
@@ -51,17 +65,29 @@ import io.github.sekari.ui.component.BookCover
 import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
 import io.github.sekari.ui.theme.SekariTheme
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import java.io.File
+
+private class OpeningPlatformLink(
+    val linkId: Long,
+)
 
 @Composable
 internal fun DetailScreen(
     state: DetailState,
     savedCoverFile: (String) -> File?,
     onClose: () -> Unit,
+    onOpenLink: suspend (platform: String, url: String) -> Boolean,
 ) {
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    var openLinkJob by remember { mutableStateOf<Job?>(null) }
+    var openingLink by remember { mutableStateOf<OpeningPlatformLink?>(null) }
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = { DetailTopBar(onClose = onClose) },
+        snackbarHost = { SnackbarHost(hostState = snackbar) },
     ) { outerPadding ->
         Box(
             modifier = Modifier
@@ -75,6 +101,20 @@ internal fun DetailScreen(
                 is DetailState.Ready -> WorkDetailContent(
                     detail = state.detail,
                     savedCoverFile = savedCoverFile,
+                    openingLinkId = openingLink?.linkId,
+                    onOpenLink = { platform, link ->
+                        openLinkJob?.cancel()
+                        val request = OpeningPlatformLink(link.id)
+                        openingLink = request
+                        openLinkJob = scope.launch {
+                            val opened = try {
+                                onOpenLink(platform, link.url)
+                            } finally {
+                                if (openingLink === request) openingLink = null
+                            }
+                            if (!opened) snackbar.showSnackbar(message = "링크를 열 수 없습니다.")
+                        }
+                    },
                 )
 
                 DetailState.Loading -> CircularProgressIndicator()
@@ -92,6 +132,8 @@ internal fun DetailScreen(
 private fun WorkDetailContent(
     detail: LibraryWorkDetail,
     savedCoverFile: (String) -> File?,
+    openingLinkId: Long?,
+    onOpenLink: (platform: String, link: PlatformLinkOption) -> Unit,
 ) {
     val editionsByUnit = remember(detail.editions) {
         detail.editions.sortedBy { it.unit?.ordinal ?: Int.MAX_VALUE }.groupBy { it.unit }
@@ -149,6 +191,8 @@ private fun WorkDetailContent(
         EditionHoldings(
             edition = edition,
             unitLabel = unitLabel,
+            openingLinkId = openingLinkId,
+            onOpenLink = onOpenLink,
         )
     }
 }
@@ -203,39 +247,115 @@ private fun DetailHeader(
     }
 }
 
+private data class PlatformLinkOption(
+    val id: Long,
+    val url: String,
+)
+
 @Composable
 private fun EditionHoldings(
     edition: LibraryEditionDetail,
     unitLabel: String,
+    openingLinkId: Long?,
+    onOpenLink: (platform: String, link: PlatformLinkOption) -> Unit,
 ) {
-    if (edition.holdingsByPlatform.isEmpty()) Text(text = "등록된 플랫폼이 없습니다.")
-    edition.holdingsByPlatform.forEach { (platform, holdings) ->
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = platformLabel(platform),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.semantics { heading() },
-            )
-            holdings.forEach { holding ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = holding.ranges
-                            .joinToString { range ->
-                                if (range.first == range.last) "${range.first}$unitLabel" else "${range.first}~${range.last}$unitLabel"
-                            }.ifEmpty { "범위 미입력" },
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    holding.originalUrl?.let { url ->
-                        Text(
-                            text = url,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+    if (edition.holdingsByPlatform.isEmpty()) {
+        Text(text = "등록된 플랫폼이 없습니다.")
+        return
+    }
+
+    var choosingPlatform by rememberSaveable(edition.id) { mutableStateOf<String?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        edition.holdingsByPlatform.forEach { (platform, holdings) ->
+            val links = holdings.mapNotNull { holding ->
+                holding.originalUrl?.takeIf(String::isNotBlank)?.let { url -> PlatformLinkOption(holding.linkId, url) }
+            }
+            val singleLink = links.singleOrNull()
+            val linkAction = if (links.isEmpty()) {
+                Modifier
+            } else {
+                Modifier.clickable(role = Role.Button) {
+                    if (singleLink == null) choosingPlatform = platform else onOpenLink(platform, singleLink)
                 }
+            }
+            ListItem(
+                modifier = Modifier
+                    .clip(MaterialTheme.shapes.small)
+                    .then(linkAction),
+                supportingContent = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        holdings.forEach { holding ->
+                            Text(
+                                text = holding.ranges
+                                    .joinToString { range ->
+                                        if (range.first == range.last) {
+                                            "${range.first}$unitLabel"
+                                        } else {
+                                            "${range.first}~${range.last}$unitLabel"
+                                        }
+                                    }.ifEmpty { "범위 미입력" },
+                            )
+                        }
+                        if (links.isEmpty()) Text(text = "등록된 링크가 없습니다.")
+                        singleLink?.let { link ->
+                            Text(
+                                text = link.url,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                },
+                trailingContent = {
+                    when {
+                        links.any { it.id == openingLinkId } -> CircularProgressIndicator(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .semantics { contentDescription = "링크를 여는 중" },
+                            strokeWidth = 2.dp,
+                        )
+
+                        links.isNotEmpty() -> AppIcon(symbol = AppSymbol.NEXT)
+                    }
+                },
+            ) { Text(text = platformLabel(platform)) }
+            if (choosingPlatform == platform && links.size > 1) {
+                PlatformLinkDialog(
+                    links = links,
+                    onDismiss = { choosingPlatform = null },
+                    onOpenLink = { link ->
+                        choosingPlatform = null
+                        onOpenLink(platform, link)
+                    },
+                )
             }
         }
     }
+}
+
+@Composable
+private fun PlatformLinkDialog(
+    links: List<PlatformLinkOption>,
+    onDismiss: () -> Unit,
+    onOpenLink: (PlatformLinkOption) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = "열 링크 선택") },
+        text = {
+            LazyColumn {
+                items(
+                    items = links,
+                    key = { it.id },
+                ) { link ->
+                    ListItem(onClick = { onOpenLink(link) }) { Text(text = link.url) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(text = "취소") }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -270,7 +390,9 @@ private fun DetailScreenPreview() {
                 id = 1,
                 unit = LibraryEditionUnit.VOLUME,
                 label = "",
-                holdingsByPlatform = mapOf("RIDI" to listOf(LibraryPlatformHolding(1, null, null, listOf(1L..10L)))),
+                holdingsByPlatform = mapOf(
+                    "RIDI" to listOf(LibraryPlatformHolding(1, "https://link.ridi.com/m2btumd", null, listOf(1L..10L))),
+                ),
             ),
         ),
     )
@@ -279,6 +401,7 @@ private fun DetailScreenPreview() {
             state = DetailState.Ready(detail),
             savedCoverFile = { null },
             onClose = {},
+            onOpenLink = { _, _ -> true },
         )
     }
 }

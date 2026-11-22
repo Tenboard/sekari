@@ -26,19 +26,26 @@ class HtmlFetcher internal constructor(
     private val client: OkHttpClient,
     private val timeoutMillis: Long = HTML_FETCH_TIMEOUT_MILLIS,
 ) {
-    suspend fun fetch(originalUrl: String): HtmlFetchResult {
+    suspend fun fetch(originalUrl: String): HtmlFetchResult = fetch(originalUrl) { true }
+
+    internal suspend fun fetch(
+        originalUrl: String,
+        allowsUrl: (HttpUrl) -> Boolean,
+    ): HtmlFetchResult {
         currentCoroutineContext().ensureActive()
         MetadataUrlPolicy.validate(originalUrl)?.let { return HtmlFetchResult.Failure(originalUrl, it) }
         val url = originalUrl.toHttpUrlOrNull()
             ?: return HtmlFetchResult.Failure(originalUrl, HtmlFetchFailureReason.INVALID_URL)
         MetadataUrlPolicy.validate(url.toString())?.let { return HtmlFetchResult.Failure(originalUrl, it) }
-        return withTimeoutOrNull(timeoutMillis.milliseconds) { followRedirects(originalUrl, url) }
+        if (!allowsUrl(url)) return HtmlFetchResult.Failure(originalUrl, HtmlFetchFailureReason.UNSUPPORTED_URL)
+        return withTimeoutOrNull(timeoutMillis.milliseconds) { followRedirects(originalUrl, url, allowsUrl) }
             ?: HtmlFetchResult.Failure(originalUrl, HtmlFetchFailureReason.TIMEOUT)
     }
 
     private suspend fun followRedirects(
         originalUrl: String,
         initialUrl: HttpUrl,
+        allowsUrl: (HttpUrl) -> Boolean,
     ): HtmlFetchResult {
         var currentUrl = initialUrl
         var redirectCount = 0
@@ -63,6 +70,9 @@ class HtmlFetcher internal constructor(
                     MetadataUrlPolicy.validate(target)?.let { return redirectFailure(originalUrl, step.statusCode, it) }
                     val nextUrl = target.toHttpUrlOrNull() ?: return redirectFailure(originalUrl, step.statusCode)
                     MetadataUrlPolicy.validate(nextUrl.toString())?.let { return redirectFailure(originalUrl, step.statusCode, it) }
+                    if (!allowsUrl(nextUrl)) {
+                        return redirectFailure(originalUrl, step.statusCode, HtmlFetchFailureReason.UNSUPPORTED_URL)
+                    }
                     if (!visited.add(nextUrl.newBuilder().fragment(null).build())) {
                         return redirectFailure(originalUrl, step.statusCode)
                     }

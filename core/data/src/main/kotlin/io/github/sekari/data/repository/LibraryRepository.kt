@@ -14,7 +14,17 @@ interface LibraryRepository {
 
     fun observeWorkDetail(workId: Long): Flow<WorkDetailRecord?>
 
+    suspend fun findMatchingWorks(
+        title: String,
+        kind: String,
+    ): List<WorkDetailRecord>
+
     suspend fun saveNewWork(request: NewWorkRequest): Long
+
+    suspend fun addToWork(
+        workId: Long,
+        request: NewWorkRequest,
+    ): Long
 
     suspend fun save(request: SaveRequest): SaveResult
 }

@@ -4,8 +4,12 @@ import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import io.github.sekari.data.metadata.WorkMetadataLookup
+import io.github.sekari.data.repository.CoverRepository
+import io.github.sekari.data.repository.CoverRepositoryImpl
 import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.data.repository.LibraryRepositoryImpl
+import io.github.sekari.data.repository.WorkMetadataRepository
 import javax.inject.Singleton
 
 @Module
@@ -13,5 +17,12 @@ import javax.inject.Singleton
 internal abstract class DataModule {
     @Binds
     @Singleton
+    abstract fun bindCoverRepository(repository: CoverRepositoryImpl): CoverRepository
+
+    @Binds
+    @Singleton
     abstract fun bindLibraryRepository(repository: LibraryRepositoryImpl): LibraryRepository
+
+    @Binds
+    abstract fun bindWorkMetadataRepository(repository: WorkMetadataLookup): WorkMetadataRepository
 }

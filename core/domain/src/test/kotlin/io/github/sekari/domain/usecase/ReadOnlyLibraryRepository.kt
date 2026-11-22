@@ -14,7 +14,17 @@ internal abstract class ReadOnlyLibraryRepository : LibraryRepository {
 
     override fun observeWorkDetail(workId: Long): Flow<WorkDetailRecord?> = error("Unexpected detail query")
 
+    override suspend fun findMatchingWorks(
+        title: String,
+        kind: String,
+    ): Nothing = error("Unexpected query")
+
     override suspend fun saveNewWork(request: NewWorkRequest): Nothing = error("Unexpected write")
+
+    override suspend fun addToWork(
+        workId: Long,
+        request: NewWorkRequest,
+    ): Nothing = error("Unexpected write")
 
     override suspend fun save(request: SaveRequest): Nothing = error("Unexpected write")
 }

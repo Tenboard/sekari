@@ -55,6 +55,7 @@ internal fun RegistrationContent(
     val closing by model.closing.collectAsStateWithLifecycle()
     val closed by model.closed.collectAsStateWithLifecycle()
     val message by model.message.collectAsStateWithLifecycle()
+    val workChoice by model.workChoice.collectAsStateWithLifecycle()
     val metadataRequest by model.metadataWebViewRequest.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(
@@ -118,5 +119,16 @@ internal fun RegistrationContent(
                 onAction = model::onAction,
             )
         }
+    }
+    workChoice?.let { choice ->
+        RegistrationWorkChoiceDialog(
+            works = choice.works,
+            coverFiles = choice.coverFiles,
+            saving = saving,
+            canAddToExistingWork = choice.canAddToExistingWork,
+            onDismiss = model::dismissWorkChoice,
+            onSaveAsNew = model::saveAsNewWork,
+            onAdd = model::addToExistingWork,
+        )
     }
 }

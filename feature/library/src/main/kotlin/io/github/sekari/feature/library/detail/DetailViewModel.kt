@@ -6,7 +6,7 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
-import io.github.sekari.data.CoverStorage
+import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.NaverSeriesLinkRepository
 import io.github.sekari.domain.model.LibraryWorkDetail
 import io.github.sekari.domain.usecase.ObserveWorkDetailUseCase
@@ -22,7 +22,7 @@ import java.io.File
 internal class DetailViewModel @AssistedInject constructor(
     @Assisted workId: Long,
     observeWorkDetail: ObserveWorkDetailUseCase,
-    private val covers: CoverStorage,
+    private val covers: CoverRepository,
     private val naverSeriesLinks: NaverSeriesLinkRepository,
 ) : ViewModel() {
     @AssistedFactory

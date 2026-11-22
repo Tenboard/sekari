@@ -131,6 +131,16 @@ interface LibraryDao {
     fun observeWorks(): Flow<List<Work>>
 
     @Transaction
+    @Query("SELECT * FROM works WHERE title = :title AND kind = :kind ORDER BY id DESC")
+    suspend fun findMatchingWorks(
+        title: String,
+        kind: String,
+    ): List<WorkDetailRecord>
+
+    @Query("SELECT * FROM works WHERE id = :id")
+    suspend fun findWork(id: Long): Work?
+
+    @Transaction
     @Query("SELECT * FROM works WHERE id = :workId")
     fun observeWorkDetail(workId: Long): Flow<WorkDetailRecord?>
 
@@ -141,11 +151,29 @@ interface LibraryDao {
     @Query("SELECT * FROM editions WHERE id = :id")
     suspend fun findEdition(id: Long): Edition?
 
+    @Query("SELECT id FROM editions WHERE workId = :workId AND unit = :unit AND label = '' LIMIT 2")
+    suspend fun findUnnamedEditionIds(
+        workId: Long,
+        unit: EditionUnit,
+    ): List<Long>
+
     @Query("SELECT * FROM platform_links WHERE editionId = :editionId AND url = :url LIMIT 1")
     suspend fun findLink(
         editionId: Long,
         url: String,
     ): PlatformLink?
+
+    @Query(
+        """
+        SELECT holding_ranges.* FROM holding_ranges
+        JOIN platform_links ON platform_links.id = holding_ranges.platformLinkId
+        WHERE platform_links.editionId = :editionId AND platform_links.platform = :platform
+        """,
+    )
+    suspend fun findHoldingRanges(
+        editionId: Long,
+        platform: String,
+    ): List<HoldingRange>
 
     @Insert
     suspend fun insertWork(work: Work): Long

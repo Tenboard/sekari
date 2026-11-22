@@ -7,14 +7,13 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import io.github.sekari.data.CoverStorage
-import io.github.sekari.data.metadata.CoverPreviewLoader
+import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.data.metadata.KakaoPageTarget
 import io.github.sekari.data.metadata.MetadataLookupResult
-import io.github.sekari.data.metadata.WorkMetadataLookup
 import io.github.sekari.data.metadata.WorkMetadataResult
 import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
+import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewFailureReason
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewResult
@@ -42,29 +41,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import javax.inject.Inject
-import kotlin.time.Duration.Companion.milliseconds
+
+internal data class RegistrationWorkChoice(
+    val works: List<WorkDetailRecord>,
+    val canAddToExistingWork: Boolean,
+    val coverFiles: Map<Long, File>,
+)
 
 @HiltViewModel
-internal class RegistrationViewModel internal constructor(
-    private val covers: CoverStorage,
+internal class RegistrationViewModel @Inject constructor(
+    private val covers: CoverRepository,
     private val saved: SavedStateHandle,
-    private val lookupMetadata: suspend (String) -> MetadataLookupResult,
-    private val metadataTimeoutMillis: Long = 15_000,
-    private val loadCoverPreview: suspend (String) -> File?,
-    private val saveNewWork: suspend (NewWorkRequest) -> Long,
+    private val lookupMetadata: LookupRegistrationMetadataUseCase,
+    private val library: LibraryRepository,
 ) : ViewModel() {
-    @Inject
-    constructor(
-        covers: CoverStorage,
-        saved: SavedStateHandle,
-        lookup: WorkMetadataLookup,
-        previewLoader: CoverPreviewLoader,
-        library: LibraryRepository,
-    ) : this(covers, saved, lookup::lookup, loadCoverPreview = previewLoader::load, saveNewWork = library::saveNewWork)
-
     private var coverImport: Job? = null
     private var coverDownload: Job? = null
     private var pendingCoverItem: RegistrationItem? = null
@@ -100,6 +92,8 @@ internal class RegistrationViewModel internal constructor(
         }.stateIn(viewModelScope, SharingStarted.Eagerly, true)
     private val _saving = MutableStateFlow(false)
     val saving: StateFlow<Boolean> = _saving.asStateFlow()
+    private val _workChoice = MutableStateFlow<RegistrationWorkChoice?>(null)
+    val workChoice: StateFlow<RegistrationWorkChoice?> = _workChoice.asStateFlow()
     private val _closing = MutableStateFlow(false)
     val closing: StateFlow<Boolean> = _closing.asStateFlow()
     private val _closed = MutableStateFlow(false)
@@ -109,7 +103,6 @@ internal class RegistrationViewModel internal constructor(
     val message: StateFlow<String?> = _message.asStateFlow()
 
     init {
-        require(metadataTimeoutMillis > 0)
         // Entry removal clears this scope; configuration changes retain the ViewModel.
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -124,7 +117,7 @@ internal class RegistrationViewModel internal constructor(
     }
 
     fun selectCover(uri: Uri) {
-        if (_saving.value || _coverLoading.value || _closing.value || _state.value.inputLocked) return
+        if (_saving.value || _coverLoading.value || _closing.value || _state.value.inputLocked || _workChoice.value != null) return
         cancelPendingCover()
         val request = ++coverRequest
         _coverLoading.value = true
@@ -162,20 +155,61 @@ internal class RegistrationViewModel internal constructor(
     }
 
     fun registerNewWork() {
+        if (_workChoice.value == null) register(checkMatchingWorks = true)
+    }
+
+    fun dismissWorkChoice() {
+        _workChoice.value = null
+    }
+
+    fun saveAsNewWork() {
+        if (_workChoice.value != null) register()
+    }
+
+    fun addToExistingWork(workId: Long) {
+        val choice = _workChoice.value ?: return
+        if (choice.canAddToExistingWork && choice.works.any { it.work.id == workId }) register(workId = workId)
+    }
+
+    private fun register(
+        checkMatchingWorks: Boolean = false,
+        workId: Long? = null,
+    ) {
         val form = _state.value
         if (_saving.value || _closing.value || form.inputLocked || form.showDiscardConfirmation) return
         _saving.value = true
+        dismissWorkChoice()
         viewModelScope.launch {
             var uncommittedCover: String? = null
             try {
                 val request = createNewWorkRequest()
-                uncommittedCover = persistCurrentCover()
+                if (checkMatchingWorks) {
+                    val matches = library.findMatchingWorks(request.title, request.kind)
+                    if (matches.isNotEmpty()) {
+                        val coverFiles = withContext(Dispatchers.IO) {
+                            buildMap {
+                                for ((work) in matches) {
+                                    val file = work.coverFileName?.let(covers::savedFileFor)
+                                    if (file != null && file.isFile) put(work.id, file)
+                                }
+                            }
+                        }
+                        _workChoice.value = RegistrationWorkChoice(matches, request.canAddToExistingWork, coverFiles)
+                        return@launch
+                    }
+                }
+                if (workId == null) uncommittedCover = persistCurrentCover()
                 currentCoroutineContext().ensureActive()
                 // Once Room starts, keep its commit and the cover ownership change together.
                 withContext(NonCancellable) {
-                    saveNewWork(request.copy(coverFileName = uncommittedCover))
-                    uncommittedCover = null
-                    notify("새 작품을 등록했어요.")
+                    if (workId == null) {
+                        library.saveNewWork(request.copy(coverFileName = uncommittedCover))
+                        uncommittedCover = null
+                        notify("새 작품을 등록했어요.")
+                    } else {
+                        library.addToWork(workId, request)
+                        notify("기존 작품에 추가했어요.")
+                    }
                     finishRegistration().join()
                 }
             } catch (cancelled: CancellationException) {
@@ -200,7 +234,7 @@ internal class RegistrationViewModel internal constructor(
     }
 
     fun onAction(action: RegistrationAction) {
-        if (_saving.value || _closing.value) return
+        if (_saving.value || _closing.value || _workChoice.value != null) return
         when (action) {
             is RegistrationAction.FetchMetadata -> {
                 fetchMetadata(action.itemId)
@@ -258,17 +292,16 @@ internal class RegistrationViewModel internal constructor(
             applyMetadata(requestId, it)
             return
         }
-        val deadline = SystemClock.elapsedRealtime() + metadataTimeoutMillis
+        val deadline = lookupMetadata.deadlineElapsedRealtimeMillis()
         metadataJob =
             viewModelScope.launch(start = CoroutineStart.LAZY) {
                 try {
                     val completed =
-                        withTimeoutOrNull((deadline - SystemClock.elapsedRealtime()).milliseconds) {
-                            val result = lookupMetadata(loading.url)
-                            if (!isCurrentMetadataRequest(requestId)) return@withTimeoutOrNull
+                        lookupMetadata(loading.url, deadline) { result ->
+                            if (!isCurrentMetadataRequest(requestId)) return@lookupMetadata
                             if (SystemClock.elapsedRealtime() >= deadline) {
                                 failMetadata(requestId, metadataTimeoutMessage())
-                                return@withTimeoutOrNull
+                                return@lookupMetadata
                             }
                             when (result) {
                                 is MetadataLookupResult.Success -> applyMetadata(requestId, result.result)
@@ -399,7 +432,7 @@ internal class RegistrationViewModel internal constructor(
                 return@launch
             }
             val file = try {
-                loadCoverPreview(url)
+                covers.loadPreview(url)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

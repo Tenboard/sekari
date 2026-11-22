@@ -36,12 +36,18 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.CoverStorage
+import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.metadata.KakaoPageTarget
 import io.github.sekari.data.metadata.LocalMetadataServer
 import io.github.sekari.data.metadata.MetadataLookupResult
+import io.github.sekari.data.model.NewWorkItem
 import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.repository.InMemoryLibrary
+import io.github.sekari.data.repository.LibraryRepository
+import io.github.sekari.data.repository.WorkMetadataRepository
+import io.github.sekari.domain.model.LibraryEditionUnit
+import io.github.sekari.domain.usecase.ObserveWorkDetailUseCase
 import io.github.sekari.feature.library.registration.metadata.KakaoMetadataWebView
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewResult
 import io.github.sekari.ui.theme.SekariTheme
@@ -49,6 +55,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -66,6 +73,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -268,7 +276,7 @@ class RegistrationMetadataIntegrationTest {
                 val session = showRegistration(
                     loadCoverPreview = server.coverLoader(context.cacheDir)::load,
                     lookupMetadata = server.lookup::lookup,
-                    saveNewWork = library.repository::saveNewWork,
+                    library = library.repository,
                 )
                 compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
                 compose.onNodeWithTag("registrationAuthor").performScrollTo().performTextReplacement("직접 입력한 작가")
@@ -455,7 +463,7 @@ class RegistrationMetadataIntegrationTest {
                 val session = showRegistration(
                     loadCoverPreview = server.coverLoader(context.cacheDir)::load,
                     lookupMetadata = server.lookup::lookup,
-                    saveNewWork = library.repository::saveNewWork,
+                    library = library.repository,
                 )
                 startFetch("https://ridibooks.com/books/1019109406")
                 awaitCover("불러온 표지")
@@ -483,10 +491,11 @@ class RegistrationMetadataIntegrationTest {
     fun registerButtonSavesTitleOnlyOnceAcrossRepeatedClicks() {
         InMemoryLibrary(instrumentation.targetContext).use { library ->
             val proceed = CompletableDeferred<Unit>()
-            val session = showRegistration(saveNewWork = {
+            val repository = TestRegistrationRepository {
                 proceed.await()
                 library.repository.saveNewWork(it)
-            })
+            }
+            val session = showRegistration(library = repository)
             val title = "표지 없는 작품"
             compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
             val button = compose.onNodeWithTag("registerBook").performScrollTo().assertIsEnabled()
@@ -506,6 +515,224 @@ class RegistrationMetadataIntegrationTest {
     }
 
     @Test
+    fun matchingTitleAndKindLetsTheUserChooseWhichWorkReceivesTheHoldings() {
+        val title = "동명 작품"
+        InMemoryLibrary(instrumentation.targetContext).use { library ->
+            val repository = library.repository
+            val (first, second) = runBlocking {
+                val request = NewWorkRequest(title = title, kind = "COMIC", authorDisplay = "같은 작가")
+                val ridi = NewWorkItem(Platform.RIDI, EditionUnit.VOLUME, ranges = listOf(1L..3L))
+                val series = NewWorkItem(Platform.NAVER_SERIES, EditionUnit.EPISODE, ranges = listOf(4L..6L))
+                val first = repository.saveNewWork(request.copy(items = listOf(ridi)))
+                val second = repository.saveNewWork(request.copy(items = listOf(series)))
+                repository.saveNewWork(request.copy(kind = "LIGHT_NOVEL"))
+                first to second
+            }
+            val session = showRegistration(library = repository)
+            compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(" $title ")
+            compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            choosePlatform(Platform.NAVER_SERIES)
+            compose.onNodeWithTag("unit-volume-1").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithTag("range-start-2").performScrollTo().performTextReplacement("2")
+            compose.onNodeWithTag("range-end-2").performScrollTo().performTextReplacement("4")
+            compose.onNodeWithTag("registerBook").performScrollTo().performClick()
+
+            compose.waitUntil(5_000) {
+                session.model.workChoice.value != null && !session.model.saving.value
+            }
+            compose.onNodeWithTag("matchingWorkDialog").assertIsDisplayed()
+            assertEquals(
+                listOf(second, first),
+                requireNotNull(session.model.workChoice.value).works.map { it.work.id },
+            )
+            compose.onNodeWithText("리디 · 1~3권", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("네이버 시리즈 · 4~6화", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("작품 번호", substring = true, useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithTag("saveAsNewWork").assertIsEnabled()
+            compose.onNodeWithTag("addToExistingWork").assertIsNotEnabled()
+            compose.onNodeWithTag("matchingWork-$first").performScrollTo().performClick()
+            compose.onNodeWithTag("addToExistingWork").assertIsEnabled().performClick()
+            compose.waitUntil(5_000) { session.model.closed.value }
+
+            runBlocking {
+                val observeDetail = ObserveWorkDetailUseCase(repository)
+                val saved = requireNotNull(observeDetail(first).first())
+                val edition = saved.editions.single()
+                assertEquals(LibraryEditionUnit.VOLUME, edition.unit)
+                assertEquals(
+                    listOf(2L..4L),
+                    edition.holdingsByPlatform
+                        .getValue(Platform.NAVER_SERIES.name)
+                        .single()
+                        .ranges,
+                )
+                assertEquals(
+                    listOf(1L..3L),
+                    edition.holdingsByPlatform
+                        .getValue(Platform.RIDI.name)
+                        .single()
+                        .ranges,
+                )
+                val otherEdition = requireNotNull(observeDetail(second).first()).editions.single()
+                assertEquals(LibraryEditionUnit.EPISODE, otherEdition.unit)
+                assertEquals(
+                    listOf(4L..6L),
+                    otherEdition.holdingsByPlatform
+                        .getValue(Platform.NAVER_SERIES.name)
+                        .single()
+                        .ranges,
+                )
+                assertEquals(3, repository.works.first().size)
+            }
+        }
+    }
+
+    @Test
+    fun matchingWorksWithLinksAndNoHoldingsShowTheirEditionUnits() {
+        val title = "동명 링크 작품"
+        InMemoryLibrary(instrumentation.targetContext).use { library ->
+            val repository = library.repository
+            runBlocking {
+                val request = NewWorkRequest(title = title, kind = "COMIC", authorDisplay = "같은 작가")
+                val ridi = NewWorkItem(Platform.RIDI, EditionUnit.VOLUME, rawInput = "https://ridibooks.com/books/1019109406")
+                repository.saveNewWork(request.copy(items = listOf(ridi)))
+                repository.saveNewWork(request.copy(items = listOf(ridi.copy(unit = EditionUnit.EPISODE))))
+            }
+            val session = showRegistration(library = repository)
+            compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+            compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            compose
+                .onNodeWithTag("registerBook")
+                .performScrollTo()
+                .assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
+
+            compose.waitUntil(5_000) {
+                session.model.workChoice.value != null && !session.model.saving.value
+            }
+            compose.onNodeWithTag("matchingWorkDialog").assertIsDisplayed()
+            compose.onNodeWithText("리디 · 단행본(권) · 보유 범위 없음", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("리디 · 연재(화) · 보유 범위 없음", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("작품 번호", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun matchingWorksShowThumbnailsOnlyForAvailableSavedCovers() {
+        val context = instrumentation.targetContext
+        val title = "표지 비교 작품"
+        val cover = requireNotNull(CoverStorage(context).savedFileFor("${UUID.randomUUID()}.png"))
+        try {
+            cover.parentFile?.mkdirs()
+            cover.writeBytes(syntheticCoverPng())
+            InMemoryLibrary(context).use { library ->
+                val repository = library.repository
+                val (covered, missingCover) = runBlocking {
+                    val request = NewWorkRequest(title = title, kind = "COMIC", coverFileName = cover.name)
+                    val covered = repository.saveNewWork(request)
+                    val missingCover = repository.saveNewWork(
+                        request.copy(
+                            authorDisplay = "다른 작가",
+                            coverFileName = "${UUID.randomUUID()}.png",
+                            items = listOf(NewWorkItem(Platform.RIDI, EditionUnit.VOLUME, ranges = listOf(2L..4L))),
+                        ),
+                    )
+                    covered to missingCover
+                }
+                val session = showRegistration(library = repository)
+                compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+                compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+                compose
+                    .onNodeWithTag("registerBook")
+                    .performScrollTo()
+                    .assertIsEnabled()
+                    .performSemanticsAction(SemanticsActions.OnClick)
+
+                compose.waitUntil(5_000) {
+                    session.model.workChoice.value != null && !session.model.saving.value
+                }
+                compose.onNodeWithTag("matchingWorkDialog").assertIsDisplayed()
+                compose.onNodeWithTag("matchingWorkCover-$covered", useUnmergedTree = true).assertIsDisplayed()
+                compose.onNodeWithTag("matchingWorkCover-$missingCover", useUnmergedTree = true).assertDoesNotExist()
+                compose.onNodeWithText("다른 작가 · 만화", useUnmergedTree = true).assertIsDisplayed()
+                compose.onNodeWithText("리디 · 2~4권", useUnmergedTree = true).assertIsDisplayed()
+            }
+        } finally {
+            cover.delete()
+        }
+    }
+
+    @Test
+    fun emptyOrUntypedDraftCanOnlyBeRegisteredAsANewWork() {
+        val title = "따로 등록할 동명 작품"
+        val url = "https://ridibooks.com/books/1019109406"
+        InMemoryLibrary(instrumentation.targetContext).use { library ->
+            val repository = library.repository
+            val original = runBlocking {
+                val ridi = NewWorkItem(Platform.RIDI, EditionUnit.VOLUME, rawInput = url, ranges = listOf(1L..3L))
+                val series = NewWorkItem(Platform.NAVER_SERIES, EditionUnit.EPISODE, ranges = listOf(4L..6L))
+                val workId = repository.saveNewWork(NewWorkRequest(title = title, kind = "UNKNOWN", items = listOf(ridi, series)))
+                requireNotNull(repository.observeWorkDetail(workId).first())
+            }
+            val existing = original.work.id
+            val session = showRegistration(library = repository)
+            compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+            compose
+                .onNodeWithTag("registerBook")
+                .performScrollTo()
+                .assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
+
+            compose.waitUntil(5_000) {
+                session.model.workChoice.value != null && !session.model.saving.value
+            }
+            compose.onNodeWithTag("matchingWorkDialog").assertIsDisplayed()
+            compose.onNodeWithText("리디 · 1~3권", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("네이버 시리즈 · 4~6화", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithTag("addToExistingWork").assertIsNotEnabled()
+            compose.runOnIdle { session.model.addToExistingWork(existing) }
+            compose.onNodeWithTag("matchingWorkDialog").assertIsDisplayed()
+            compose.onNodeWithText("취소").performClick()
+            compose.onNodeWithTag("matchingWorkDialog").assertDoesNotExist()
+            compose.onNodeWithTag("registrationTitle").assertTextContains(title)
+            assertEquals(
+                existing,
+                runBlocking {
+                    repository
+                        .findMatchingWorks(title, "UNKNOWN")
+                        .single()
+                        .work.id
+                },
+            )
+
+            choosePlatform(Platform.RIDI)
+            compose.onNodeWithTag("link-1").performScrollTo().performTextReplacement(url)
+            compose
+                .onNodeWithTag("registerBook")
+                .performScrollTo()
+                .assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitUntil(5_000) {
+                session.model.workChoice.value != null && !session.model.saving.value
+            }
+            compose.onNodeWithTag("addToExistingWork").assertIsNotEnabled()
+            compose.onNodeWithTag("saveAsNewWork").assertIsEnabled().performClick()
+            compose.waitUntil(5_000) { session.model.closed.value }
+
+            val works = runBlocking { repository.findMatchingWorks(title, "UNKNOWN") }
+            assertEquals(2, works.size)
+            assertEquals(original, works.single { it.work.id == existing })
+            assertNull(
+                works
+                    .single { it.work.id != existing }
+                    .editions
+                    .single()
+                    .edition.unit,
+            )
+        }
+    }
+
+    @Test
     @SdkSuppress(minSdkVersion = 29)
     fun clearingTheViewModelAfterRoomCommitsKeepsTheOfflineCover() {
         val context = instrumentation.targetContext
@@ -513,12 +740,13 @@ class RegistrationMetadataIntegrationTest {
         InMemoryLibrary(context).use { library ->
             val committed = CompletableDeferred<Unit>()
             val deliver = CompletableDeferred<Unit>()
-            val session = showRegistration(saveNewWork = {
+            val repository = TestRegistrationRepository {
                 val id = library.repository.saveNewWork(it)
                 committed.complete(Unit)
                 deliver.await()
                 id
-            })
+            }
+            val session = showRegistration(library = repository)
             val job = requireNotNull(session.model.viewModelScope.coroutineContext[Job])
             try {
                 compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
@@ -548,10 +776,11 @@ class RegistrationMetadataIntegrationTest {
         val title = "표지 재선택 작품"
         InMemoryLibrary(context).use { library ->
             val requests = CopyOnWriteArrayList<NewWorkRequest>()
-            val session = showRegistration(saveNewWork = { request ->
+            val repository = TestRegistrationRepository { request ->
                 requests += request
                 library.repository.saveNewWork(request)
-            })
+            }
+            val session = showRegistration(library = repository)
             try {
                 compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
                 compose.onNodeWithTag("registrationAuthor").performScrollTo().performTextReplacement("직접 입력한 작가")
@@ -598,11 +827,12 @@ class RegistrationMetadataIntegrationTest {
             val storage = CoverStorage(instrumentation.targetContext)
             val attempts = CopyOnWriteArrayList<String>()
             val title = "직접 선택한 표지의 작품"
-            val session = showRegistration(saveNewWork = { request ->
+            val repository = TestRegistrationRepository { request ->
                 attempts += requireNotNull(request.coverFileName)
                 if (attempts.size == 1) throw IOException("테스트 저장 실패")
                 library.repository.saveNewWork(request)
-            })
+            }
+            val session = showRegistration(library = repository)
             try {
                 compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
                 val preview = selectManualCover(session)
@@ -696,7 +926,11 @@ class RegistrationMetadataIntegrationTest {
             .use { it.readText() }
 
     private fun choosePlatform(platform: Platform) {
-        compose.onNodeWithTag("platform-1").performScrollTo().performClick()
+        compose
+            .onNodeWithTag("platform-1")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag("platform-1-${platform.name}").performClick()
     }
 
@@ -825,9 +1059,9 @@ class RegistrationMetadataIntegrationTest {
     private fun showRegistration(
         webViewUnavailable: Boolean = false,
         expireDuringWebViewCreation: Boolean = false,
-        metadataTimeoutMillis: Long = 15_000,
+        metadataTimeoutMillis: Long = REGISTRATION_METADATA_TIMEOUT_MILLIS,
         loadCoverPreview: suspend (String) -> File? = { null },
-        saveNewWork: suspend (NewWorkRequest) -> Long = { error("이 테스트에서 등록이 호출됐습니다.") },
+        library: LibraryRepository = TestRegistrationRepository(),
         lookupMetadata: suspend (String) -> MetadataLookupResult = ::target,
     ): Session {
         val html = instrumentation.context.assets
@@ -836,15 +1070,16 @@ class RegistrationMetadataIntegrationTest {
         lateinit var created: Session
         instrumentation.runOnMainSync {
             val model = RegistrationViewModel(
-                covers = CoverStorage(instrumentation.targetContext),
+                covers = TestCoverRepository(CoverStorage(instrumentation.targetContext), loadCoverPreview),
                 saved = SavedStateHandle(),
-                lookupMetadata = { url ->
-                    created.resolvedUrls += url
-                    lookupMetadata(url)
-                },
-                metadataTimeoutMillis = metadataTimeoutMillis,
-                loadCoverPreview = loadCoverPreview,
-                saveNewWork = saveNewWork,
+                lookupMetadata = LookupRegistrationMetadataUseCase(
+                    repository = WorkMetadataRepository { url ->
+                        created.resolvedUrls += url
+                        lookupMetadata(url)
+                    },
+                    timeoutMillis = metadataTimeoutMillis,
+                ),
+                library = library,
             )
             created = Session(model)
             store.put("registration", model)

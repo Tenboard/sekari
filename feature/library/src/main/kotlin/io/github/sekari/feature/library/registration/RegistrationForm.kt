@@ -447,7 +447,7 @@ private fun PlatformRegistration(
                     modifier = Modifier.padding(top = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    FieldLabel(label = "판본")
+                    FieldLabel(label = "보유 단위")
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         RegistrationUnit.entries.forEach { unit ->
                             ChoiceButton(

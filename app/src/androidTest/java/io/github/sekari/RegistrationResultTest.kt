@@ -109,7 +109,7 @@ class RegistrationResultTest {
         end.performTextReplacement("6")
         submit.performClick()
 
-        val overlap = "같은 플랫폼·판본의 기존 보유 범위와 겹쳐요."
+        val overlap = "같은 플랫폼의 기존 보유 범위와 겹쳐요."
         compose.waitUntil(5_000) { compose.onAllNodesWithText(overlap).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(overlap).assertIsDisplayed()
         start.assertTextContains("3")

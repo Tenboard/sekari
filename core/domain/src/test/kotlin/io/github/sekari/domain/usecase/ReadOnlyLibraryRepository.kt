@@ -30,11 +30,10 @@ internal abstract class ReadOnlyLibraryRepository : LibraryRepository {
 
     override suspend fun addPlatform(
         workId: Long,
-        editionId: Long?,
+        unit: EditionUnit?,
         platform: Platform,
         rawInput: String,
         range: LongRange?,
-        unit: EditionUnit?,
     ): Nothing = error("Unexpected write")
 
     override suspend fun addHoldingRange(

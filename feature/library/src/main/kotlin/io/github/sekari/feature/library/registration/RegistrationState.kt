@@ -188,7 +188,7 @@ private fun validateRegistration(state: RegistrationUiState): RegistrationValida
     }
     for (itemIds in itemsByEditionAndUrl.values.filter { it.size > 1 }) {
         for (id in itemIds) {
-            errors[id] = errors.getValue(id).copy(groupError = "같은 판본에 같은 링크가 있어요. 보유 범위는 한 항목에 추가해 주세요.")
+            errors[id] = errors.getValue(id).copy(groupError = "같은 단위에 같은 링크가 있어요. 보유 범위는 한 항목에 추가해 주세요.")
         }
     }
     for ((index, range) in enteredRanges.withIndex()) {
@@ -198,7 +198,7 @@ private fun validateRegistration(state: RegistrationUiState): RegistrationValida
             ) {
                 for (conflict in listOf(range, other)) {
                     val itemErrors = errors.getValue(conflict.itemId)
-                    errors[conflict.itemId] = itemErrors.copy(ranges = itemErrors.ranges + (conflict.rangeId to "같은 플랫폼·판본의 범위가 겹쳐요."))
+                    errors[conflict.itemId] = itemErrors.copy(ranges = itemErrors.ranges + (conflict.rangeId to "같은 플랫폼에서 같은 단위의 범위가 겹쳐요."))
                 }
             }
         }

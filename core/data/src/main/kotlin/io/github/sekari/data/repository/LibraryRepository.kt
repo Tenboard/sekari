@@ -37,11 +37,10 @@ interface LibraryRepository {
 
     suspend fun addPlatform(
         workId: Long,
-        editionId: Long?,
+        unit: EditionUnit?,
         platform: Platform,
         rawInput: String,
         range: LongRange?,
-        unit: EditionUnit? = null,
     )
 
     suspend fun save(request: SaveRequest): SaveResult

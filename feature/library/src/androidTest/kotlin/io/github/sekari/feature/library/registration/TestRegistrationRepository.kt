@@ -14,7 +14,7 @@ internal class TestRegistrationRepository(
     private val saveNewWork: suspend (NewWorkRequest) -> Long = { error("이 테스트에서 등록이 호출됐습니다.") },
 ) : LibraryRepository {
     override val works: Flow<List<Work>> get() = error("이 테스트에서 작품 목록 조회가 호출됐습니다.")
-    override val entries: Flow<List<LibraryEntry>> get() = error("이 테스트에서 판본 목록 조회가 호출됐습니다.")
+    override val entries: Flow<List<LibraryEntry>> get() = error("이 테스트에서 보유 목록 조회가 호출됐습니다.")
 
     override fun observeWorkDetail(workId: Long): Flow<WorkDetailRecord?> = error("이 테스트에서 작품 상세 조회가 호출됐습니다.")
 
@@ -32,11 +32,10 @@ internal class TestRegistrationRepository(
 
     override suspend fun addPlatform(
         workId: Long,
-        editionId: Long?,
+        unit: EditionUnit?,
         platform: Platform,
         rawInput: String,
         range: LongRange?,
-        unit: EditionUnit?,
     ): Nothing = error("이 테스트에서 플랫폼 추가가 호출됐습니다.")
 
     override suspend fun addHoldingRange(

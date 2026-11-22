@@ -2,11 +2,13 @@ package io.github.sekari.data
 
 import android.content.Context
 import androidx.room.AutoMigration
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
+import androidx.room.Ignore
 import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.PrimaryKey
@@ -28,6 +30,8 @@ data class Work(
 
 enum class EditionUnit { VOLUME, EPISODE }
 
+internal const val UNSPECIFIED_UNIT = "UNSPECIFIED"
+
 @Entity(
     tableName = "editions",
     foreignKeys = [
@@ -39,14 +43,20 @@ enum class EditionUnit { VOLUME, EPISODE }
             onUpdate = ForeignKey.RESTRICT,
         ),
     ],
-    indices = [Index("workId")],
+    indices = [Index(value = ["workId", "unit"], unique = true)],
 )
-data class Edition(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+@ConsistentCopyVisibility
+data class Edition internal constructor(
+    @PrimaryKey(autoGenerate = true) val id: Long,
     val workId: Long,
-    val label: String = "",
-    val unit: EditionUnit? = null,
-)
+    @ColumnInfo(name = "unit") internal val unitCode: String,
+) {
+    @Ignore
+    constructor(id: Long = 0, workId: Long, unit: EditionUnit? = null) : this(id, workId, unit?.name ?: UNSPECIFIED_UNIT)
+
+    val unit: EditionUnit?
+        get() = if (unitCode == UNSPECIFIED_UNIT) null else EditionUnit.valueOf(unitCode)
+}
 
 @Entity(
     tableName = "platform_links",
@@ -59,7 +69,7 @@ data class Edition(
             onUpdate = ForeignKey.RESTRICT,
         ),
     ],
-    indices = [Index(value = ["editionId", "url"], unique = true)],
+    indices = [Index(value = ["editionId", "url"])],
 )
 data class PlatformLink(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -151,29 +161,29 @@ interface LibraryDao {
     @Query("SELECT * FROM editions WHERE id = :id")
     suspend fun findEdition(id: Long): Edition?
 
-    @Query("SELECT id FROM editions WHERE workId = :workId AND unit = :unit LIMIT 2")
-    suspend fun findEditionIds(
+    @Query("SELECT id FROM editions WHERE workId = :workId AND unit = COALESCE(:unit, '$UNSPECIFIED_UNIT')")
+    suspend fun findEditionId(
         workId: Long,
-        unit: EditionUnit,
-    ): List<Long>
+        unit: EditionUnit?,
+    ): Long?
 
-    @Query("SELECT id FROM editions WHERE workId = :workId AND unit = :unit AND label = '' LIMIT 2")
-    suspend fun findUnnamedEditionIds(
-        workId: Long,
-        unit: EditionUnit,
-    ): List<Long>
-
-    @Query("SELECT * FROM platform_links WHERE editionId = :editionId AND url = :url LIMIT 1")
+    @Query("SELECT * FROM platform_links WHERE editionId = :editionId AND url = :url ORDER BY id LIMIT 1")
     suspend fun findLink(
         editionId: Long,
         url: String,
     ): PlatformLink?
 
+    @Query("SELECT * FROM platform_links WHERE editionId = :editionId AND url = :url ORDER BY id")
+    suspend fun findLinks(
+        editionId: Long,
+        url: String,
+    ): List<PlatformLink>
+
     @Query(
         """
         SELECT platform_links.platform FROM platform_links
         JOIN editions ON editions.id = platform_links.editionId
-        WHERE editions.workId = :workId AND editions.id = :editionId AND editions.unit IS NOT NULL
+        WHERE editions.workId = :workId AND editions.id = :editionId AND editions.unit != '$UNSPECIFIED_UNIT'
           AND platform_links.id = :linkId
         """,
     )
@@ -210,7 +220,7 @@ interface LibraryDao {
 
 @Database(
     entities = [Work::class, Edition::class, PlatformLink::class, HoldingRange::class],
-    version = 2,
+    version = 3,
     autoMigrations = [AutoMigration(from = 1, to = 2)],
     exportSchema = true,
 )
@@ -224,6 +234,7 @@ abstract class LibraryDatabase : RoomDatabase() {
                     context.applicationContext,
                     LibraryDatabase::class.java,
                     "sekari.db",
-                ).build()
+                ).addMigrations(MIGRATION_2_3)
+                .build()
     }
 }

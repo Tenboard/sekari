@@ -1,7 +1,6 @@
 package io.github.sekari.feature.library.detail
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,7 +24,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
@@ -59,9 +57,9 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.github.sekari.data.model.Platform
 import io.github.sekari.domain.model.LibraryCardSummary
-import io.github.sekari.domain.model.LibraryEditionDetail
-import io.github.sekari.domain.model.LibraryEditionUnit
+import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.domain.model.LibraryPlatformHolding
+import io.github.sekari.domain.model.LibraryUnitHoldings
 import io.github.sekari.domain.model.LibraryWorkDetail
 import io.github.sekari.feature.library.kindLabel
 import io.github.sekari.feature.library.platformLabel
@@ -86,8 +84,7 @@ internal fun DetailScreen(
     onClose: () -> Unit,
     onAddRange: suspend (editionId: Long, linkId: Long, range: LongRange) -> String?,
     onAddPlatform: suspend (
-        editionId: Long?,
-        unit: LibraryEditionUnit?,
+        unit: LibraryHoldingUnit?,
         platform: Platform,
         rawInput: String,
         range: LongRange?,
@@ -98,15 +95,15 @@ internal fun DetailScreen(
     val scope = rememberCoroutineScope()
     var openLinkJob by remember { mutableStateOf<Job?>(null) }
     var openingLink by remember { mutableStateOf<OpeningPlatformLink?>(null) }
-    val editions = (state as? DetailState.Ready)?.detail?.editions.orEmpty()
-    val editionsByUnit = remember(editions) {
-        editions.sortedBy { it.unit?.ordinal ?: Int.MAX_VALUE }.groupBy { it.unit }
+    val detail = (state as? DetailState.Ready)?.detail
+    val unitHoldings = remember(detail?.unitHoldings) {
+        detail?.unitHoldings.orEmpty().sortedBy { it.unit?.ordinal ?: Int.MAX_VALUE }
     }
     var selectedEditionId by rememberSaveable { mutableStateOf<Long?>(null) }
-    val edition = editions.find { it.id == selectedEditionId } ?: editionsByUnit.values.firstOrNull()?.first()
+    val edition = unitHoldings.find { it.id == selectedEditionId } ?: unitHoldings.firstOrNull()
     val unitLabel = when (edition?.unit) {
-        LibraryEditionUnit.VOLUME -> "권"
-        LibraryEditionUnit.EPISODE -> "화"
+        LibraryHoldingUnit.VOLUME -> "권"
+        LibraryHoldingUnit.EPISODE -> "화"
         null -> "편"
     }
     val canAddRange = edition?.unit != null && edition.holdingsByPlatform.values.any { it.isNotEmpty() }
@@ -119,7 +116,7 @@ internal fun DetailScreen(
                 onClose = onClose,
                 addDescription = if (edition?.unit == null) "보유 범위 추가" else "$unitLabel 추가",
                 canAddRange = canAddRange,
-                canAddPlatform = edition != null,
+                canAddPlatform = detail != null,
                 onAdd = { action ->
                     addingToEditionId = edition?.id
                     selectedEditionId = addingToEditionId
@@ -141,7 +138,7 @@ internal fun DetailScreen(
                 is DetailState.Ready -> WorkDetailContent(
                     detail = state.detail,
                     edition = edition,
-                    editionsByUnit = editionsByUnit,
+                    unitHoldings = unitHoldings,
                     unitLabel = unitLabel,
                     onSelectEdition = { selectedEditionId = it },
                     savedCoverFile = savedCoverFile,
@@ -179,10 +176,9 @@ internal fun DetailScreen(
             )
         }
 
-        DetailAddAction.PLATFORM -> if (edition != null && edition.id == addingToEditionId) {
+        DetailAddAction.PLATFORM -> if (detail != null && (addingToEditionId == null || edition?.id == addingToEditionId)) {
             AddPlatformDialog(
-                edition = edition,
-                editions = editions,
+                initialUnit = if (addingToEditionId == null) LibraryHoldingUnit.VOLUME else edition?.unit,
                 onSave = onAddPlatform,
                 onDismiss = { addAction = null },
             )
@@ -196,8 +192,8 @@ internal fun DetailScreen(
 @Composable
 private fun WorkDetailContent(
     detail: LibraryWorkDetail,
-    edition: LibraryEditionDetail?,
-    editionsByUnit: Map<LibraryEditionUnit?, List<LibraryEditionDetail>>,
+    edition: LibraryUnitHoldings?,
+    unitHoldings: List<LibraryUnitHoldings>,
     unitLabel: String,
     onSelectEdition: (Long) -> Unit,
     savedCoverFile: (String) -> File?,
@@ -218,33 +214,17 @@ private fun WorkDetailContent(
             savedCoverFile = savedCoverFile,
         )
         if (edition == null) {
-            Text(text = "등록된 판본이 없습니다.")
+            Text(text = "등록된 보유 정보가 없습니다.")
             return@Column
         }
 
-        val units = editionsByUnit.keys.toList()
-        PrimaryTabRow(selectedTabIndex = units.indexOf(edition.unit)) {
-            units.forEach { unit ->
+        PrimaryTabRow(selectedTabIndex = unitHoldings.indexOfFirst { it.id == edition.id }) {
+            unitHoldings.forEach { target ->
                 Tab(
-                    selected = edition.unit == unit,
-                    onClick = { if (unit != edition.unit) onSelectEdition(editionsByUnit.getValue(unit).first().id) },
-                    text = { Text(text = unit?.label ?: "기타 판본") },
+                    selected = edition.id == target.id,
+                    onClick = { onSelectEdition(target.id) },
+                    text = { Text(text = target.unit?.label ?: "단위 미지정") },
                 )
-            }
-        }
-        val editions = editionsByUnit.getValue(edition.unit)
-        if (editions.size > 1) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                editions.forEachIndexed { index, item ->
-                    FilterChip(
-                        selected = item.id == edition.id,
-                        onClick = { onSelectEdition(item.id) },
-                        label = { Text(text = item.label.ifBlank { "판본 ${index + 1}" }) },
-                    )
-                }
             }
         }
         EditionHoldings(
@@ -259,7 +239,7 @@ private fun WorkDetailContent(
 @Composable
 private fun DetailHeader(
     detail: LibraryWorkDetail,
-    edition: LibraryEditionDetail?,
+    edition: LibraryUnitHoldings?,
     unitLabel: String,
     savedCoverFile: (String) -> File?,
 ) {
@@ -291,7 +271,7 @@ private fun DetailHeader(
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
-                    text = listOfNotNull(kindLabel(summary.kind), edition?.displayLabel).joinToString(" · "),
+                    text = listOfNotNull(kindLabel(summary.kind), edition?.unit?.label).joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -312,7 +292,7 @@ private data class PlatformLinkOption(
 
 @Composable
 private fun EditionHoldings(
-    edition: LibraryEditionDetail,
+    edition: LibraryUnitHoldings,
     unitLabel: String,
     openingLinkId: Long?,
     onOpenLink: (platform: String, link: PlatformLinkOption) -> Unit,
@@ -325,9 +305,10 @@ private fun EditionHoldings(
     var choosingPlatform by rememberSaveable(edition.id) { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         edition.holdingsByPlatform.forEach { (platform, holdings) ->
-            val links = holdings.mapNotNull { holding ->
-                holding.originalUrl?.takeIf(String::isNotBlank)?.let { url -> PlatformLinkOption(holding.linkId, url) }
-            }
+            val links = holdings
+                .mapNotNull { holding ->
+                    holding.originalUrl?.takeIf(String::isNotBlank)?.let { url -> PlatformLinkOption(holding.linkId, url) }
+                }.distinctBy(PlatformLinkOption::url)
             val singleLink = links.singleOrNull()
             val linkAction = if (links.isEmpty()) {
                 Modifier
@@ -381,9 +362,6 @@ private fun EditionHoldings(
         }
     }
 }
-
-internal val LibraryEditionDetail.displayLabel: String
-    get() = listOfNotNull(unit?.label, label.takeIf(String::isNotBlank)).joinToString(" · ").ifEmpty { "판본 미지정" }
 
 internal fun LibraryPlatformHolding.rangeLabel(unitLabel: String): String =
     ranges
@@ -485,11 +463,10 @@ private fun DetailScreenPreview() {
             kind = "COMIC",
         ),
         authorDisplay = "한여름 글 · 은하 그림",
-        editions = listOf(
-            LibraryEditionDetail(
+        unitHoldings = listOf(
+            LibraryUnitHoldings(
                 id = 1,
-                unit = LibraryEditionUnit.VOLUME,
-                label = "",
+                unit = LibraryHoldingUnit.VOLUME,
                 holdingsByPlatform = mapOf(
                     "RIDI" to listOf(LibraryPlatformHolding(1, "https://link.ridi.com/m2btumd", null, listOf(1L..10L))),
                 ),
@@ -502,7 +479,7 @@ private fun DetailScreenPreview() {
             savedCoverFile = { null },
             onClose = {},
             onAddRange = { _, _, _ -> null },
-            onAddPlatform = { _, _, _, _, _ -> Result.success(Unit) },
+            onAddPlatform = { _, _, _, _ -> Result.success(Unit) },
             onOpenLink = { _, _ -> true },
         )
     }

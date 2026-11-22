@@ -8,9 +8,9 @@ import io.github.sekari.data.PlatformLinkWithRanges
 import io.github.sekari.data.Work
 import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.domain.model.LibraryCardSummary
-import io.github.sekari.domain.model.LibraryEditionDetail
-import io.github.sekari.domain.model.LibraryEditionUnit
+import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.domain.model.LibraryPlatformHolding
+import io.github.sekari.domain.model.LibraryUnitHoldings
 import io.github.sekari.domain.model.LibraryWorkDetail
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -21,13 +21,12 @@ import org.junit.Test
 
 class ObserveWorkDetailUseCaseTest {
     @Test
-    fun observesAllEditionsAndKeepsEachLinksUrlsAndRangesWithItsEdition() =
+    fun keepsLinksUrlsAndRangesWithTheirHoldingUnit() =
         runBlocking {
             val work = Work(8, "같은 제목", "COMIC", "글 · 그림", "cover.jpg")
-            val volume = Edition(3, work.id, "소장판", EditionUnit.VOLUME)
+            val volume = Edition(3, work.id, unit = EditionUnit.VOLUME)
             val episode = Edition(7, work.id, unit = EditionUnit.EPISODE)
-            val secondVolume = Edition(9, work.id, "특별판", EditionUnit.VOLUME)
-            val legacy = Edition(10, work.id, "옛 판본")
+            val legacy = Edition(10, work.id)
             val original = "https://link.ridi.com/sample?from=share"
             val resolved = "https://ridibooks.com/books/123"
             val ridi = PlatformLinkWithRanges(1, "RIDI", original, resolved, listOf(HoldingRange(2, 1, 8, 10), HoldingRange(1, 1, 1, 5)))
@@ -39,7 +38,6 @@ class ObserveWorkDetailUseCaseTest {
                 editions = listOf(
                     EditionDetailRecord(legacy, emptyList()),
                     EditionDetailRecord(episode, listOf(episodeRidi)),
-                    EditionDetailRecord(secondVolume, emptyList()),
                     EditionDetailRecord(volume, listOf(secondRidi, series, ridi)),
                 ),
             )
@@ -53,12 +51,11 @@ class ObserveWorkDetailUseCaseTest {
             val expectedWork = LibraryWorkDetail(
                 summary = LibraryCardSummary(workId = work.id, title = work.title, kind = work.kind, coverFileName = "cover.jpg"),
                 authorDisplay = "글 · 그림",
-                editions = emptyList(),
+                unitHoldings = emptyList(),
             )
-            val expectedVolume = LibraryEditionDetail(
+            val expectedVolume = LibraryUnitHoldings(
                 id = volume.id,
-                unit = LibraryEditionUnit.VOLUME,
-                label = "소장판",
+                unit = LibraryHoldingUnit.VOLUME,
                 holdingsByPlatform = mapOf(
                     "RIDI" to listOf(
                         LibraryPlatformHolding(ridi.id, original, resolved, listOf(1L..5L, 8L..10L)),
@@ -67,20 +64,18 @@ class ObserveWorkDetailUseCaseTest {
                     "NAVER_SERIES" to listOf(LibraryPlatformHolding(series.id, null, null, listOf(1L..3L))),
                 ),
             )
-            val expectedEpisode = LibraryEditionDetail(
+            val expectedEpisode = LibraryUnitHoldings(
                 id = episode.id,
-                unit = LibraryEditionUnit.EPISODE,
-                label = "",
+                unit = LibraryHoldingUnit.EPISODE,
                 holdingsByPlatform = mapOf("RIDI" to listOf(LibraryPlatformHolding(episodeRidi.id, original, null, listOf(1L..30L)))),
             )
-            val expectedEditions = listOf(
+            val expectedUnits = listOf(
                 expectedVolume,
                 expectedEpisode,
-                LibraryEditionDetail(secondVolume.id, LibraryEditionUnit.VOLUME, "특별판", emptyMap()),
-                LibraryEditionDetail(legacy.id, null, "옛 판본", emptyMap()),
+                LibraryUnitHoldings(legacy.id, null, emptyMap()),
             )
             val results = ObserveWorkDetailUseCase(repository)(work.id).toList()
-            assertEquals(listOf(expectedWork, expectedWork.copy(editions = expectedEditions), null), results)
-            assertEquals(listOf(8L, 30L, 0L, 0L), requireNotNull(results[1]).editions.map { it.ownedCount })
+            assertEquals(listOf(expectedWork, expectedWork.copy(unitHoldings = expectedUnits), null), results)
+            assertEquals(listOf(8L, 30L, 0L), requireNotNull(results[1]).unitHoldings.map { it.ownedCount })
         }
 }

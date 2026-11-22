@@ -4,10 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LibraryWorkDetailTest {
-    private val edition = LibraryEditionDetail(
+    private val edition = LibraryUnitHoldings(
         id = 1,
-        unit = LibraryEditionUnit.VOLUME,
-        label = "",
+        unit = LibraryHoldingUnit.VOLUME,
         holdingsByPlatform = emptyMap(),
     )
 

@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -20,13 +21,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import io.github.sekari.domain.model.LibraryEditionDetail
+import io.github.sekari.domain.model.LibraryUnitHoldings
 import io.github.sekari.feature.library.holdingRangeError
 import io.github.sekari.feature.library.platformLabel
 
 @Composable
 internal fun AddHoldingRangeDialog(
-    edition: LibraryEditionDetail,
+    edition: LibraryUnitHoldings,
     unitLabel: String,
     onSave: suspend (linkId: Long, range: LongRange) -> String?,
     onDismiss: () -> Unit,
@@ -58,8 +59,10 @@ internal fun AddHoldingRangeDialog(
     ) { enabled ->
         Column(modifier = Modifier.selectableGroup()) {
             edition.holdingsByPlatform.forEach { (platform, holdings) ->
-                holdings.forEach { holding ->
+                val urlCounts = remember(holdings) { holdings.groupingBy { it.originalUrl }.eachCount() }
+                holdings.forEachIndexed { index, holding ->
                     val isSelected = selected == holding.linkId
+                    val repeatedUrl = urlCounts.getValue(holding.originalUrl) > 1
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -79,7 +82,8 @@ internal fun AddHoldingRangeDialog(
                             enabled = enabled,
                         )
                         Column {
-                            Text(text = platformLabel(platform))
+                            val name = platformLabel(platform)
+                            Text(text = if (repeatedUrl) "$name · 항목 ${index + 1}" else name)
                             Text(
                                 text = holding.rangeLabel(unitLabel),
                                 style = MaterialTheme.typography.bodyMedium,
@@ -88,6 +92,13 @@ internal fun AddHoldingRangeDialog(
                                 text = holding.originalUrl ?: "링크 없음",
                                 style = MaterialTheme.typography.bodySmall,
                             )
+                            val finalUrl = holding.finalUrl
+                            if (repeatedUrl && !finalUrl.isNullOrBlank() && finalUrl != holding.originalUrl) {
+                                Text(
+                                    text = "작품 주소 $finalUrl",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
                     }
                 }

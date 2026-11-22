@@ -46,7 +46,7 @@ import io.github.sekari.data.model.Platform
 import io.github.sekari.data.repository.InMemoryLibrary
 import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.data.repository.WorkMetadataRepository
-import io.github.sekari.domain.model.LibraryEditionUnit
+import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.domain.usecase.ObserveWorkDetailUseCase
 import io.github.sekari.feature.library.registration.metadata.KakaoMetadataWebView
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewResult
@@ -557,8 +557,8 @@ class RegistrationMetadataIntegrationTest {
             runBlocking {
                 val observeDetail = ObserveWorkDetailUseCase(repository)
                 val saved = requireNotNull(observeDetail(first).first())
-                val edition = saved.editions.single()
-                assertEquals(LibraryEditionUnit.VOLUME, edition.unit)
+                val edition = saved.unitHoldings.single()
+                assertEquals(LibraryHoldingUnit.VOLUME, edition.unit)
                 assertEquals(
                     listOf(2L..4L),
                     edition.holdingsByPlatform
@@ -573,8 +573,8 @@ class RegistrationMetadataIntegrationTest {
                         .single()
                         .ranges,
                 )
-                val otherEdition = requireNotNull(observeDetail(second).first()).editions.single()
-                assertEquals(LibraryEditionUnit.EPISODE, otherEdition.unit)
+                val otherEdition = requireNotNull(observeDetail(second).first()).unitHoldings.single()
+                assertEquals(LibraryHoldingUnit.EPISODE, otherEdition.unit)
                 assertEquals(
                     listOf(4L..6L),
                     otherEdition.holdingsByPlatform

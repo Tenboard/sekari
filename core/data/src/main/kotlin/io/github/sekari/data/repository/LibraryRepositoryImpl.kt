@@ -71,9 +71,7 @@ internal class LibraryRepositoryImpl @Inject constructor(
                 "선택한 작품이 바뀌었어요. 서재의 작품을 다시 확인해 주세요."
             }
             for ((unit, items) in request.items.groupBy { checkNotNull(it.unit) }) {
-                val candidates = dao.findUnnamedEditionIds(workId, unit)
-                require(candidates.size <= 1) { "같은 단위의 판본이 여러 개 있어 추가할 판본을 정할 수 없어요." }
-                saveEdition(workId, unit, items, request.resolvedShortLinkPlatforms, candidates.singleOrNull())
+                saveEdition(workId, unit, items, request.resolvedShortLinkPlatforms, dao.findEditionId(workId, unit))
             }
             workId
         }
@@ -87,7 +85,7 @@ internal class LibraryRepositoryImpl @Inject constructor(
         val holding = HoldingRange(platformLinkId = linkId, startNumber = range.first, endNumber = range.last)
         database.withTransaction {
             val platform = requireNotNull(dao.findPlatformForHoldingRange(workId, editionId, linkId)) {
-                "보유 범위를 추가할 판본과 플랫폼 항목을 다시 확인해 주세요."
+                "보유 범위를 추가할 단위와 플랫폼 항목을 다시 확인해 주세요."
             }
             requireNoExistingOverlap(editionId, platform, listOf(range))
             dao.insertHoldingRange(holding)
@@ -96,32 +94,21 @@ internal class LibraryRepositoryImpl @Inject constructor(
 
     override suspend fun addPlatform(
         workId: Long,
-        editionId: Long?,
+        unit: EditionUnit?,
         platform: Platform,
         rawInput: String,
         range: LongRange?,
-        unit: EditionUnit?,
     ) {
         database.withTransaction {
-            val edition = editionId?.let { id ->
-                requireNotNull(dao.findEdition(id)?.takeIf { it.workId == workId && (unit == null || it.unit == unit) }) {
-                    "플랫폼을 추가할 판본을 다시 확인해 주세요."
-                }
+            val editionId = dao.findEditionId(workId, unit) ?: run {
+                requireNotNull(unit) { "권 또는 화를 선택해 주세요." }
+                requireNotNull(dao.findWork(workId)) { "플랫폼을 추가할 작품을 다시 확인해 주세요." }
+                dao.insertEdition(Edition(workId = workId, unit = unit))
             }
-            val targetUnit = edition?.unit ?: unit
-            val targetEditionId = edition?.id ?: run {
-                val selectedUnit = requireNotNull(targetUnit) { "권 또는 화를 선택해 주세요." }
-                val candidates = dao.findEditionIds(workId, selectedUnit)
-                require(candidates.size <= 1) { "같은 단위의 판본이 여러 개 있어요. 추가할 판본을 선택해 주세요." }
-                candidates.singleOrNull() ?: run {
-                    requireNotNull(dao.findWork(workId)) { "플랫폼을 추가할 작품을 다시 확인해 주세요." }
-                    dao.insertEdition(Edition(workId = workId, unit = selectedUnit))
-                }
-            }
-            val item = NewWorkItem(platform = platform, unit = targetUnit, rawInput = rawInput, ranges = listOfNotNull(range))
-            val link = item.toPlatformLink(targetEditionId, emptyMap())
-            require(link.url == null || dao.findLink(targetEditionId, link.url) == null) { "같은 판본에 이미 등록된 링크예요." }
-            if (range != null) requireNoExistingOverlap(targetEditionId, platform.name, item.ranges)
+            val item = NewWorkItem(platform = platform, unit = unit, rawInput = rawInput, ranges = listOfNotNull(range))
+            val link = item.toPlatformLink(editionId, emptyMap())
+            require(link.url == null || dao.findLink(editionId, link.url) == null) { "같은 단위에 이미 등록된 링크예요." }
+            if (range != null) requireNoExistingOverlap(editionId, platform.name, item.ranges)
             insertHoldingRanges(dao.insertLink(link), item.ranges)
         }
     }
@@ -133,7 +120,7 @@ internal class LibraryRepositoryImpl @Inject constructor(
     ) {
         val existing = dao.findHoldingRanges(editionId, platform)
         require(existing.none { saved -> ranges.any { it.first <= saved.endNumber && saved.startNumber <= it.last } }) {
-            "같은 플랫폼·판본의 기존 보유 범위와 겹쳐요."
+            "같은 플랫폼의 기존 보유 범위와 겹쳐요."
         }
     }
 
@@ -146,7 +133,7 @@ internal class LibraryRepositoryImpl @Inject constructor(
     ) {
         for ((platform, platformItems) in items.groupBy(NewWorkItem::platform)) {
             val ranges = platformItems.flatMap(NewWorkItem::ranges).sortedBy(LongRange::first)
-            require(ranges.zipWithNext().none { (left, right) -> left.last >= right.first }) { "같은 플랫폼·판본의 범위가 겹쳐요." }
+            require(ranges.zipWithNext().none { (left, right) -> left.last >= right.first }) { "같은 플랫폼에서 같은 단위의 범위가 겹쳐요." }
             if (existingEditionId != null && ranges.isNotEmpty()) {
                 requireNoExistingOverlap(existingEditionId, platform.name, ranges)
             }
@@ -155,12 +142,15 @@ internal class LibraryRepositoryImpl @Inject constructor(
         val urls = mutableSetOf<String>()
         for (item in items) {
             val link = item.toPlatformLink(editionId, resolvedShortLinkPlatforms)
-            require(link.url == null || urls.add(link.url)) { "같은 판본에 같은 링크가 있어요. 보유 범위는 한 항목에 추가해 주세요." }
-            val existingLink = if (existingEditionId != null && link.url != null) dao.findLink(editionId, link.url) else null
-            val linkId = if (existingLink != null) {
-                require(existingLink.platform == link.platform) { "기존 링크의 플랫폼과 선택한 플랫폼이 달라요." }
-                require(item.ranges.isNotEmpty()) { "같은 판본에 이미 등록된 링크예요." }
-                existingLink.id
+            require(link.url == null || urls.add(link.url)) { "같은 단위에 같은 링크가 있어요. 보유 범위는 한 항목에 추가해 주세요." }
+            val existingLinks = if (existingEditionId != null && link.url != null) dao.findLinks(editionId, link.url) else emptyList()
+            val linkId = if (existingLinks.isNotEmpty()) {
+                val matches = existingLinks.filter { it.platform == link.platform }
+                require(matches.isNotEmpty()) { "기존 링크의 플랫폼과 선택한 플랫폼이 달라요." }
+                require(item.ranges.isNotEmpty()) { "같은 단위에 이미 등록된 링크예요." }
+                requireNotNull(matches.singleOrNull()) {
+                    "같은 주소의 플랫폼 항목이 여러 개예요. 작품 상세에서 항목을 골라 범위를 추가해 주세요."
+                }.id
             } else {
                 dao.insertLink(link)
             }
@@ -181,7 +171,7 @@ internal class LibraryRepositoryImpl @Inject constructor(
         require(
             request.url.length <= MAX_SHARE_LENGTH && (request.url.isEmpty() || WebUrl.isValid(request.url)),
         ) { "올바른 http 또는 https URL을 입력해 주세요." }
-        require(request.existingEditionId == null || request.url.isNotEmpty()) { "기존 작품·판본에 추가할 URL을 입력해 주세요." }
+        require(request.existingEditionId == null || request.url.isNotEmpty()) { "기존 작품에 추가할 URL을 입력해 주세요." }
         require(request.rawInput.length <= MAX_SHARE_LENGTH) { "공유 원문이 너무 깁니다." }
         require(request.titleCandidate == null || request.titleCandidate.length <= MAX_SHARE_LENGTH)
         require(request.contributors == null || request.contributors.length <= MAX_SHARE_LENGTH)
@@ -191,7 +181,6 @@ internal class LibraryRepositoryImpl @Inject constructor(
         ValueSource.valueOf(request.urlSource)
         if (request.existingEditionId == null) {
             validateWork(request.title, request.kind)
-            require(request.editionLabel.length <= 200) { "판본 이름은 200자 이내로 입력해 주세요." }
         }
         return database.withTransaction {
             val editionId =
@@ -199,7 +188,7 @@ internal class LibraryRepositoryImpl @Inject constructor(
                     requireNotNull(dao.findEdition(it)) { "선택한 작품이 더 이상 존재하지 않습니다." }
                 } ?: run {
                     val workId = dao.insertWork(Work(title = request.title.trim(), kind = request.kind))
-                    dao.insertEdition(Edition(workId = workId, label = request.editionLabel.trim()))
+                    dao.insertEdition(Edition(workId = workId))
                 }
             if (request.url.isNotEmpty()) {
                 if (dao.findLink(editionId, request.url) != null) {

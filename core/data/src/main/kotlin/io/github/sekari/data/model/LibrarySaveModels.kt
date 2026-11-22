@@ -26,7 +26,6 @@ data class SaveRequest(
     val existingEditionId: Long? = null,
     val title: String,
     val kind: String,
-    val editionLabel: String,
     val url: String,
     val platform: String,
     val rawInput: String,

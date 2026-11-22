@@ -3,13 +3,12 @@ package io.github.sekari.domain.model
 data class LibraryWorkDetail(
     val summary: LibraryCardSummary,
     val authorDisplay: String?,
-    val editions: List<LibraryEditionDetail>,
+    val unitHoldings: List<LibraryUnitHoldings>,
 )
 
-data class LibraryEditionDetail(
+data class LibraryUnitHoldings(
     val id: Long,
-    val unit: LibraryEditionUnit?,
-    val label: String,
+    val unit: LibraryHoldingUnit?,
     val holdingsByPlatform: Map<String, List<LibraryPlatformHolding>>,
 ) {
     val ownedCount: Long = holdingsByPlatform.values
@@ -18,7 +17,7 @@ data class LibraryEditionDetail(
         .countDistinctOwnedNumbers()
 }
 
-enum class LibraryEditionUnit(
+enum class LibraryHoldingUnit(
     val label: String,
 ) {
     VOLUME("단행본"),

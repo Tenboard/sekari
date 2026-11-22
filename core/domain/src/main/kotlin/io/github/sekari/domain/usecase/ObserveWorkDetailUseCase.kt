@@ -6,9 +6,9 @@ import io.github.sekari.data.HoldingRange
 import io.github.sekari.data.PlatformLinkWithRanges
 import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.data.repository.LibraryRepository
-import io.github.sekari.domain.model.LibraryEditionDetail
-import io.github.sekari.domain.model.LibraryEditionUnit
+import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.domain.model.LibraryPlatformHolding
+import io.github.sekari.domain.model.LibraryUnitHoldings
 import io.github.sekari.domain.model.LibraryWorkDetail
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -24,18 +24,17 @@ private fun WorkDetailRecord.toDetail() =
     LibraryWorkDetail(
         summary = work.toCardSummary(),
         authorDisplay = work.authorDisplay,
-        editions = editions.sortedBy { it.edition.id }.map(EditionDetailRecord::toDetail),
+        unitHoldings = editions.sortedBy { it.edition.id }.map(EditionDetailRecord::toDetail),
     )
 
 private fun EditionDetailRecord.toDetail() =
-    LibraryEditionDetail(
+    LibraryUnitHoldings(
         id = edition.id,
         unit = when (edition.unit) {
-            EditionUnit.VOLUME -> LibraryEditionUnit.VOLUME
-            EditionUnit.EPISODE -> LibraryEditionUnit.EPISODE
+            EditionUnit.VOLUME -> LibraryHoldingUnit.VOLUME
+            EditionUnit.EPISODE -> LibraryHoldingUnit.EPISODE
             null -> null
         },
-        label = edition.label,
         holdingsByPlatform = holdings.sortedBy(PlatformLinkWithRanges::id).groupBy(
             keySelector = PlatformLinkWithRanges::platform,
             valueTransform = PlatformLinkWithRanges::toHolding,

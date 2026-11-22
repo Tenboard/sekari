@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.Edition
 import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.LibraryDatabase
+import io.github.sekari.data.PlatformLink
 import io.github.sekari.data.Work
 import io.github.sekari.data.metadata.MetadataCandidate
 import io.github.sekari.data.metadata.WorkMetadata
@@ -305,26 +306,50 @@ class NewWorkRepositoryTest {
         }
 
     @Test
-    fun keepsNamedAndUnspecifiedEditionsDistinctAndFailsOnAmbiguousUnnamedEditions() =
+    fun addsToTheExistingVolumeGroupAndKeepsUnspecifiedLinksSeparate() =
         runBlocking {
             val request = NewWorkRequest(title = "작품 제목", kind = "COMIC")
-            val workId = repository.saveNewWork(request)
-            val dao = database.dao()
-            val named = dao.insertEdition(Edition(workId = workId, label = "개정판", unit = EditionUnit.VOLUME))
-            val unspecified = dao.insertEdition(Edition(workId = workId))
+            val unspecifiedUrl = "https://ridibooks.com/books/42"
+            val workId = repository.saveNewWork(
+                request.copy(items = listOf(NewWorkItem(platform = Platform.RIDI, rawInput = unspecifiedUrl))),
+            )
+            val volume = database.dao().insertEdition(Edition(workId = workId, unit = EditionUnit.VOLUME))
             val ridi = NewWorkItem(platform = Platform.RIDI, unit = EditionUnit.VOLUME, ranges = listOf(1L..3L))
             val addition = request.copy(items = listOf(ridi))
             repository.addToWork(workId, addition)
 
-            val entries = repository.entries.first().associateBy { it.edition.id }
-            assertTrue(entries.getValue(named).links.isEmpty())
-            assertTrue(entries.getValue(unspecified).links.isEmpty())
-            val newEntry = entries.values.single { it.links.isNotEmpty() }
-            assertEquals(EditionUnit.VOLUME, newEntry.edition.unit)
-            assertEquals("", newEntry.edition.label)
+            val entries = repository.entries.first().associateBy { it.edition.unit }
+            assertEquals(setOf(EditionUnit.VOLUME, null), entries.keys)
+            val entry = entries.getValue(EditionUnit.VOLUME)
+            assertEquals(volume, entry.edition.id)
+            assertEquals(listOf(1L..3L), rangesFor(entry.links.single().id))
+            val linkOnlyEntry = entries.getValue(null)
+            assertEquals(unspecifiedUrl, linkOnlyEntry.links.single().url)
+        }
 
-            dao.insertEdition(Edition(workId = workId, unit = EditionUnit.VOLUME))
-            assertAddRejected(workId, addition, "추가할 판본을 정할 수 없어요")
+    @Test
+    fun sameUrlFromMergedGroupsOnlyReceivesRangesWithOneMatchingPlatformLink() =
+        runBlocking {
+            val url = "https://example.org/shared"
+            val request = NewWorkRequest(title = "작품 제목", kind = "COMIC")
+            val workId = repository.saveNewWork(request)
+            val dao = database.dao()
+            val volume = dao.insertEdition(Edition(workId = workId, unit = EditionUnit.VOLUME))
+            val link = PlatformLink(editionId = volume, platform = Platform.RIDI.name, url = url)
+            val series = dao.insertLink(link.copy(platform = Platform.NAVER_SERIES.name))
+            val ridi = dao.insertLink(link.copy(finalUrl = "https://ridibooks.com/books/11"))
+            val item = NewWorkItem(platform = Platform.RIDI, unit = EditionUnit.VOLUME, rawInput = url, ranges = listOf(1L..3L))
+            repository.addToWork(workId, request.copy(items = listOf(item)))
+            assertEquals(listOf(1L..3L), rangesFor(ridi))
+            assertTrue(rangesFor(series).isEmpty())
+
+            val otherRidi = dao.insertLink(link.copy(finalUrl = "https://ridibooks.com/books/12"))
+            val more = request.copy(items = listOf(item.copy(ranges = listOf(4L..6L))))
+            val before = repository.observeWorkDetail(workId).first()
+            assertAddRejected(workId, more, "작품 상세에서 항목을 골라")
+            assertEquals(before, repository.observeWorkDetail(workId).first())
+            repository.addHoldingRange(workId, volume, otherRidi, 4L..6L)
+            assertEquals(listOf(4L..6L), rangesFor(otherRidi))
         }
 
     @Test

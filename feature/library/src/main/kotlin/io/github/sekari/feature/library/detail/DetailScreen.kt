@@ -25,6 +25,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
@@ -78,15 +79,36 @@ internal fun DetailScreen(
     state: DetailState,
     savedCoverFile: (String) -> File?,
     onClose: () -> Unit,
+    onAddRange: suspend (editionId: Long, linkId: Long, range: LongRange) -> String?,
     onOpenLink: suspend (platform: String, url: String) -> Boolean,
 ) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var openLinkJob by remember { mutableStateOf<Job?>(null) }
     var openingLink by remember { mutableStateOf<OpeningPlatformLink?>(null) }
+    val editions = (state as? DetailState.Ready)?.detail?.editions.orEmpty()
+    val editionsByUnit = remember(editions) {
+        editions.sortedBy { it.unit?.ordinal ?: Int.MAX_VALUE }.groupBy { it.unit }
+    }
+    var selectedEditionId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val edition = editions.find { it.id == selectedEditionId } ?: editionsByUnit.values.firstOrNull()?.first()
+    val unitLabel = when (edition?.unit) {
+        LibraryEditionUnit.VOLUME -> "권"
+        LibraryEditionUnit.EPISODE -> "화"
+        null -> "편"
+    }
+    val canAddRange = edition?.unit != null && edition.holdingsByPlatform.values.any { it.isNotEmpty() }
+    var addingToEditionId by rememberSaveable { mutableStateOf<Long?>(null) }
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
-        topBar = { DetailTopBar(onClose = onClose) },
+        topBar = {
+            DetailTopBar(
+                onClose = onClose,
+                addDescription = if (edition?.unit == null) "보유 범위 추가" else "$unitLabel 추가",
+                canAddRange = canAddRange,
+                onAddRange = { addingToEditionId = edition?.id },
+            )
+        },
         snackbarHost = { SnackbarHost(hostState = snackbar) },
     ) { outerPadding ->
         Box(
@@ -100,6 +122,10 @@ internal fun DetailScreen(
             when (state) {
                 is DetailState.Ready -> WorkDetailContent(
                     detail = state.detail,
+                    edition = edition,
+                    editionsByUnit = editionsByUnit,
+                    unitLabel = unitLabel,
+                    onSelectEdition = { selectedEditionId = it },
                     savedCoverFile = savedCoverFile,
                     openingLinkId = openingLink?.linkId,
                     onOpenLink = { platform, link ->
@@ -125,26 +151,28 @@ internal fun DetailScreen(
             }
         }
     }
+    if (edition != null && canAddRange && addingToEditionId == edition.id) {
+        AddHoldingRangeDialog(
+            edition = edition,
+            unitLabel = unitLabel,
+            onSave = { linkId, range -> onAddRange(edition.id, linkId, range) },
+            onDismiss = { addingToEditionId = null },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WorkDetailContent(
     detail: LibraryWorkDetail,
+    edition: LibraryEditionDetail?,
+    editionsByUnit: Map<LibraryEditionUnit?, List<LibraryEditionDetail>>,
+    unitLabel: String,
+    onSelectEdition: (Long) -> Unit,
     savedCoverFile: (String) -> File?,
     openingLinkId: Long?,
     onOpenLink: (platform: String, link: PlatformLinkOption) -> Unit,
 ) {
-    val editionsByUnit = remember(detail.editions) {
-        detail.editions.sortedBy { it.unit?.ordinal ?: Int.MAX_VALUE }.groupBy { it.unit }
-    }
-    var selectedEditionId by rememberSaveable(detail.summary.workId) { mutableStateOf<Long?>(null) }
-    val edition = detail.editions.find { it.id == selectedEditionId } ?: editionsByUnit.values.firstOrNull()?.first()
-    val unitLabel = when (edition?.unit) {
-        LibraryEditionUnit.VOLUME -> "권"
-        LibraryEditionUnit.EPISODE -> "화"
-        null -> "편"
-    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -168,7 +196,7 @@ private fun WorkDetailContent(
             units.forEach { unit ->
                 Tab(
                     selected = edition.unit == unit,
-                    onClick = { if (unit != edition.unit) selectedEditionId = editionsByUnit.getValue(unit).first().id },
+                    onClick = { if (unit != edition.unit) onSelectEdition(editionsByUnit.getValue(unit).first().id) },
                     text = { Text(text = unit?.label ?: "기타 판본") },
                 )
             }
@@ -182,7 +210,7 @@ private fun WorkDetailContent(
                 editions.forEachIndexed { index, item ->
                     FilterChip(
                         selected = item.id == edition.id,
-                        onClick = { selectedEditionId = item.id },
+                        onClick = { onSelectEdition(item.id) },
                         label = { Text(text = item.label.ifBlank { "판본 ${index + 1}" }) },
                     )
                 }
@@ -285,16 +313,7 @@ private fun EditionHoldings(
                 supportingContent = {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         holdings.forEach { holding ->
-                            Text(
-                                text = holding.ranges
-                                    .joinToString { range ->
-                                        if (range.first == range.last) {
-                                            "${range.first}$unitLabel"
-                                        } else {
-                                            "${range.first}~${range.last}$unitLabel"
-                                        }
-                                    }.ifEmpty { "범위 미입력" },
-                            )
+                            Text(text = holding.rangeLabel(unitLabel))
                         }
                         if (links.isEmpty()) Text(text = "등록된 링크가 없습니다.")
                         singleLink?.let { link ->
@@ -333,6 +352,12 @@ private fun EditionHoldings(
     }
 }
 
+internal fun LibraryPlatformHolding.rangeLabel(unitLabel: String): String =
+    ranges
+        .joinToString { range ->
+            if (range.first == range.last) "${range.first}$unitLabel" else "${range.first}~${range.last}$unitLabel"
+        }.ifEmpty { "범위 미입력" }
+
 @Composable
 private fun PlatformLinkDialog(
     links: List<PlatformLinkOption>,
@@ -360,7 +385,12 @@ private fun PlatformLinkDialog(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DetailTopBar(onClose: () -> Unit) {
+private fun DetailTopBar(
+    onClose: () -> Unit,
+    addDescription: String,
+    canAddRange: Boolean,
+    onAddRange: () -> Unit,
+) {
     TopAppBar(
         title = { Text(text = "작품 정보") },
         navigationIcon = {
@@ -368,6 +398,27 @@ private fun DetailTopBar(onClose: () -> Unit) {
                 AppIcon(
                     symbol = AppSymbol.BACK,
                     description = "뒤로 가기",
+                )
+            }
+        },
+        actions = {
+            IconButton(
+                onClick = onAddRange,
+                enabled = canAddRange,
+                colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+            ) {
+                AppIcon(
+                    symbol = AppSymbol.ADD,
+                    description = addDescription,
+                )
+            }
+            IconButton(
+                onClick = {},
+                enabled = false,
+            ) {
+                AppIcon(
+                    symbol = AppSymbol.MORE_VERTICAL,
+                    description = "더보기",
                 )
             }
         },
@@ -401,6 +452,7 @@ private fun DetailScreenPreview() {
             state = DetailState.Ready(detail),
             savedCoverFile = { null },
             onClose = {},
+            onAddRange = { _, _, _ -> null },
             onOpenLink = { _, _ -> true },
         )
     }

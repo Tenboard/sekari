@@ -5,6 +5,7 @@ import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.ShareInputError
 import io.github.sekari.data.share.parseShareInput
 import io.github.sekari.data.validation.MAX_SHARE_LENGTH
+import io.github.sekari.feature.library.holdingRangeError
 import io.github.sekari.feature.library.registration.RegistrationMetadataState.Loading
 
 internal enum class RegistrationKind(
@@ -30,7 +31,7 @@ internal data class RegistrationRange(
     val hasInput: Boolean get() = start.isNotBlank() || end.isNotBlank()
 
     fun toNumberRange(): LongRange? {
-        if (start.isBlank() || end.isBlank() || rangeError(this) != null) return null
+        if (start.isBlank() || end.isBlank() || holdingRangeError(start, end) != null) return null
         return start.trim().toLong()..end.trim().toLong()
     }
 }
@@ -144,20 +145,6 @@ internal data class RegistrationValidation(
     val isValid: Boolean get() = titleError == null && authorError == null && items.values.none { it.hasErrors }
 }
 
-private fun rangeError(range: RegistrationRange): String? {
-    val start = range.start.trim()
-    val end = range.end.trim()
-    if (start.isEmpty() && end.isEmpty()) return null
-    if (start.isEmpty() || end.isEmpty()) return "시작과 끝 번호를 모두 입력해 주세요."
-    if (!start.all { it in '0'..'9' } || !end.all { it in '0'..'9' } ||
-        start.toLongOrNull()?.let { it > 0 } != true || end.toLongOrNull()?.let { it > 0 } != true
-    ) {
-        return "1 이상의 정수 번호를 입력해 주세요."
-    }
-    if (start.toLong() > end.toLong()) return "끝 번호는 시작 번호보다 작을 수 없어요."
-    return null
-}
-
 private data class EnteredRange(
     val itemId: Long,
     val rangeId: Long,
@@ -176,7 +163,7 @@ private fun validateRegistration(state: RegistrationUiState): RegistrationValida
         if (link.url != null) {
             itemsByEditionAndUrl.getOrPut(item.unit to link.url) { mutableListOf() }.add(item.id)
         }
-        val rangeErrors = item.ranges.mapNotNull { range -> rangeError(range)?.let { range.id to it } }.toMap()
+        val rangeErrors = item.ranges.mapNotNull { range -> holdingRangeError(range.start, range.end)?.let { range.id to it } }.toMap()
         val hasRange = item.ranges.any { it.start.isNotBlank() || it.end.isNotBlank() }
         val linkPlatform = state.resolvedShortLinkPlatforms[link.url] ?: link.detectedPlatform
         val linkError = when {

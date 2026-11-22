@@ -32,6 +32,7 @@ fun DetailRoute(
         state = state,
         savedCoverFile = model::savedCoverFile,
         onClose = onClose,
+        onAddRange = model::addHoldingRange,
         onOpenLink = { platform, url ->
             openPlatformLink(
                 context = context,

@@ -26,5 +26,12 @@ interface LibraryRepository {
         request: NewWorkRequest,
     ): Long
 
+    suspend fun addHoldingRange(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        range: LongRange,
+    )
+
     suspend fun save(request: SaveRequest): SaveResult
 }

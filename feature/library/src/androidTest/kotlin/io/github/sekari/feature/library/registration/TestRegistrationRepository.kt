@@ -28,5 +28,12 @@ internal class TestRegistrationRepository(
         request: NewWorkRequest,
     ): Nothing = error("이 테스트에서 기존 작품 추가가 호출됐습니다.")
 
+    override suspend fun addHoldingRange(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        range: LongRange,
+    ): Nothing = error("이 테스트에서 보유 범위 추가가 호출됐습니다.")
+
     override suspend fun save(request: SaveRequest): Nothing = error("이 테스트에서 저장이 호출됐습니다.")
 }

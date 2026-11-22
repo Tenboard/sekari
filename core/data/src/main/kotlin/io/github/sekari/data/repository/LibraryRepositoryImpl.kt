@@ -78,6 +78,33 @@ internal class LibraryRepositoryImpl @Inject constructor(
             workId
         }
 
+    override suspend fun addHoldingRange(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        range: LongRange,
+    ) {
+        val holding = HoldingRange(platformLinkId = linkId, startNumber = range.first, endNumber = range.last)
+        database.withTransaction {
+            val platform = requireNotNull(dao.findPlatformForHoldingRange(workId, editionId, linkId)) {
+                "보유 범위를 추가할 판본과 플랫폼 항목을 다시 확인해 주세요."
+            }
+            requireNoExistingOverlap(editionId, platform, listOf(range))
+            dao.insertHoldingRange(holding)
+        }
+    }
+
+    private suspend fun requireNoExistingOverlap(
+        editionId: Long,
+        platform: String,
+        ranges: List<LongRange>,
+    ) {
+        val existing = dao.findHoldingRanges(editionId, platform)
+        require(existing.none { saved -> ranges.any { it.first <= saved.endNumber && saved.startNumber <= it.last } }) {
+            "같은 플랫폼·판본의 기존 보유 범위와 겹쳐요."
+        }
+    }
+
     private suspend fun saveEdition(
         workId: Long,
         unit: EditionUnit?,
@@ -89,10 +116,7 @@ internal class LibraryRepositoryImpl @Inject constructor(
             val ranges = platformItems.flatMap(NewWorkItem::ranges).sortedBy(LongRange::first)
             require(ranges.zipWithNext().none { (left, right) -> left.last >= right.first }) { "같은 플랫폼·판본의 범위가 겹쳐요." }
             if (existingEditionId != null && ranges.isNotEmpty()) {
-                val existingRanges = dao.findHoldingRanges(existingEditionId, platform.name)
-                require(existingRanges.none { saved -> ranges.any { it.first <= saved.endNumber && saved.startNumber <= it.last } }) {
-                    "같은 플랫폼·판본의 기존 보유 범위와 겹쳐요."
-                }
+                requireNoExistingOverlap(existingEditionId, platform.name, ranges)
             }
         }
         val editionId = existingEditionId ?: dao.insertEdition(Edition(workId = workId, unit = unit))

@@ -23,6 +23,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -113,28 +114,88 @@ class WorkDetailRepositoryTest {
         }
 
     @Test
-    fun insertingAHoldingRangeUpdatesOnlyItsEditionInTheObservedWork() =
+    fun addingVolumesUpdatesTheOriginalLinkAndLeavesEpisodesUntouched() =
         runBlocking {
             val workId = dao.insertWork(Work(title = "갱신", kind = "COMIC"))
             val editionId = dao.insertEdition(Edition(workId = workId, unit = EditionUnit.VOLUME))
-            val linkId = dao.insertLink(PlatformLink(editionId = editionId, platform = "RIDI", url = "https://ridibooks.com/books/42"))
+            val url = "https://ridibooks.com/books/42"
+            val linkId = dao.insertLink(PlatformLink(editionId = editionId, platform = "RIDI", url = url))
+            dao.insertHoldingRange(HoldingRange(platformLinkId = linkId, startNumber = 1, endNumber = 3))
             val episodeId = dao.insertEdition(Edition(workId = workId, unit = EditionUnit.EPISODE))
-            val episodeLinkId = dao.insertLink(PlatformLink(editionId = episodeId, platform = "RIDI"))
-            val episodeRange = HoldingRange(id = 1, platformLinkId = episodeLinkId, startNumber = 1, endNumber = 10)
-            dao.insertHoldingRange(episodeRange)
-            val newRange = HoldingRange(id = 2, platformLinkId = linkId, startNumber = 1, endNumber = 3)
+            val episodeLinkId = dao.insertLink(PlatformLink(editionId = episodeId, platform = "NAVER_SERIES"))
+            dao.insertHoldingRange(HoldingRange(platformLinkId = episodeLinkId, startNumber = 1, endNumber = 12))
 
             val emissions = withTimeout(10_000) {
                 repository
                     .observeWorkDetail(workId)
                     .map { detail ->
-                        requireNotNull(detail).editions.associate { it.edition.id to it.holdings.single().ranges }
+                        requireNotNull(detail).editions.associate { edition ->
+                            val link = edition.holdings.single()
+                            link.id to link.ranges.map { it.startNumber..it.endNumber }.sortedBy(LongRange::first)
+                        }
                     }.distinctUntilChanged()
-                    .onEach { if (it.getValue(editionId).isEmpty()) dao.insertHoldingRange(newRange) }
+                    .onEach { if (it.getValue(linkId).size == 1) repository.addHoldingRange(workId, editionId, linkId, 4L..6L) }
                     .take(2)
                     .toList()
             }
-            val before = mapOf(editionId to emptyList(), episodeId to listOf(episodeRange))
-            assertEquals(listOf(before, before + (editionId to listOf(newRange))), emissions)
+            val before = mapOf(linkId to listOf(1L..3L), episodeLinkId to listOf(1L..12L))
+            assertEquals(listOf(before, before + (linkId to listOf(1L..3L, 4L..6L))), emissions)
+            assertEquals(linkId, dao.findLink(editionId, url)?.id)
+        }
+
+    @Test
+    fun checksRangesAcrossLinksOfTheSamePlatformAndAddsToTheSelectedUrlLessLink() =
+        runBlocking {
+            val workId = dao.insertWork(Work(title = "판본 선택", kind = "COMIC"))
+            val editionId = dao.insertEdition(Edition(workId = workId, label = "개정판", unit = EditionUnit.EPISODE))
+            val ridi = PlatformLink(editionId = editionId, platform = "RIDI")
+            val targetId = dao.insertLink(ridi)
+            val otherRidi = dao.insertLink(ridi.copy(url = "https://ridibooks.com/books/42"))
+            val series = dao.insertLink(PlatformLink(editionId = editionId, platform = "NAVER_SERIES"))
+            dao.insertHoldingRange(HoldingRange(platformLinkId = otherRidi, startNumber = 1, endNumber = 3))
+            dao.insertHoldingRange(HoldingRange(platformLinkId = series, startNumber = 1, endNumber = 12))
+
+            val overlap = runCatching { repository.addHoldingRange(workId, editionId, targetId, 3L..6L) }.exceptionOrNull()
+            assertTrue(overlap is IllegalArgumentException)
+            repository.addHoldingRange(workId, editionId, targetId, 4L..6L)
+
+            val links = requireNotNull(repository.observeWorkDetail(workId).first())
+                .editions
+                .single()
+                .holdings
+                .associateBy { it.id }
+            assertEquals(setOf(targetId, otherRidi, series), links.keys)
+            assertNull(links.getValue(targetId).url)
+            assertEquals(listOf(4L..6L), links.getValue(targetId).ranges.map { it.startNumber..it.endNumber })
+        }
+
+    @Test
+    fun rejectsInvalidRangesMismatchedIdsAndUnspecifiedEditionUnits() =
+        runBlocking {
+            val workId = dao.insertWork(Work(title = "판본 검증", kind = "COMIC"))
+            val editionId = dao.insertEdition(Edition(workId = workId, unit = EditionUnit.VOLUME))
+            val linkId = dao.insertLink(PlatformLink(editionId = editionId, platform = "RIDI"))
+            val otherWork = dao.insertWork(Work(title = "다른 작품", kind = "COMIC"))
+            val otherEdition = dao.insertEdition(Edition(workId = workId, unit = EditionUnit.VOLUME, label = "초판"))
+            val unspecified = dao.insertEdition(Edition(workId = workId))
+            val unspecifiedLink = dao.insertLink(PlatformLink(editionId = unspecified, platform = "RIDI"))
+            val before = repository.observeWorkDetail(workId).first()
+
+            suspend fun assertRejected(
+                work: Long,
+                edition: Long,
+                link: Long,
+                range: LongRange,
+            ) {
+                val error = runCatching { repository.addHoldingRange(work, edition, link, range) }.exceptionOrNull()
+                assertTrue("범위 추가를 거부해야 합니다 ($work, $edition, $link, $range).", error is IllegalArgumentException)
+            }
+
+            assertRejected(workId, editionId, linkId, 0L..1L)
+            assertRejected(workId, editionId, linkId, 4L..3L)
+            assertRejected(otherWork, editionId, linkId, 1L..1L)
+            assertRejected(workId, otherEdition, linkId, 1L..1L)
+            assertRejected(workId, unspecified, unspecifiedLink, 1L..1L)
+            assertEquals(before, repository.observeWorkDetail(workId).first())
         }
 }

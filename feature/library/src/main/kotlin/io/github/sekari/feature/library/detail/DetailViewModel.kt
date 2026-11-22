@@ -7,6 +7,7 @@ import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.sekari.data.repository.CoverRepository
+import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.data.repository.NaverSeriesLinkRepository
 import io.github.sekari.domain.model.LibraryWorkDetail
 import io.github.sekari.domain.usecase.ObserveWorkDetailUseCase
@@ -20,8 +21,9 @@ import java.io.File
 
 @HiltViewModel(assistedFactory = DetailViewModel.Factory::class)
 internal class DetailViewModel @AssistedInject constructor(
-    @Assisted workId: Long,
+    @Assisted private val workId: Long,
     observeWorkDetail: ObserveWorkDetailUseCase,
+    private val library: LibraryRepository,
     private val covers: CoverRepository,
     private val naverSeriesLinks: NaverSeriesLinkRepository,
 ) : ViewModel() {
@@ -38,6 +40,22 @@ internal class DetailViewModel @AssistedInject constructor(
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DetailState.Loading)
 
     fun savedCoverFile(fileName: String): File? = covers.savedFileFor(fileName)
+
+    suspend fun addHoldingRange(
+        editionId: Long,
+        linkId: Long,
+        range: LongRange,
+    ): String? =
+        try {
+            library.addHoldingRange(workId, editionId, linkId, range)
+            null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (invalid: IllegalArgumentException) {
+            invalid.message ?: "보유 범위를 확인해 주세요."
+        } catch (_: Exception) {
+            "보유 범위를 저장하지 못했어요. 다시 시도해 주세요."
+        }
 
     suspend fun naverSeriesContentId(url: String): String? = naverSeriesLinks.appContentId(url)
 }

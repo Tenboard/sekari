@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.provider.MediaStore
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -52,22 +54,15 @@ class RegistrationResultTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val title = "등록 검증 ${UUID.randomUUID()}"
+    private val volumeUrl = "https://ridibooks.com/books/1019109406"
+    private val episodeUrl = "https://series.naver.com/comic/detail.series?productNo=1234"
     private val draftFiles = mutableListOf<File>()
     private val databaseFile get() = context.getDatabasePath("sekari.db")
 
     @Test
     fun aWorkWithBothEditionTypesOpensFromOneCardAndReturnsToTheShelf() {
-        val volumeUrl = "https://ridibooks.com/books/1019109406"
-        val episodeUrl = "https://series.naver.com/comic/detail.series?productNo=1234"
-        compose.onNodeWithTag("addBook").performClick()
-        compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
-        enterHolding(1, 2, "RIDI", "volume", volumeUrl, "3")
-        compose.onNodeWithTag("addPlatform").performScrollTo().performClick()
-        enterHolding(3, 4, "NAVER_SERIES", "episode", episodeUrl, "12")
-        compose.onNodeWithTag("registerBook").performScrollTo().performClick()
-
+        registerWorkWithBothEditionTypes()
         val cards = compose.onAllNodesWithContentDescription(title, substring = true)
-        compose.waitUntil(5_000) { cards.fetchSemanticsNodes().isNotEmpty() }
         cards.assertCountEquals(1)
         val card = compose.onNodeWithContentDescription(title, substring = true)
         val entering = detailHeaderMotion { card.performClick() }
@@ -98,6 +93,54 @@ class RegistrationResultTest {
         compose.onNodeWithText("작품 정보").assertDoesNotExist()
     }
 
+    @Test
+    fun overlappingVolumeRangeKeepsInputAndRetryUpdatesOnlyTheRidiHolding() {
+        registerWorkWithBothEditionTypes()
+        val card = compose.onNodeWithContentDescription(title, substring = true)
+        card.performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("권 추가").assertIsDisplayed().performClick()
+        val start = compose.onNodeWithTag("detailRangeStart")
+        val end = compose.onNodeWithTag("detailRangeEnd")
+        val submit = compose.onNodeWithText("추가")
+        start.performTextReplacement("3")
+        end.performTextReplacement("6")
+        submit.performClick()
+
+        val overlap = "같은 플랫폼·판본의 기존 보유 범위와 겹쳐요."
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(overlap).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(overlap).assertIsDisplayed()
+        start.assertTextContains("3")
+        end.assertTextContains("6")
+        start.performTextReplacement("4")
+        submit.assertIsEnabled().performClick()
+
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 6권 보유").fetchSemanticsNodes().isNotEmpty() }
+        start.assertDoesNotExist()
+        compose.onNodeWithText("1~3권, 4~6권").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(volumeUrl).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("연재").performScrollTo().performClick()
+        compose.onNodeWithText("총 12화 보유").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("1~12화").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(episodeUrl).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(volumeUrl).assertDoesNotExist()
+
+        pressBack()
+        card.assertIsDisplayed().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 6권 보유").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("1~3권, 4~6권").performScrollTo().assertIsDisplayed()
+    }
+
+    private fun registerWorkWithBothEditionTypes() {
+        compose.onNodeWithTag("addBook").performClick()
+        compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+        enterHolding(1, 2, "RIDI", "volume", volumeUrl, "3")
+        compose.onNodeWithTag("addPlatform").performScrollTo().performClick()
+        enterHolding(3, 4, "NAVER_SERIES", "episode", episodeUrl, "12")
+        compose.onNodeWithTag("registerBook").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(title, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     private fun detailHeaderMotion(navigate: () -> Unit): Float {
         val header = compose.onNodeWithText("작품 정보")
         compose.mainClock.autoAdvance = false
@@ -120,7 +163,7 @@ class RegistrationResultTest {
         url: String,
         end: String,
     ) {
-        compose.onNodeWithTag("platform-$itemId").performScrollTo().performClick()
+        compose.onNodeWithTag("platform-$itemId").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag("platform-$itemId-$platform").performClick()
         compose.onNodeWithTag("link-$itemId").performScrollTo().performTextReplacement(url)
         compose.onNodeWithTag("unit-$unit-$itemId").performScrollTo().performClick()

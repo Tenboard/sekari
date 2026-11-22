@@ -95,7 +95,7 @@ data class HoldingRange(
     val endNumber: Long,
 ) {
     init {
-        require(startNumber in 1..endNumber)
+        require(startNumber in 1..endNumber) { "1 이상의 시작 번호와 그 이상의 끝 번호를 입력해 주세요." }
     }
 }
 
@@ -162,6 +162,20 @@ interface LibraryDao {
         editionId: Long,
         url: String,
     ): PlatformLink?
+
+    @Query(
+        """
+        SELECT platform_links.platform FROM platform_links
+        JOIN editions ON editions.id = platform_links.editionId
+        WHERE editions.workId = :workId AND editions.id = :editionId AND editions.unit IS NOT NULL
+          AND platform_links.id = :linkId
+        """,
+    )
+    suspend fun findPlatformForHoldingRange(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+    ): String?
 
     @Query(
         """

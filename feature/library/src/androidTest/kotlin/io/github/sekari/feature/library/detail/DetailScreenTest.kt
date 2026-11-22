@@ -6,6 +6,7 @@ import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -13,9 +14,11 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sekari.data.model.Platform
 import io.github.sekari.domain.model.LibraryCardSummary
@@ -40,6 +43,7 @@ class DetailScreenTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val unexpectedSeriesLookup: suspend (String) -> String? = { error("Unexpected Series content lookup") }
+    private val unexpectedRangeSave: suspend (Long, Long, LongRange) -> String? = { _, _, _ -> error("Unexpected range save") }
 
     @Test
     fun showsFourRowsBesideTheSavedCoverAndCountsOverlappingHoldingsOnce() {
@@ -83,6 +87,7 @@ class DetailScreenTest {
                         null
                     },
                     onClose = { closed = true },
+                    onAddRange = unexpectedRangeSave,
                     onOpenLink = { _, url -> openedUrls.add(url) },
                 )
             }
@@ -148,6 +153,7 @@ class DetailScreenTest {
                     state = DetailState.Ready(detail),
                     savedCoverFile = { error("No saved cover") },
                     onClose = {},
+                    onAddRange = unexpectedRangeSave,
                     onOpenLink = { _, _ -> error("No link click") },
                 )
             }
@@ -156,6 +162,7 @@ class DetailScreenTest {
         compose.onNodeWithText("작가 미입력").assertIsDisplayed()
         compose.onNodeWithText("라이트노벨 · 소장판").assertIsDisplayed()
         compose.onNodeWithText("보유 범위 미입력").assertIsDisplayed()
+        compose.onNodeWithContentDescription("보유 범위 추가").assertIsDisplayed().assertIsNotEnabled()
         compose.onNodeWithText("https://ridibooks.com/books/1").performScrollTo().assertIsDisplayed()
     }
 
@@ -182,6 +189,7 @@ class DetailScreenTest {
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onAddRange = unexpectedRangeSave,
                 onOpenLink = { _, url ->
                     openedUrl = url
                     false
@@ -200,6 +208,58 @@ class DetailScreenTest {
         compose.onNodeWithText("리디").performScrollTo().performClick()
         compose.onNodeWithText("링크를 열 수 없습니다.").assertIsDisplayed()
         compose.runOnIdle { assertEquals(revisedUrl, openedUrl) }
+    }
+
+    @Test
+    fun addsEpisodesToTheSelectedHoldingEvenWhenItHasNoUrl() {
+        val edition = LibraryEditionDetail(
+            id = 10,
+            unit = LibraryEditionUnit.EPISODE,
+            label = "",
+            holdingsByPlatform = mapOf(
+                "RIDI" to listOf(
+                    LibraryPlatformHolding(11, "https://ridibooks.com/books/11", null, listOf(1L..3L)),
+                    LibraryPlatformHolding(12, null, null, listOf(5L..5L)),
+                ),
+            ),
+        )
+        val volume = LibraryEditionDetail(9, LibraryEditionUnit.VOLUME, "", emptyMap())
+        val detail = LibraryWorkDetail(LibraryCardSummary(1, "작품", "COMIC"), null, listOf(volume, edition))
+        val saves = mutableListOf<Triple<Long, Long, LongRange>>()
+        compose.setContent {
+            DetailScreen(
+                state = DetailState.Ready(detail),
+                savedCoverFile = { null },
+                onClose = {},
+                onAddRange = { editionId, linkId, range ->
+                    saves.add(Triple(editionId, linkId, range))
+                    null
+                },
+                onOpenLink = { _, _ -> error("Unexpected link open") },
+            )
+        }
+
+        val add = compose.onNodeWithContentDescription("권 추가").assertIsDisplayed().assertIsNotEnabled()
+        val more = compose.onNodeWithContentDescription("더보기").assertIsDisplayed().assertIsNotEnabled()
+        val addBounds = add.getUnclippedBoundsInRoot()
+        val moreBounds = more.getUnclippedBoundsInRoot()
+        val backBounds = compose.onNodeWithContentDescription("뒤로 가기").getUnclippedBoundsInRoot()
+        assertTrue(backBounds.right <= addBounds.left && addBounds.right <= moreBounds.left)
+        assertEquals(backBounds.top, addBounds.top)
+        assertEquals(addBounds.top, moreBounds.top)
+        compose.onNodeWithText("연재").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("화 추가").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("detailRangeStart").performScrollTo().performTextReplacement("6")
+        compose.onNodeWithTag("detailRangeEnd").performScrollTo().performTextReplacement("6")
+        compose.onNodeWithText("추가").assertIsNotEnabled()
+        compose
+            .onNodeWithTag("detailHolding-12")
+            .performScrollTo()
+            .performClick()
+            .assertIsSelected()
+        compose.onNodeWithText("추가").performClick()
+        compose.onNodeWithText("보유 범위 추가").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(Triple(10L, 12L, 6L..6L)), saves) }
     }
 
     @Test
@@ -231,6 +291,7 @@ class DetailScreenTest {
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onAddRange = unexpectedRangeSave,
                 onOpenLink = { platform, url -> openedLinks.add(platform to url) },
             )
         }
@@ -280,6 +341,7 @@ class DetailScreenTest {
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onAddRange = unexpectedRangeSave,
                 onOpenLink = { _, _ -> result.await() },
             )
         }

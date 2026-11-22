@@ -165,7 +165,7 @@ internal fun RegistrationForm(
                 .heightIn(min = 52.dp)
                 .testTag("registerBook"),
         ) {
-            Text(text = if (saving) "저장 중…" else "새 작품으로 등록")
+            Text(text = if (saving) "저장 중…" else "작품 등록")
         }
     }
 }

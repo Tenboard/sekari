@@ -18,10 +18,11 @@ import io.github.sekari.data.metadata.MetadataParseFailureReason
 import io.github.sekari.data.metadata.RenderedMetadataHtml
 import io.github.sekari.data.metadata.WorkMetadata
 import io.github.sekari.data.metadata.WorkMetadataResult
-import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.ValueSource
 import io.github.sekari.data.repository.InMemoryLibrary
+import io.github.sekari.data.repository.LibraryRepository
+import io.github.sekari.data.repository.WorkMetadataRepository
 import io.github.sekari.data.validation.MAX_SHARE_LENGTH
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewFailureReason
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewResult
@@ -98,7 +99,7 @@ class RegistrationViewModelTest {
                         .use { it.readText() },
                 )
                 InMemoryLibrary(instrumentation.targetContext).use { library ->
-                    val model = createModel(saved, lookupMetadata = server.lookup::lookup, saveNewWork = library.repository::saveNewWork)
+                    val model = createModel(saved, lookupMetadata = server.lookup::lookup, library = library.repository)
                     instrumentation.runOnMainSync {
                         model.onAction(RegistrationAction.TitleChanged(title))
                         model.onAction(RegistrationAction.PlatformChanged(1, Platform.RIDI))
@@ -126,7 +127,7 @@ class RegistrationViewModelTest {
                     val restored = createModel(
                         SavedStateHandle(mapOf("registrationDraft" to draft)),
                         lookupMetadata = server.lookup::lookup,
-                        saveNewWork = library.repository::saveNewWork,
+                        library = library.repository,
                     )
                     assertEquals(
                         Platform.RIDI,
@@ -914,13 +915,21 @@ class RegistrationViewModelTest {
     private fun createModel(
         saved: SavedStateHandle = SavedStateHandle(),
         lookupMetadata: suspend (String) -> MetadataLookupResult = { MetadataLookupResult.RequiresWebView(target) },
-        metadataTimeoutMillis: Long = 15_000,
+        metadataTimeoutMillis: Long = REGISTRATION_METADATA_TIMEOUT_MILLIS,
         loadCoverPreview: suspend (String) -> File? = { null },
-        saveNewWork: suspend (NewWorkRequest) -> Long = { error("이 테스트에서 등록이 호출됐습니다.") },
+        library: LibraryRepository = TestRegistrationRepository(),
     ): RegistrationViewModel {
         lateinit var model: RegistrationViewModel
         instrumentation.runOnMainSync {
-            model = RegistrationViewModel(covers, saved, lookupMetadata, metadataTimeoutMillis, loadCoverPreview, saveNewWork)
+            model = RegistrationViewModel(
+                covers = TestCoverRepository(covers, loadCoverPreview),
+                saved = saved,
+                lookupMetadata = LookupRegistrationMetadataUseCase(
+                    repository = WorkMetadataRepository(lookupMetadata),
+                    timeoutMillis = metadataTimeoutMillis,
+                ),
+                library = library,
+            )
             store.put(models.size.toString(), model)
             models += model
         }

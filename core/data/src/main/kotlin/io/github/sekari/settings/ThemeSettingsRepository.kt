@@ -20,7 +20,7 @@ enum class ThemeMode(
 }
 
 @Singleton
-class ThemeSettings @Inject constructor(
+class ThemeSettingsRepository @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
     private val themeKey = stringPreferencesKey("theme")

@@ -10,7 +10,9 @@ data class NewWorkRequest(
     val items: List<NewWorkItem> = emptyList(),
     val coverFileName: String? = null,
     val resolvedShortLinkPlatforms: Map<String, Platform> = emptyMap(),
-)
+) {
+    val canAddToExistingWork: Boolean get() = items.isNotEmpty() && items.all { it.unit != null }
+}
 
 data class NewWorkItem(
     val platform: Platform,

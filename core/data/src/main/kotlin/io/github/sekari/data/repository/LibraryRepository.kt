@@ -4,6 +4,7 @@ import io.github.sekari.data.LibraryEntry
 import io.github.sekari.data.Work
 import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.data.model.NewWorkRequest
+import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.SaveRequest
 import io.github.sekari.data.model.SaveResult
 import kotlinx.coroutines.flow.Flow
@@ -31,6 +32,14 @@ interface LibraryRepository {
         editionId: Long,
         linkId: Long,
         range: LongRange,
+    )
+
+    suspend fun addPlatform(
+        workId: Long,
+        editionId: Long,
+        platform: Platform,
+        rawInput: String,
+        range: LongRange?,
     )
 
     suspend fun save(request: SaveRequest): SaveResult

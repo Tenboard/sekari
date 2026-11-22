@@ -4,6 +4,7 @@ import io.github.sekari.data.LibraryEntry
 import io.github.sekari.data.Work
 import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.data.model.NewWorkRequest
+import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.SaveRequest
 import io.github.sekari.data.repository.LibraryRepository
 import kotlinx.coroutines.flow.Flow
@@ -24,6 +25,14 @@ internal abstract class ReadOnlyLibraryRepository : LibraryRepository {
     override suspend fun addToWork(
         workId: Long,
         request: NewWorkRequest,
+    ): Nothing = error("Unexpected write")
+
+    override suspend fun addPlatform(
+        workId: Long,
+        editionId: Long,
+        platform: Platform,
+        rawInput: String,
+        range: LongRange?,
     ): Nothing = error("Unexpected write")
 
     override suspend fun addHoldingRange(

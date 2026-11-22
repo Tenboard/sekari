@@ -15,6 +15,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasTestTag
@@ -139,6 +140,41 @@ class RegistrationResultTest {
         enterHolding(3, 4, "NAVER_SERIES", "episode", episodeUrl, "12")
         compose.onNodeWithTag("registerBook").performScrollTo().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(title, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun moreMenuAddsThePlatformFromASharedLinkToTheSelectedEdition() {
+        registerWorkWithBothEditionTypes()
+        val kakaoUrl = "https://link-page.kakao.com/open/content?utm_source=sh_more&series_id=52742170"
+        val card = compose.onNodeWithContentDescription(title, substring = true)
+        card.performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("판본 추가").assertDoesNotExist()
+        compose.onNodeWithText("플랫폼 추가").performClick()
+        compose.onNodeWithTag("detailPlatformLink").performTextReplacement("$kakaoUrl [카카오페이지] $title")
+        compose.onNodeWithTag("detailPlatform-KAKAO_PAGE").assertIsSelected()
+        compose.onNodeWithTag("detailPlatformStart").performTextReplacement("4")
+        compose.onNodeWithTag("detailPlatformEnd").performTextReplacement("6")
+        compose.onNodeWithText("추가").assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 6권 보유").fetchSemanticsNodes().isNotEmpty() }
+
+        pressBack()
+        compose.onAllNodesWithContentDescription(title, substring = true).assertCountEquals(1)
+        card.performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 6권 보유").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("카카오페이지").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("4~6권").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(kakaoUrl).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("1~3권").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(volumeUrl).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(episodeUrl).assertDoesNotExist()
+        compose.onNodeWithText("연재").performScrollTo().performClick()
+        compose.onNodeWithText("총 12화 보유").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("1~12화").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(episodeUrl).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(kakaoUrl).assertDoesNotExist()
+        compose.onNodeWithText("4~6권").assertDoesNotExist()
     }
 
     private fun detailHeaderMotion(navigate: () -> Unit): Float {

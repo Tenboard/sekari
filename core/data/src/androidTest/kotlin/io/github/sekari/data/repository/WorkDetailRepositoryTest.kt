@@ -12,6 +12,7 @@ import io.github.sekari.data.PlatformLink
 import io.github.sekari.data.PlatformLinkWithRanges
 import io.github.sekari.data.Work
 import io.github.sekari.data.WorkDetailRecord
+import io.github.sekari.data.model.Platform
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -198,4 +199,69 @@ class WorkDetailRepositoryTest {
             assertRejected(workId, unspecified, unspecifiedLink, 1L..1L)
             assertEquals(before, repository.observeWorkDetail(workId).first())
         }
+
+    @Test
+    fun addsPlatformsToExactEditionsAndPreservesExistingLinksAndRangesOnFailure() =
+        runBlocking {
+            val work = Work(id = 1, title = "작품", kind = "COMIC", authorDisplay = "작가")
+            val workId = dao.insertWork(work)
+            val otherWork = dao.insertWork(work.copy(id = 0))
+            val first = dao.insertEdition(Edition(workId = workId, unit = EditionUnit.VOLUME))
+            val revised = dao.insertEdition(Edition(workId = workId, unit = EditionUnit.VOLUME, label = "개정판"))
+            val legacy = dao.insertEdition(Edition(workId = workId, label = "기존 판본"))
+            val url = "https://ridibooks.com/books/100?from=share"
+            val input = "공유 제목\n$url"
+            repository.addPlatform(workId, first, Platform.RIDI, url, 1L..10L)
+            repository.addPlatform(workId, revised, Platform.RIDI, input, 1L..3L)
+            repository.addPlatform(workId, revised, Platform.NAVER_SERIES, "", 1L..3L)
+            repository.addPlatform(workId, revised, Platform.RIDI, "https://ridibooks.com/books/101", null)
+            repository.addPlatform(workId, legacy, Platform.RIDI, url, null)
+
+            val before = requireNotNull(repository.observeWorkDetail(workId).first())
+            val editions = before.editions.associateBy { it.edition.id }
+            assertEquals(work, before.work)
+            assertEquals(
+                10L,
+                editions
+                    .getValue(first)
+                    .holdings
+                    .single()
+                    .ranges
+                    .single()
+                    .endNumber,
+            )
+            val holdings = editions.getValue(revised).holdings
+            assertEquals(3, holdings.size)
+            assertEquals(
+                3L,
+                holdings
+                    .single { it.url == url }
+                    .ranges
+                    .single()
+                    .endNumber,
+            )
+            assertEquals("NAVER_SERIES", holdings.single { it.url == null }.platform)
+            assertEquals(input, dao.findLink(revised, url)?.rawInput)
+            assertTrue(
+                editions
+                    .getValue(legacy)
+                    .holdings
+                    .single()
+                    .ranges
+                    .isEmpty(),
+            )
+
+            assertInputRejected { repository.addPlatform(workId, revised, Platform.RIDI, url, 4L..6L) }
+            assertInputRejected { repository.addPlatform(workId, revised, Platform.RIDI, "", 3L..4L) }
+            assertInputRejected { repository.addPlatform(workId, revised, Platform.KAKAO_PAGE, url, null) }
+            assertInputRejected { repository.addPlatform(workId, revised, Platform.NAVER_SERIES, "", null) }
+            assertInputRejected { repository.addPlatform(workId, revised, Platform.NAVER_SERIES, "", 0L..1L) }
+            assertInputRejected { repository.addPlatform(workId, legacy, Platform.RIDI, "", 1L..1L) }
+            assertInputRejected { repository.addPlatform(otherWork, revised, Platform.RIDI, "", 4L..6L) }
+            assertEquals(before, repository.observeWorkDetail(workId).first())
+        }
+
+    private suspend fun assertInputRejected(write: suspend () -> Unit) {
+        assertTrue(runCatching { write() }.exceptionOrNull() is IllegalArgumentException)
+    }
 }

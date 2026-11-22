@@ -6,7 +6,9 @@ import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -44,6 +46,8 @@ class DetailScreenTest {
 
     private val unexpectedSeriesLookup: suspend (String) -> String? = { error("Unexpected Series content lookup") }
     private val unexpectedRangeSave: suspend (Long, Long, LongRange) -> String? = { _, _, _ -> error("Unexpected range save") }
+    private val unexpectedPlatformSave: suspend (Long, Platform, String, LongRange?) -> Result<Unit> =
+        { _, _, _, _ -> error("Unexpected platform save") }
 
     @Test
     fun showsFourRowsBesideTheSavedCoverAndCountsOverlappingHoldingsOnce() {
@@ -87,6 +91,7 @@ class DetailScreenTest {
                         null
                     },
                     onClose = { closed = true },
+                    onAddPlatform = unexpectedPlatformSave,
                     onAddRange = unexpectedRangeSave,
                     onOpenLink = { _, url -> openedUrls.add(url) },
                 )
@@ -153,6 +158,7 @@ class DetailScreenTest {
                     state = DetailState.Ready(detail),
                     savedCoverFile = { error("No saved cover") },
                     onClose = {},
+                    onAddPlatform = unexpectedPlatformSave,
                     onAddRange = unexpectedRangeSave,
                     onOpenLink = { _, _ -> error("No link click") },
                 )
@@ -189,6 +195,7 @@ class DetailScreenTest {
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onAddPlatform = unexpectedPlatformSave,
                 onAddRange = unexpectedRangeSave,
                 onOpenLink = { _, url ->
                     openedUrl = url
@@ -231,6 +238,7 @@ class DetailScreenTest {
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onAddPlatform = unexpectedPlatformSave,
                 onAddRange = { editionId, linkId, range ->
                     saves.add(Triple(editionId, linkId, range))
                     null
@@ -240,7 +248,7 @@ class DetailScreenTest {
         }
 
         val add = compose.onNodeWithContentDescription("권 추가").assertIsDisplayed().assertIsNotEnabled()
-        val more = compose.onNodeWithContentDescription("더보기").assertIsDisplayed().assertIsNotEnabled()
+        val more = compose.onNodeWithContentDescription("더보기").assertIsDisplayed().assertIsEnabled()
         val addBounds = add.getUnclippedBoundsInRoot()
         val moreBounds = more.getUnclippedBoundsInRoot()
         val backBounds = compose.onNodeWithContentDescription("뒤로 가기").getUnclippedBoundsInRoot()
@@ -260,6 +268,80 @@ class DetailScreenTest {
         compose.onNodeWithText("추가").performClick()
         compose.onNodeWithText("보유 범위 추가").assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf(Triple(10L, 12L, 6L..6L)), saves) }
+    }
+
+    @Test
+    fun aWorkWithoutEditionsDoesNotOfferPlatformOrEditionCreationFromTheToolbar() {
+        val detail = LibraryWorkDetail(LibraryCardSummary(1, "작품", "COMIC"), null, emptyList())
+        compose.setContent {
+            DetailScreen(
+                state = DetailState.Ready(detail),
+                savedCoverFile = { null },
+                onClose = {},
+                onAddPlatform = unexpectedPlatformSave,
+                onAddRange = unexpectedRangeSave,
+                onOpenLink = { _, _ -> error("Unexpected link open") },
+            )
+        }
+
+        compose.onNodeWithContentDescription("더보기").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithText("판본 추가").assertDoesNotExist()
+    }
+
+    @Test
+    fun platformSelectionFollowsThePastedLinkAndAllowsManualSelectionForABareShortLink() {
+        val edition = LibraryEditionDetail(7, LibraryEditionUnit.VOLUME, "", emptyMap())
+        val detail = LibraryWorkDetail(LibraryCardSummary(1, "작품", "COMIC"), null, listOf(edition))
+        val shortUrl = "https://naver.me/5FERtD2Z"
+        var savedPlatform: Platform? = null
+        compose.setContent {
+            DetailScreen(
+                state = DetailState.Ready(detail),
+                savedCoverFile = { null },
+                onClose = {},
+                onAddPlatform = { editionId, platform, input, range ->
+                    assertEquals(edition.id, editionId)
+                    assertEquals(shortUrl, input)
+                    assertNull(range)
+                    savedPlatform = platform
+                    Result.success(Unit)
+                },
+                onAddRange = unexpectedRangeSave,
+                onOpenLink = { _, _ -> error("Unexpected link open") },
+            )
+        }
+
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("판본 추가").assertDoesNotExist()
+        compose.onNodeWithText("플랫폼 추가").performClick()
+
+        val link = compose.onNodeWithTag("detailPlatformLink")
+        val ridi = compose.onNodeWithTag("detailPlatform-RIDI")
+        val kakao = compose.onNodeWithTag("detailPlatform-KAKAO_PAGE")
+        val series = compose.onNodeWithTag("detailPlatform-NAVER_SERIES")
+        val add = compose.onNodeWithText("추가")
+        link.performScrollTo().performTextReplacement("https://link.ridi.com/m2btumd")
+        ridi.assertIsSelected()
+        series.assertIsNotEnabled()
+        add.assertIsEnabled()
+        val kakaoShare = "https://link-page.kakao.com/open/content?series_id=52742170 [카카오페이지] 늑대와 향신료 | ISUNA HASEKURA"
+        link.performTextReplacement(kakaoShare)
+        kakao.assertIsSelected()
+        ridi.assertIsNotSelected()
+        link.performTextReplacement("마남 이치\n출처 : 시리즈\n$shortUrl")
+        series.assertIsSelected()
+        ridi.assertIsEnabled()
+        link.performTextReplacement("https://series.naver.com/comic/detail.series?productNo=30")
+        series.assertIsSelected()
+        ridi.assertIsNotEnabled()
+
+        link.performTextReplacement(shortUrl)
+        series.assertIsNotSelected()
+        add.assertIsNotEnabled()
+        series.performScrollTo().performClick().assertIsSelected()
+        add.performClick()
+        link.assertDoesNotExist()
+        compose.runOnIdle { assertEquals(Platform.NAVER_SERIES, savedPlatform) }
     }
 
     @Test
@@ -291,6 +373,7 @@ class DetailScreenTest {
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onAddPlatform = unexpectedPlatformSave,
                 onAddRange = unexpectedRangeSave,
                 onOpenLink = { platform, url -> openedLinks.add(platform to url) },
             )
@@ -341,6 +424,7 @@ class DetailScreenTest {
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onAddPlatform = unexpectedPlatformSave,
                 onAddRange = unexpectedRangeSave,
                 onOpenLink = { _, _ -> result.await() },
             )

@@ -22,6 +22,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
@@ -55,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import io.github.sekari.data.model.Platform
 import io.github.sekari.domain.model.LibraryCardSummary
 import io.github.sekari.domain.model.LibraryEditionDetail
 import io.github.sekari.domain.model.LibraryEditionUnit
@@ -74,12 +77,15 @@ private class OpeningPlatformLink(
     val linkId: Long,
 )
 
+private enum class DetailAddAction { RANGE, PLATFORM }
+
 @Composable
 internal fun DetailScreen(
     state: DetailState,
     savedCoverFile: (String) -> File?,
     onClose: () -> Unit,
     onAddRange: suspend (editionId: Long, linkId: Long, range: LongRange) -> String?,
+    onAddPlatform: suspend (editionId: Long, platform: Platform, rawInput: String, range: LongRange?) -> Result<Unit>,
     onOpenLink: suspend (platform: String, url: String) -> Boolean,
 ) {
     val snackbar = remember { SnackbarHostState() }
@@ -99,6 +105,7 @@ internal fun DetailScreen(
     }
     val canAddRange = edition?.unit != null && edition.holdingsByPlatform.values.any { it.isNotEmpty() }
     var addingToEditionId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var addAction by rememberSaveable { mutableStateOf<DetailAddAction?>(null) }
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
@@ -106,7 +113,11 @@ internal fun DetailScreen(
                 onClose = onClose,
                 addDescription = if (edition?.unit == null) "보유 범위 추가" else "$unitLabel 추가",
                 canAddRange = canAddRange,
-                onAddRange = { addingToEditionId = edition?.id },
+                canAddPlatform = edition != null,
+                onAdd = { action ->
+                    addingToEditionId = edition?.id
+                    addAction = action
+                },
             )
         },
         snackbarHost = { SnackbarHost(hostState = snackbar) },
@@ -151,13 +162,25 @@ internal fun DetailScreen(
             }
         }
     }
-    if (edition != null && canAddRange && addingToEditionId == edition.id) {
-        AddHoldingRangeDialog(
-            edition = edition,
-            unitLabel = unitLabel,
-            onSave = { linkId, range -> onAddRange(edition.id, linkId, range) },
-            onDismiss = { addingToEditionId = null },
-        )
+    when (addAction) {
+        DetailAddAction.RANGE -> if (edition != null && canAddRange && edition.id == addingToEditionId) {
+            AddHoldingRangeDialog(
+                edition = edition,
+                unitLabel = unitLabel,
+                onSave = { linkId, range -> onAddRange(edition.id, linkId, range) },
+                onDismiss = { addAction = null },
+            )
+        }
+
+        DetailAddAction.PLATFORM -> if (edition != null && edition.id == addingToEditionId) {
+            AddPlatformDialog(
+                edition = edition,
+                onSave = { platform, rawInput, range -> onAddPlatform(edition.id, platform, rawInput, range) },
+                onDismiss = { addAction = null },
+            )
+        }
+
+        null -> Unit
     }
 }
 
@@ -233,7 +256,6 @@ private fun DetailHeader(
     savedCoverFile: (String) -> File?,
 ) {
     val summary = detail.summary
-    val editionLabel = edition?.let { it.unit?.label ?: it.label.ifBlank { "판본 미지정" } }
     val count = edition?.ownedCount ?: 0
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val coverWidth = (maxWidth * 0.28f).coerceAtMost(112.dp)
@@ -261,7 +283,7 @@ private fun DetailHeader(
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
-                    text = listOfNotNull(kindLabel(summary.kind), editionLabel).joinToString(" · "),
+                    text = listOfNotNull(kindLabel(summary.kind), edition?.displayLabel).joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -352,6 +374,9 @@ private fun EditionHoldings(
     }
 }
 
+internal val LibraryEditionDetail.displayLabel: String
+    get() = listOfNotNull(unit?.label, label.takeIf(String::isNotBlank)).joinToString(" · ").ifEmpty { "판본 미지정" }
+
 internal fun LibraryPlatformHolding.rangeLabel(unitLabel: String): String =
     ranges
         .joinToString { range ->
@@ -389,8 +414,10 @@ private fun DetailTopBar(
     onClose: () -> Unit,
     addDescription: String,
     canAddRange: Boolean,
-    onAddRange: () -> Unit,
+    canAddPlatform: Boolean,
+    onAdd: (DetailAddAction) -> Unit,
 ) {
+    var menuExpanded by remember { mutableStateOf(false) }
     TopAppBar(
         title = { Text(text = "작품 정보") },
         navigationIcon = {
@@ -403,7 +430,7 @@ private fun DetailTopBar(
         },
         actions = {
             IconButton(
-                onClick = onAddRange,
+                onClick = { onAdd(DetailAddAction.RANGE) },
                 enabled = canAddRange,
                 colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary),
             ) {
@@ -412,14 +439,28 @@ private fun DetailTopBar(
                     description = addDescription,
                 )
             }
-            IconButton(
-                onClick = {},
-                enabled = false,
-            ) {
-                AppIcon(
-                    symbol = AppSymbol.MORE_VERTICAL,
-                    description = "더보기",
-                )
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    enabled = canAddPlatform,
+                ) {
+                    AppIcon(
+                        symbol = AppSymbol.MORE_VERTICAL,
+                        description = "더보기",
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded && canAddPlatform,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(text = "플랫폼 추가") },
+                        onClick = {
+                            menuExpanded = false
+                            onAdd(DetailAddAction.PLATFORM)
+                        },
+                    )
+                }
             }
         },
     )
@@ -453,6 +494,7 @@ private fun DetailScreenPreview() {
             savedCoverFile = { null },
             onClose = {},
             onAddRange = { _, _, _ -> null },
+            onAddPlatform = { _, _, _, _ -> Result.success(Unit) },
             onOpenLink = { _, _ -> true },
         )
     }

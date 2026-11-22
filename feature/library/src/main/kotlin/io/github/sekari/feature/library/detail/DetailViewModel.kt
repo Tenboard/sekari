@@ -6,6 +6,7 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.github.sekari.data.model.Platform
 import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.data.repository.NaverSeriesLinkRepository
@@ -46,15 +47,32 @@ internal class DetailViewModel @AssistedInject constructor(
         linkId: Long,
         range: LongRange,
     ): String? =
-        try {
+        saveDetailChange("보유 범위를 저장하지 못했어요. 다시 시도해 주세요.") {
             library.addHoldingRange(workId, editionId, linkId, range)
-            null
+        }.exceptionOrNull()?.let { it.message ?: "보유 범위를 확인해 주세요." }
+
+    suspend fun addPlatform(
+        editionId: Long,
+        platform: Platform,
+        rawInput: String,
+        range: LongRange?,
+    ): Result<Unit> =
+        saveDetailChange("플랫폼을 추가하지 못했어요. 다시 시도해 주세요.") {
+            library.addPlatform(workId, editionId, platform, rawInput, range)
+        }
+
+    private suspend fun <T> saveDetailChange(
+        failureMessage: String,
+        save: suspend () -> T,
+    ): Result<T> =
+        try {
+            Result.success(save())
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (invalid: IllegalArgumentException) {
-            invalid.message ?: "보유 범위를 확인해 주세요."
-        } catch (_: Exception) {
-            "보유 범위를 저장하지 못했어요. 다시 시도해 주세요."
+            Result.failure(invalid)
+        } catch (error: Exception) {
+            Result.failure(IllegalStateException(failureMessage, error))
         }
 
     suspend fun naverSeriesContentId(url: String): String? = naverSeriesLinks.appContentId(url)

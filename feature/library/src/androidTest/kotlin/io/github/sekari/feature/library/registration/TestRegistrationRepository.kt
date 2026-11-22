@@ -4,6 +4,7 @@ import io.github.sekari.data.LibraryEntry
 import io.github.sekari.data.Work
 import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.data.model.NewWorkRequest
+import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.SaveRequest
 import io.github.sekari.data.repository.LibraryRepository
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +28,14 @@ internal class TestRegistrationRepository(
         workId: Long,
         request: NewWorkRequest,
     ): Nothing = error("이 테스트에서 기존 작품 추가가 호출됐습니다.")
+
+    override suspend fun addPlatform(
+        workId: Long,
+        editionId: Long,
+        platform: Platform,
+        rawInput: String,
+        range: LongRange?,
+    ): Nothing = error("이 테스트에서 플랫폼 추가가 호출됐습니다.")
 
     override suspend fun addHoldingRange(
         workId: Long,

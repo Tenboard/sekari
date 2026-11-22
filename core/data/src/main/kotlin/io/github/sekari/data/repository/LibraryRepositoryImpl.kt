@@ -94,6 +94,25 @@ internal class LibraryRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun addPlatform(
+        workId: Long,
+        editionId: Long,
+        platform: Platform,
+        rawInput: String,
+        range: LongRange?,
+    ) {
+        database.withTransaction {
+            val edition = requireNotNull(dao.findEdition(editionId)?.takeIf { it.workId == workId }) {
+                "플랫폼을 추가할 판본을 다시 확인해 주세요."
+            }
+            val item = NewWorkItem(platform = platform, unit = edition.unit, rawInput = rawInput, ranges = listOfNotNull(range))
+            val link = item.toPlatformLink(editionId, emptyMap())
+            require(link.url == null || dao.findLink(editionId, link.url) == null) { "같은 판본에 이미 등록된 링크예요." }
+            if (range != null) requireNoExistingOverlap(editionId, platform.name, item.ranges)
+            insertHoldingRanges(dao.insertLink(link), item.ranges)
+        }
+    }
+
     private suspend fun requireNoExistingOverlap(
         editionId: Long,
         platform: String,
@@ -132,9 +151,16 @@ internal class LibraryRepositoryImpl @Inject constructor(
             } else {
                 dao.insertLink(link)
             }
-            for (range in item.ranges) {
-                dao.insertHoldingRange(HoldingRange(platformLinkId = linkId, startNumber = range.first, endNumber = range.last))
-            }
+            insertHoldingRanges(linkId, item.ranges)
+        }
+    }
+
+    private suspend fun insertHoldingRanges(
+        linkId: Long,
+        ranges: List<LongRange>,
+    ) {
+        for (range in ranges) {
+            dao.insertHoldingRange(HoldingRange(platformLinkId = linkId, startNumber = range.first, endNumber = range.last))
         }
     }
 

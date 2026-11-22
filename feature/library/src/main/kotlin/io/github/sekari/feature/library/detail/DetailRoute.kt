@@ -27,6 +27,7 @@ fun DetailRoute(
 ) {
     val model = hiltViewModel<DetailViewModel, DetailViewModel.Factory>(creationCallback = { it.create(workId) })
     val state by model.uiState.collectAsStateWithLifecycle()
+    val grouping by model.grouping.collectAsStateWithLifecycle()
     val context = LocalContext.current
     DetailScreen(
         state = state,
@@ -34,6 +35,8 @@ fun DetailRoute(
         onClose = onClose,
         onAddRange = model::addHoldingRange,
         onAddPlatform = model::addPlatform,
+        grouping = grouping,
+        onGroupingChange = model::setGrouping,
         onOpenLink = { platform, url ->
             openPlatformLink(
                 context = context,

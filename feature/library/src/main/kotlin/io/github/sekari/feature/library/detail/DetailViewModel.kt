@@ -11,16 +11,23 @@ import io.github.sekari.data.model.Platform
 import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.data.repository.NaverSeriesLinkRepository
+import io.github.sekari.domain.model.HoldingGrouping
 import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.domain.model.LibraryWorkDetail
 import io.github.sekari.domain.usecase.ObserveWorkDetailUseCase
+import io.github.sekari.settings.HoldingGroupingSettingsRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 @HiltViewModel(assistedFactory = DetailViewModel.Factory::class)
 internal class DetailViewModel @AssistedInject constructor(
@@ -29,6 +36,7 @@ internal class DetailViewModel @AssistedInject constructor(
     private val library: LibraryRepository,
     private val covers: CoverRepository,
     private val naverSeriesLinks: NaverSeriesLinkRepository,
+    private val groupingSettings: HoldingGroupingSettingsRepository,
 ) : ViewModel() {
     @AssistedFactory
     interface Factory {
@@ -41,6 +49,25 @@ internal class DetailViewModel @AssistedInject constructor(
             if (error !is Exception || error is CancellationException) throw error
             emit(DetailState.Error)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DetailState.Loading)
+
+    val grouping: StateFlow<HoldingGrouping> = groupingSettings.groupingName
+        .map(::holdingGroupingFromSetting)
+        .catch { error ->
+            if (error !is IOException) throw error
+            emit(HoldingGrouping.RANGE)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HoldingGrouping.RANGE)
+
+    suspend fun setGrouping(grouping: HoldingGrouping): Boolean =
+        try {
+            val caller = currentCoroutineContext()
+            caller.ensureActive()
+            // Finish the accepted preference write even when the user immediately leaves this detail.
+            withContext(NonCancellable) { groupingSettings.setGroupingName(grouping.name) }
+            caller.ensureActive()
+            true
+        } catch (_: IOException) {
+            false
+        }
 
     fun savedCoverFile(fileName: String): File? = covers.savedFileFor(fileName)
 
@@ -84,3 +111,6 @@ internal class DetailViewModel @AssistedInject constructor(
 
     suspend fun naverSeriesContentId(url: String): String? = naverSeriesLinks.appContentId(url)
 }
+
+internal fun holdingGroupingFromSetting(name: String?): HoldingGrouping =
+    HoldingGrouping.entries.firstOrNull { it.name == name } ?: HoldingGrouping.RANGE

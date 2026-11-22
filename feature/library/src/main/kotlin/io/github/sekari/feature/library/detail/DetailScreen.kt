@@ -13,10 +13,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -25,6 +27,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -35,6 +39,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -46,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,11 +74,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.github.sekari.data.model.Platform
+import io.github.sekari.domain.model.HoldingGrouping
+import io.github.sekari.domain.model.HoldingRow
 import io.github.sekari.domain.model.LibraryCardSummary
 import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.domain.model.LibraryPlatformHolding
 import io.github.sekari.domain.model.LibraryUnitHoldings
 import io.github.sekari.domain.model.LibraryWorkDetail
+import io.github.sekari.domain.model.holdingRows
 import io.github.sekari.feature.library.kindLabel
 import io.github.sekari.feature.library.platformLabel
 import io.github.sekari.ui.component.BookCover
@@ -84,7 +93,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 private class OpeningPlatformLink(
-    val linkId: Long,
+    val row: HoldingRow,
 )
 
 private enum class DetailAddAction { RANGE, PLATFORM }
@@ -104,6 +113,8 @@ internal fun DetailScreen(
         range: LongRange?,
     ) -> Result<Unit>,
     onOpenLink: suspend (platform: String, url: String) -> Boolean,
+    grouping: HoldingGrouping = HoldingGrouping.RANGE,
+    onGroupingChange: suspend (HoldingGrouping) -> Boolean = { true },
 ) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -123,7 +134,11 @@ internal fun DetailScreen(
     val canAddRange = edition?.unit != null && edition.holdingsByPlatform.values.any { it.isNotEmpty() }
     var addingToEditionId by rememberSaveable { mutableStateOf<Long?>(null) }
     var addAction by rememberSaveable { mutableStateOf<DetailAddAction?>(null) }
-    val listState = key(detail?.summary?.workId) { rememberLazyListState() }
+    val workId = detail?.summary?.workId
+    var page by key(workId, edition?.id, grouping) {
+        rememberSaveable { mutableLongStateOf(0L) }
+    }
+    val listState = key(workId, edition?.id, grouping, page) { rememberLazyListState() }
     val titleScrollThreshold = with(LocalDensity.current) { DetailListContentPadding.roundToPx() }
     val titleInTopBar by remember(listState, titleScrollThreshold) {
         derivedStateOf {
@@ -145,6 +160,12 @@ internal fun DetailScreen(
                     addDescription = if (edition?.unit == null) "보유 범위 추가" else "$unitLabel 추가",
                     canAddRange = canAddRange,
                     canAddPlatform = detail != null,
+                    grouping = grouping,
+                    onGroupingChange = { selection ->
+                        scope.launch {
+                            if (!onGroupingChange(selection)) snackbar.showSnackbar(message = "묶음 정렬을 저장하지 못했어요.")
+                        }
+                    },
                     onAdd = { action ->
                         addingToEditionId = edition?.id
                         selectedEditionId = addingToEditionId
@@ -168,17 +189,20 @@ internal fun DetailScreen(
                         edition = edition,
                         unitHoldings = unitHoldings,
                         unitLabel = unitLabel,
+                        grouping = grouping,
                         listState = listState,
+                        page = page,
+                        onPageChange = { page = it },
                         onSelectEdition = { selectedEditionId = it },
                         savedCoverFile = savedCoverFile,
-                        openingLinkId = openingLink?.linkId,
-                        onOpenLink = { platform, link ->
+                        openingRow = openingLink?.row,
+                        onOpenLink = { row, link ->
                             openLinkJob?.cancel()
-                            val request = OpeningPlatformLink(link.id)
+                            val request = OpeningPlatformLink(row)
                             openingLink = request
                             openLinkJob = scope.launch {
                                 val opened = try {
-                                    onOpenLink(platform, link.url)
+                                    onOpenLink(link.platform, link.url)
                                 } finally {
                                     if (openingLink === request) openingLink = null
                                 }
@@ -231,20 +255,26 @@ private fun WorkDetailContent(
     edition: LibraryUnitHoldings?,
     unitHoldings: List<LibraryUnitHoldings>,
     unitLabel: String,
+    grouping: HoldingGrouping,
     listState: LazyListState,
+    page: Long,
+    onPageChange: (Long) -> Unit,
     onSelectEdition: (Long) -> Unit,
     savedCoverFile: (String) -> File?,
-    openingLinkId: Long?,
-    onOpenLink: (platform: String, link: PlatformLinkOption) -> Unit,
+    openingRow: HoldingRow?,
+    onOpenLink: (HoldingRow, PlatformLinkOption) -> Unit,
     title: @Composable () -> Unit,
 ) {
+    val rows = remember(edition, grouping) {
+        val groups = if (grouping == HoldingGrouping.INDIVIDUAL) HoldingGrouping.RANGE else grouping
+        edition?.holdingRows(groups)?.toList().orEmpty()
+    }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .testTag("detailList"),
         state = listState,
         contentPadding = PaddingValues(DetailListContentPadding),
-        verticalArrangement = Arrangement.spacedBy(space = DetailListContentPadding),
     ) {
         item(key = "header") {
             DetailHeader(
@@ -254,13 +284,13 @@ private fun WorkDetailContent(
                 savedCoverFile = savedCoverFile,
                 title = title,
             )
+            Spacer(modifier = Modifier.height(DetailSectionSpacing))
         }
         if (edition == null) {
             item { Text(text = "등록된 보유 정보가 없습니다.") }
             return@LazyColumn
         }
-
-        item(key = "tabs") {
+        stickyHeader(key = "tabs") {
             PrimaryTabRow(selectedTabIndex = unitHoldings.indexOfFirst { it.id == edition.id }) {
                 unitHoldings.forEach { target ->
                     Tab(
@@ -271,13 +301,31 @@ private fun WorkDetailContent(
                 }
             }
         }
-        item(key = "holdings") {
-            EditionHoldings(
-                edition = edition,
-                unitLabel = unitLabel,
-                openingLinkId = openingLinkId,
-                onOpenLink = onOpenLink,
-            )
+        if (rows.isEmpty()) {
+            item {
+                Text(
+                    text = "등록된 플랫폼이 없습니다.",
+                    modifier = Modifier.padding(top = DetailSectionSpacing),
+                )
+            }
+        } else {
+            holdingItems(
+                editionId = edition.id,
+                grouping = grouping,
+                rows = rows,
+                ownedCount = edition.ownedCount,
+                page = page,
+                rowSpacing = 4.dp,
+                onPageChange = onPageChange,
+            ) { row ->
+                HoldingListItem(
+                    row = row,
+                    unitLabel = unitLabel,
+                    grouping = grouping,
+                    isOpening = row == openingRow,
+                    onOpenLink = { link -> onOpenLink(row, link) },
+                )
+            }
         }
     }
 }
@@ -403,87 +451,85 @@ private fun SharedTransitionScope.SharedWorkTitle(
 
 private data class PlatformLinkOption(
     val id: Long,
+    val platform: String,
     val url: String,
 )
 
 @Composable
-private fun EditionHoldings(
-    edition: LibraryUnitHoldings,
+private fun HoldingListItem(
+    row: HoldingRow,
     unitLabel: String,
-    openingLinkId: Long?,
-    onOpenLink: (platform: String, link: PlatformLinkOption) -> Unit,
+    grouping: HoldingGrouping,
+    isOpening: Boolean,
+    onOpenLink: (PlatformLinkOption) -> Unit,
 ) {
-    if (edition.holdingsByPlatform.isEmpty()) {
-        Text(text = "등록된 플랫폼이 없습니다.")
-        return
+    val platforms = row.sources
+        .map { it.platform }
+        .distinct()
+        .joinToString(" · ", transform = ::platformLabel)
+    val links = row.sources
+        .mapNotNull { (platform, holding) ->
+            holding.originalUrl?.takeIf(String::isNotBlank)?.let { url -> PlatformLinkOption(holding.linkId, platform, url) }
+        }.distinctBy { it.platform to it.url }
+    var choosingLink by rememberSaveable { mutableStateOf(false) }
+    val singleLink = links.singleOrNull()
+    val action = if (links.isEmpty()) {
+        Modifier
+    } else {
+        Modifier.clickable(role = Role.Button) {
+            if (singleLink == null) choosingLink = true else onOpenLink(singleLink)
+        }
     }
-
-    var choosingPlatform by rememberSaveable(edition.id) { mutableStateOf<String?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        edition.holdingsByPlatform.forEach { (platform, holdings) ->
-            val links = holdings
-                .mapNotNull { holding ->
-                    holding.originalUrl?.takeIf(String::isNotBlank)?.let { url -> PlatformLinkOption(holding.linkId, url) }
-                }.distinctBy(PlatformLinkOption::url)
-            val singleLink = links.singleOrNull()
-            val linkAction = if (links.isEmpty()) {
-                Modifier
-            } else {
-                Modifier.clickable(role = Role.Button) {
-                    if (singleLink == null) choosingPlatform = platform else onOpenLink(platform, singleLink)
+    val platformFirst = grouping == HoldingGrouping.PLATFORM
+    val numbers = row.ranges.rangeLabel(unitLabel)
+    ListItem(
+        modifier = Modifier
+            .clip(MaterialTheme.shapes.small)
+            .then(action),
+        supportingContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(text = if (platformFirst) numbers else platforms)
+                if (links.isEmpty()) Text(text = "등록된 링크가 없습니다.")
+                if (singleLink != null) {
+                    Text(
+                        text = singleLink.url,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
-            ListItem(
-                modifier = Modifier
-                    .clip(MaterialTheme.shapes.small)
-                    .then(linkAction),
-                supportingContent = {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        holdings.forEach { holding ->
-                            Text(text = holding.rangeLabel(unitLabel))
-                        }
-                        if (links.isEmpty()) Text(text = "등록된 링크가 없습니다.")
-                        singleLink?.let { link ->
-                            Text(
-                                text = link.url,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                },
-                trailingContent = {
-                    when {
-                        links.any { it.id == openingLinkId } -> CircularProgressIndicator(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .semantics { contentDescription = "링크를 여는 중" },
-                            strokeWidth = 2.dp,
-                        )
-
-                        links.isNotEmpty() -> AppIcon(symbol = AppSymbol.NEXT)
-                    }
-                },
-            ) { Text(text = platformLabel(platform)) }
-            if (choosingPlatform == platform && links.size > 1) {
-                PlatformLinkDialog(
-                    links = links,
-                    onDismiss = { choosingPlatform = null },
-                    onOpenLink = { link ->
-                        choosingPlatform = null
-                        onOpenLink(platform, link)
-                    },
+        },
+        trailingContent = {
+            when {
+                isOpening -> CircularProgressIndicator(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .semantics { contentDescription = "링크를 여는 중" },
+                    strokeWidth = 2.dp,
                 )
+
+                links.isNotEmpty() -> AppIcon(symbol = AppSymbol.NEXT)
             }
-        }
+        },
+    ) { Text(text = if (platformFirst) platforms else numbers) }
+    if (choosingLink && links.size > 1) {
+        PlatformLinkDialog(
+            links = links,
+            onDismiss = { choosingLink = false },
+            onOpenLink = { link ->
+                choosingLink = false
+                onOpenLink(link)
+            },
+        )
     }
 }
 
-internal fun LibraryPlatformHolding.rangeLabel(unitLabel: String): String =
-    ranges
-        .joinToString { range ->
-            if (range.first == range.last) "${range.first}$unitLabel" else "${range.first}~${range.last}$unitLabel"
-        }.ifEmpty { "범위 미입력" }
+internal fun LibraryPlatformHolding.rangeLabel(unitLabel: String): String = ranges.rangeLabel(unitLabel)
+
+private fun List<LongRange>.rangeLabel(unitLabel: String): String =
+    joinToString { range ->
+        if (range.first == range.last) "${range.first}$unitLabel" else "${range.first}~${range.last}$unitLabel"
+    }.ifEmpty { "범위 미입력" }
 
 @Composable
 private fun PlatformLinkDialog(
@@ -500,7 +546,10 @@ private fun PlatformLinkDialog(
                     items = links,
                     key = { it.id },
                 ) { link ->
-                    ListItem(onClick = { onOpenLink(link) }) { Text(text = link.url) }
+                    ListItem(
+                        onClick = { onOpenLink(link) },
+                        supportingContent = { Text(text = link.url) },
+                    ) { Text(text = platformLabel(link.platform)) }
                 }
             }
         },
@@ -518,9 +567,12 @@ private fun DetailTopBar(
     addDescription: String,
     canAddRange: Boolean,
     canAddPlatform: Boolean,
+    grouping: HoldingGrouping,
+    onGroupingChange: (HoldingGrouping) -> Unit,
     onAdd: (DetailAddAction) -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    var choosingGrouping by rememberSaveable { mutableStateOf(false) }
     TopAppBar(
         title = title,
         navigationIcon = {
@@ -563,10 +615,59 @@ private fun DetailTopBar(
                             onAdd(DetailAddAction.PLATFORM)
                         },
                     )
+                    DropdownMenuItem(
+                        text = { Text(text = "묶음 정렬") },
+                        onClick = {
+                            menuExpanded = false
+                            choosingGrouping = true
+                        },
+                    )
                 }
             }
         },
     )
+    if (choosingGrouping && canAddPlatform) {
+        AlertDialog(
+            onDismissRequest = { choosingGrouping = false },
+            title = { Text(text = "묶음 정렬") },
+            text = {
+                LazyColumn(modifier = Modifier.selectableGroup()) {
+                    items(items = HoldingGrouping.entries) { mode ->
+                        val selected = mode == grouping
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        choosingGrouping = false
+                                        if (!selected) onGroupingChange(mode)
+                                    },
+                                ).padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                onClick = null,
+                            )
+                            Text(
+                                text = when (mode) {
+                                    HoldingGrouping.PLATFORM -> "플랫폼별 묶음"
+                                    HoldingGrouping.RANGE -> "범위별 묶음"
+                                    HoldingGrouping.INDIVIDUAL -> "권·화 개별 보기"
+                                },
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { choosingGrouping = false }) { Text(text = "닫기") }
+            },
+        )
+    }
 }
 
 @Preview(name = "작품 정보", showBackground = true, widthDp = 360)

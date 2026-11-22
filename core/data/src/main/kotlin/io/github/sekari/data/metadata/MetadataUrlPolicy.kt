@@ -9,6 +9,12 @@ import java.net.URLDecoder
 object MetadataUrlPolicy {
     fun validate(url: String): HtmlFetchFailureReason? {
         val uri = WebUrl.parseOrNull(url) ?: return HtmlFetchFailureReason.INVALID_URL
+        return validate(uri)
+    }
+
+    internal fun parseAllowedUri(url: String): URI? = WebUrl.parseOrNull(url)?.takeIf { validate(it) == null }
+
+    private fun validate(uri: URI): HtmlFetchFailureReason? {
         if (platformFromHost(uri.host) == Platform.UNKNOWN && !uri.host.equals("naver.me", ignoreCase = true)) {
             return HtmlFetchFailureReason.UNSUPPORTED_URL
         }

@@ -1,22 +1,34 @@
 package io.github.sekari.feature.library.detail
 
+import android.content.ActivityNotFoundException
+import android.content.ContextWrapper
+import android.content.Intent
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.sekari.data.model.Platform
 import io.github.sekari.domain.model.LibraryCardSummary
 import io.github.sekari.domain.model.LibraryEditionDetail
 import io.github.sekari.domain.model.LibraryEditionUnit
 import io.github.sekari.domain.model.LibraryPlatformHolding
 import io.github.sekari.domain.model.LibraryWorkDetail
 import io.github.sekari.ui.theme.SekariTheme
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -27,9 +39,13 @@ class DetailScreenTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
+    private val unexpectedSeriesLookup: suspend (String) -> String? = { error("Unexpected Series content lookup") }
+
     @Test
     fun showsFourRowsBesideTheSavedCoverAndCountsOverlappingHoldingsOnce() {
         val summary = LibraryCardSummary(7, "별을 따라 걷는 밤", "COMIC", "cover.png")
+        val volumeUrl = "https://link.ridi.com/volumes?keep=a%2Fb+Z#Part"
+        val episodeUrl = "https://ridi.com/episodes"
         val detail = LibraryWorkDetail(
             summary = summary,
             authorDisplay = "한여름 글 · 은하 그림",
@@ -39,7 +55,7 @@ class DetailScreenTest {
                     unit = LibraryEditionUnit.EPISODE,
                     label = "",
                     holdingsByPlatform = mapOf(
-                        "RIDI" to listOf(LibraryPlatformHolding(3, "https://ridi.com/episodes", null, listOf(1L..30L))),
+                        "RIDI" to listOf(LibraryPlatformHolding(3, episodeUrl, null, listOf(1L..30L))),
                     ),
                 ),
                 LibraryEditionDetail(
@@ -47,7 +63,9 @@ class DetailScreenTest {
                     unit = LibraryEditionUnit.VOLUME,
                     label = "",
                     holdingsByPlatform = mapOf(
-                        "RIDI" to listOf(LibraryPlatformHolding(1, "https://ridi.com/volumes", null, listOf(1L..10L))),
+                        "RIDI" to listOf(
+                            LibraryPlatformHolding(1, volumeUrl, "https://ridibooks.com/books/1", listOf(1L..10L)),
+                        ),
                         "NAVER_SERIES" to listOf(LibraryPlatformHolding(2, null, null, listOf(1L..3L))),
                     ),
                 ),
@@ -55,6 +73,7 @@ class DetailScreenTest {
         )
         var requestedFile: String? = null
         var closed = false
+        val openedUrls = mutableListOf<String>()
         compose.setContent {
             SekariTheme(darkTheme = false) {
                 DetailScreen(
@@ -64,6 +83,7 @@ class DetailScreenTest {
                         null
                     },
                     onClose = { closed = true },
+                    onOpenLink = { _, url -> openedUrls.add(url) },
                 )
             }
         }
@@ -74,9 +94,11 @@ class DetailScreenTest {
         assertTrue(rows.zipWithNext().all { (above, below) -> above.bottom <= below.top && above.left == below.left })
         compose.onNodeWithText("단행본").assertIsSelected()
         compose.onNodeWithText("1~3권").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("1~10권").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("https://ridi.com/volumes").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("https://ridi.com/episodes").assertDoesNotExist()
+        compose.onNodeWithText(volumeUrl).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(episodeUrl).assertDoesNotExist()
+        compose.onNodeWithText("1~10권").performScrollTo().performClick()
+        compose.onNodeWithText("열 링크 선택").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(volumeUrl), openedUrls) }
 
         compose
             .onNodeWithText("연재")
@@ -85,9 +107,11 @@ class DetailScreenTest {
             .assertIsSelected()
         compose.onNodeWithText("총 30화 보유").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("1~30화").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("https://ridi.com/episodes").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("https://ridi.com/volumes").assertDoesNotExist()
+        compose.onNodeWithText(episodeUrl).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(volumeUrl).assertDoesNotExist()
         compose.onNodeWithText("1~10권").assertDoesNotExist()
+        compose.onNodeWithText("리디").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf(volumeUrl, episodeUrl), openedUrls) }
 
         compose
             .onNodeWithText("단행본")
@@ -124,6 +148,7 @@ class DetailScreenTest {
                     state = DetailState.Ready(detail),
                     savedCoverFile = { error("No saved cover") },
                     onClose = {},
+                    onOpenLink = { _, _ -> error("No link click") },
                 )
             }
         }
@@ -135,32 +160,331 @@ class DetailScreenTest {
     }
 
     @Test
-    fun selectsEditionsOfTheSameUnitWithoutCombiningTheirRanges() {
+    fun selectsEditionsOfTheSameUnitWithoutCombiningTheirRangesOrLinks() {
+        val revisedUrl = "https://ridibooks.com/books/7"
         val first = LibraryEditionDetail(
             id = 10,
             unit = LibraryEditionUnit.VOLUME,
             label = "초판",
-            holdingsByPlatform = mapOf("RIDI" to listOf(LibraryPlatformHolding(1, null, null, listOf(1L..3L)))),
+            holdingsByPlatform = mapOf(
+                "RIDI" to listOf(LibraryPlatformHolding(1, null, "https://ridibooks.com/books/1", listOf(1L..3L))),
+            ),
         )
         val revised = first.copy(
             id = 11,
             label = "개정판",
-            holdingsByPlatform = mapOf("RIDI" to listOf(LibraryPlatformHolding(2, null, null, listOf(7L..7L)))),
+            holdingsByPlatform = mapOf("RIDI" to listOf(LibraryPlatformHolding(2, revisedUrl, null, listOf(7L..7L)))),
         )
         val detail = LibraryWorkDetail(LibraryCardSummary(1, "같은 작품", "COMIC"), null, listOf(first, revised))
+        var openedUrl: String? = null
         compose.setContent {
             DetailScreen(
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onOpenLink = { _, url ->
+                    openedUrl = url
+                    false
+                },
             )
         }
 
         compose.onNodeWithText("1~3권").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("7권").assertDoesNotExist()
+        compose.onNodeWithText("등록된 링크가 없습니다.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("리디").assertHasNoClickAction()
         compose.onNodeWithText("개정판").performScrollTo().performClick()
         compose.onNodeWithText("총 1권 보유").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("7권").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("1~3권").assertDoesNotExist()
+        compose.onNodeWithText("리디").performScrollTo().performClick()
+        compose.onNodeWithText("링크를 열 수 없습니다.").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(revisedUrl, openedUrl) }
+    }
+
+    @Test
+    fun opensOnlyTheTappedPlatformsLinks() {
+        val ridiUrl = "https://ridibooks.com/books/10"
+        val otherRidiUrl = "https://ridibooks.com/books/20"
+        val naverUrl = "https://series.naver.com/comic/detail.series?productNo=30"
+        val detail = LibraryWorkDetail(
+            summary = LibraryCardSummary(workId = 1, title = "같은 작품", kind = "COMIC"),
+            authorDisplay = null,
+            editions = listOf(
+                LibraryEditionDetail(
+                    id = 1,
+                    unit = LibraryEditionUnit.VOLUME,
+                    label = "",
+                    holdingsByPlatform = mapOf(
+                        "RIDI" to listOf(
+                            LibraryPlatformHolding(1, ridiUrl, null, emptyList()),
+                            LibraryPlatformHolding(2, otherRidiUrl, null, emptyList()),
+                        ),
+                        "NAVER_SERIES" to listOf(LibraryPlatformHolding(3, naverUrl, null, emptyList())),
+                    ),
+                ),
+            ),
+        )
+        val openedLinks = mutableListOf<Pair<String, String>>()
+        compose.setContent {
+            DetailScreen(
+                state = DetailState.Ready(detail),
+                savedCoverFile = { null },
+                onClose = {},
+                onOpenLink = { platform, url -> openedLinks.add(platform to url) },
+            )
+        }
+
+        val ridi = compose.onNodeWithText("리디")
+        val dialogTitle = compose.onNodeWithText("열 링크 선택")
+        val inDialog = hasAnyAncestor(isDialog())
+        ridi.performScrollTo().performClick()
+        dialogTitle.assertIsDisplayed()
+        compose.onNode(hasText(ridiUrl) and inDialog).assertIsDisplayed()
+        compose.onNode(hasText(otherRidiUrl) and inDialog).assertIsDisplayed()
+        compose.onNode(hasText(naverUrl) and inDialog).assertDoesNotExist()
+        compose.onNodeWithText("취소").performClick()
+        dialogTitle.assertDoesNotExist()
+        compose.runOnIdle { assertTrue(openedLinks.isEmpty()) }
+
+        ridi.performClick()
+        compose.onNode(hasText(otherRidiUrl) and inDialog).performClick()
+        dialogTitle.assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(Platform.RIDI.name to otherRidiUrl), openedLinks) }
+
+        compose.onNodeWithText("네이버 시리즈").performScrollTo().performClick()
+        dialogTitle.assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(Platform.RIDI.name to otherRidiUrl, Platform.NAVER_SERIES.name to naverUrl), openedLinks) }
+    }
+
+    @Test
+    fun showsOneLinkProgressIndicatorUntilTheRequestFails() {
+        val result = CompletableDeferred<Boolean>()
+        val detail = LibraryWorkDetail(
+            summary = LibraryCardSummary(workId = 1, title = "같은 작품", kind = "COMIC"),
+            authorDisplay = null,
+            editions = listOf(
+                LibraryEditionDetail(
+                    id = 1,
+                    unit = LibraryEditionUnit.VOLUME,
+                    label = "",
+                    holdingsByPlatform = mapOf(
+                        Platform.RIDI.name to listOf(LibraryPlatformHolding(1, "https://ridibooks.com/books/10", null, emptyList())),
+                        Platform.NAVER_SERIES.name to listOf(LibraryPlatformHolding(2, "https://naver.me/5FERtD2Z", null, emptyList())),
+                    ),
+                ),
+            ),
+        )
+        compose.setContent {
+            DetailScreen(
+                state = DetailState.Ready(detail),
+                savedCoverFile = { null },
+                onClose = {},
+                onOpenLink = { _, _ -> result.await() },
+            )
+        }
+
+        val progress = compose.onNodeWithContentDescription("링크를 여는 중", useUnmergedTree = true)
+        val naverSeriesRow = compose.onNodeWithText("네이버 시리즈")
+        progress.assertDoesNotExist()
+        naverSeriesRow.performScrollTo().performClick()
+        progress.assertIsDisplayed()
+        val rowBounds = naverSeriesRow.getUnclippedBoundsInRoot()
+        val progressBounds = progress.getUnclippedBoundsInRoot()
+        assertTrue(rowBounds.top <= progressBounds.top && progressBounds.bottom <= rowBounds.bottom)
+
+        compose.runOnIdle { result.complete(false) }
+        progress.assertDoesNotExist()
+        compose.onNodeWithText("링크를 열 수 없습니다.").assertIsDisplayed()
+    }
+
+    @Test
+    fun unknownPlatformStartsABrowsableViewIntentWithTheOriginalUrl() =
+        runBlocking {
+            val url = "https://link-page.kakao.com/open/content?encoded=a%2Fb+Z&series_id=42#Part"
+            var launched: Intent? = null
+            val context = object : ContextWrapper(compose.activity) {
+                override fun startActivity(intent: Intent) {
+                    launched = intent
+                }
+            }
+
+            assertTrue(openPlatformLink(context, Platform.UNKNOWN.name, url, unexpectedSeriesLookup))
+            assertEquals(Intent.ACTION_VIEW, launched?.action)
+            assertEquals(url, launched?.dataString)
+            assertEquals(setOf(Intent.CATEGORY_BROWSABLE), launched?.categories)
+            assertEquals(0, launched?.flags)
+            assertNull(launched?.`package`)
+            assertNull(launched?.component)
+            assertNull(launched?.selector)
+        }
+
+    @Test
+    fun rejectsUnsafeUrlsAndReportsActivityLaunchFailures() =
+        runBlocking {
+            var attempts = 0
+            var launchFailure: RuntimeException = ActivityNotFoundException()
+            val context = object : ContextWrapper(compose.activity) {
+                override fun startActivity(intent: Intent) {
+                    attempts++
+                    throw launchFailure
+                }
+            }
+
+            val unsafeUrl = "intent://example.com/#Intent;scheme=https;end"
+            assertFalse(openPlatformLink(context, Platform.UNKNOWN.name, unsafeUrl, unexpectedSeriesLookup))
+            assertFalse(
+                openPlatformLink(
+                    context = context,
+                    platform = Platform.NAVER_SERIES.name,
+                    url = unsafeUrl,
+                    resolveSeriesContentId = unexpectedSeriesLookup,
+                    findSeriesPackage = { error("Invalid URL needs no app lookup") },
+                ),
+            )
+            assertEquals(0, attempts)
+            val url = "https://ridibooks.com/books/7"
+            assertFalse(openPlatformLink(context, Platform.UNKNOWN.name, url, unexpectedSeriesLookup))
+            launchFailure = SecurityException()
+            assertFalse(openPlatformLink(context, Platform.UNKNOWN.name, url, unexpectedSeriesLookup))
+            assertEquals(2, attempts)
+        }
+
+    @Test
+    fun seriesLaunchesTheInstalledAppInASeparateTaskWithTheResolvedContentId() =
+        runBlocking {
+            val originalUrl = "https://naver.me/5FERtD2Z"
+            val launches = mutableListOf<Intent>()
+            val context = object : ContextWrapper(compose.activity) {
+                override fun startActivity(intent: Intent) {
+                    launches.add(intent)
+                }
+            }
+
+            assertTrue(
+                openPlatformLink(
+                    context = context,
+                    platform = Platform.NAVER_SERIES.name,
+                    url = originalUrl,
+                    resolveSeriesContentId = { url ->
+                        assertEquals(originalUrl, url)
+                        "669235"
+                    },
+                    findSeriesPackage = { "com.nhn.android.nbooks" },
+                ),
+            )
+            assertDirectAppLaunch(launches.single(), "com.nhn.android.nbooks", "naverbooks://titleend?contentId=669235")
+        }
+
+    @Test
+    fun seriesUsesTheOriginalUrlInTheBrowserWhenTheAppIsMissingOrCannotOpen() =
+        runBlocking {
+            val originalUrl = "https://naver.me/5FERtD2Z?keep=A%2Fb#Part"
+            val launches = mutableListOf<Intent>()
+            val context = object : ContextWrapper(compose.activity) {
+                override fun startActivity(intent: Intent) {
+                    launches.add(intent)
+                    if (intent.`package` != null) throw ActivityNotFoundException()
+                }
+            }
+
+            val platform = Platform.NAVER_SERIES.name
+            val appPackage = "com.nhn.android.nbooks"
+            assertTrue(openPlatformLink(context, platform, originalUrl, unexpectedSeriesLookup, findSeriesPackage = { null }))
+            assertTrue(
+                openPlatformLink(
+                    context = context,
+                    platform = platform,
+                    url = originalUrl,
+                    resolveSeriesContentId = { null },
+                    findSeriesPackage = { appPackage },
+                ),
+            )
+            assertTrue(
+                openPlatformLink(
+                    context = context,
+                    platform = platform,
+                    url = originalUrl,
+                    resolveSeriesContentId = { "669235" },
+                    findSeriesPackage = { appPackage },
+                ),
+            )
+
+            assertEquals(4, launches.size)
+            assertBrowserLaunch(launches[0], originalUrl)
+            assertBrowserLaunch(launches[1], originalUrl)
+            assertDirectAppLaunch(launches[2], appPackage, "naverbooks://titleend?contentId=669235")
+            assertBrowserLaunch(launches[3], originalUrl)
+        }
+
+    @Test
+    fun ridiAndKakaoPageLaunchTheirAppsInSeparateTasks() =
+        runBlocking {
+            val ridiDetail = "https://ridibooks.com/books/1019109406"
+            val ridiShare = "https://link.ridi.com/m2btumd"
+            val kakaoDetail = "https://page.kakao.com/content/52742170"
+            val launches = mutableListOf<Intent>()
+            val context = object : ContextWrapper(compose.activity) {
+                override fun startActivity(intent: Intent) {
+                    launches.add(intent)
+                }
+            }
+
+            assertTrue(openPlatformLink(context, Platform.RIDI.name, ridiDetail, unexpectedSeriesLookup))
+            assertTrue(openPlatformLink(context, Platform.RIDI.name, ridiShare, unexpectedSeriesLookup))
+            assertTrue(openPlatformLink(context, Platform.KAKAO_PAGE.name, kakaoDetail, unexpectedSeriesLookup))
+
+            assertEquals(3, launches.size)
+            assertDirectAppLaunch(launches[0], "com.initialcoms.ridi", "ridi://ContentsHome/1019109406/share")
+            assertDirectAppLaunch(launches[1], "com.initialcoms.ridi", ridiShare)
+            assertDirectAppLaunch(launches[2], "com.kakao.page", "kakaopage://open/content?series_id=52742170")
+        }
+
+    @Test
+    fun platformLinksFallBackToTheOriginalUrlWhenTheAppIsMissingOrTheUrlIsUnsupported() =
+        runBlocking {
+            val ridiDetail = "https://ridibooks.com/books/1019109406?keep=A%2Fb+Z#Part"
+            val kakaoSearch = "https://page.kakao.com/search?keyword=A%2Fb+Z#Part"
+            val launches = mutableListOf<Intent>()
+            val context = object : ContextWrapper(compose.activity) {
+                override fun startActivity(intent: Intent) {
+                    launches.add(intent)
+                    if (intent.`package` != null) throw ActivityNotFoundException()
+                }
+            }
+
+            assertTrue(openPlatformLink(context, Platform.RIDI.name, ridiDetail, unexpectedSeriesLookup))
+            assertTrue(openPlatformLink(context, Platform.KAKAO_PAGE.name, kakaoSearch, unexpectedSeriesLookup))
+
+            assertEquals(3, launches.size)
+            assertDirectAppLaunch(launches[0], "com.initialcoms.ridi", "ridi://ContentsHome/1019109406/share")
+            assertBrowserLaunch(launches[1], ridiDetail)
+            assertBrowserLaunch(launches[2], kakaoSearch)
+        }
+
+    private fun assertDirectAppLaunch(
+        intent: Intent,
+        packageName: String,
+        url: String,
+    ) {
+        assertEquals(Intent.ACTION_VIEW, intent.action)
+        assertEquals(setOf(Intent.CATEGORY_BROWSABLE), intent.categories)
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, intent.flags)
+        assertEquals(packageName, intent.`package`)
+        assertEquals(url, intent.dataString)
+        assertNull(intent.selector)
+    }
+
+    private fun assertBrowserLaunch(
+        intent: Intent,
+        originalUrl: String,
+    ) {
+        assertEquals(originalUrl, intent.dataString)
+        assertEquals(Intent.ACTION_VIEW, intent.action)
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, intent.flags)
+        assertNull(intent.`package`)
+        assertEquals(Intent.ACTION_VIEW, intent.selector?.action)
+        assertEquals("https:", intent.selector?.dataString)
+        assertEquals(setOf(Intent.CATEGORY_BROWSABLE), intent.selector?.categories)
     }
 }

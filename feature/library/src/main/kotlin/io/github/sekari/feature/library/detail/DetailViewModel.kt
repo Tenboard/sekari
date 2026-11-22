@@ -7,6 +7,7 @@ import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.sekari.data.CoverStorage
+import io.github.sekari.data.repository.NaverSeriesLinkRepository
 import io.github.sekari.domain.model.LibraryWorkDetail
 import io.github.sekari.domain.usecase.ObserveWorkDetailUseCase
 import kotlinx.coroutines.CancellationException
@@ -22,6 +23,7 @@ internal class DetailViewModel @AssistedInject constructor(
     @Assisted workId: Long,
     observeWorkDetail: ObserveWorkDetailUseCase,
     private val covers: CoverStorage,
+    private val naverSeriesLinks: NaverSeriesLinkRepository,
 ) : ViewModel() {
     @AssistedFactory
     interface Factory {
@@ -36,4 +38,6 @@ internal class DetailViewModel @AssistedInject constructor(
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DetailState.Loading)
 
     fun savedCoverFile(fileName: String): File? = covers.savedFileFor(fileName)
+
+    suspend fun naverSeriesContentId(url: String): String? = naverSeriesLinks.appContentId(url)
 }

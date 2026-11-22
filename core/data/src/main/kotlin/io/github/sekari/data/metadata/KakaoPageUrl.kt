@@ -1,10 +1,15 @@
 package io.github.sekari.data.metadata
 
-import io.github.sekari.data.validation.WebUrl
 import java.net.URI
 
 private val detailPath = Regex("/content/([0-9]+)/?")
 private val ogHomePath = Regex("/home/[^/]+/([0-9]+)/?")
+
+fun kakaoPageAppUrl(originalUrl: String): String? {
+    val contentId = (kakaoDetailContentId(originalUrl) ?: kakaoSharedContentId(originalUrl))
+        ?.takeIf { (it.toLongOrNull() ?: 0L) > 0L } ?: return null
+    return "kakaopage://open/content?series_id=$contentId"
+}
 
 internal fun kakaoDetailContentId(url: String): String? {
     val uri = kakaoUri(url, "page.kakao.com") ?: return null
@@ -32,8 +37,6 @@ private fun kakaoUri(
     url: String,
     host: String,
 ): URI? {
-    val uri = WebUrl.parseOrNull(url) ?: return null
-    return uri.takeIf {
-        it.scheme.equals("https", ignoreCase = true) && it.host.equals(host, ignoreCase = true) && MetadataUrlPolicy.validate(url) == null
-    }
+    val uri = MetadataUrlPolicy.parseAllowedUri(url) ?: return null
+    return uri.takeIf { it.scheme.equals("https", ignoreCase = true) && it.host.equals(host, ignoreCase = true) }
 }

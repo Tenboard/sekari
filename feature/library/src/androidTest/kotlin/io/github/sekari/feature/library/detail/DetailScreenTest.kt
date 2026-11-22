@@ -4,22 +4,28 @@ import android.content.ActivityNotFoundException
 import android.content.ContextWrapper
 import android.content.Intent
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sekari.data.model.Platform
@@ -131,6 +137,88 @@ class DetailScreenTest {
         compose.runOnIdle {
             assertEquals("cover.png", requestedFile)
             assertTrue(closed)
+        }
+    }
+
+    @Test
+    fun movesTheWorkTitleToTheTopBarAndBackWhileTheHeaderRemainsVisible() {
+        val title = "별이 쏟아지는 밤에 만난 작은 이야기"
+        val author = "한여름 글"
+        val holdings = List(64) { index ->
+            val number = index.toLong() * 2 + 1
+            LibraryPlatformHolding(number, null, null, listOf(number..number))
+        }
+        val volume = LibraryUnitHoldings(
+            id = 1,
+            unit = LibraryHoldingUnit.VOLUME,
+            holdingsByPlatform = mapOf("RIDI" to holdings),
+        )
+        val detail = LibraryWorkDetail(LibraryCardSummary(1, title, "COMIC"), author, listOf(volume))
+        compose.setContent {
+            DetailScreen(
+                state = DetailState.Ready(detail),
+                savedCoverFile = { null },
+                onClose = {},
+                onAddPlatform = unexpectedPlatformSave,
+                onAddRange = unexpectedRangeSave,
+                onOpenLink = { _, _ -> error("Unexpected link open") },
+            )
+        }
+
+        val bodyTitle = compose.onNodeWithTag("detailHeaderTitle")
+        val topBarTitle = compose.onNodeWithTag("detailTopBarTitle")
+        val initialBounds = bodyTitle.assertIsDisplayed().assertTextEquals(title).getUnclippedBoundsInRoot()
+        val bodyX = bodyTitle.fetchSemanticsNode().positionInRoot.x
+        topBarTitle.assertDoesNotExist()
+
+        val list = compose.onNodeWithTag("detailList")
+        val scrollDistance = 40f * compose.activity.resources.displayMetrics.density
+        val towardTopBar = titlePositionsDuringScroll(list, scrollDistance, "detailTopBarTitle")
+        val topBarX = topBarTitle
+            .assertIsDisplayed()
+            .assertTextEquals(title)
+            .fetchSemanticsNode()
+            .positionInRoot.x
+        bodyTitle.assertDoesNotExist()
+        compose.onNodeWithText(author).assertIsDisplayed()
+        assertTrue(
+            "Expected title motion toward the top bar: $towardTopBar",
+            towardTopBar.any { it > topBarX + 1f && it < bodyX - 1f },
+        )
+
+        val towardBody = titlePositionsDuringScroll(list, -scrollDistance, "detailHeaderTitle")
+        assertEquals(initialBounds, bodyTitle.assertIsDisplayed().getUnclippedBoundsInRoot())
+        topBarTitle.assertDoesNotExist()
+        assertTrue(
+            "Expected title motion toward the body: $towardBody",
+            towardBody.any { it > topBarX + 1f && it < bodyX - 1f },
+        )
+
+        list.performScrollToIndex(2)
+        bodyTitle.assertDoesNotExist()
+        topBarTitle.assertIsDisplayed().assertTextEquals(title)
+    }
+
+    private fun titlePositionsDuringScroll(
+        list: SemanticsNodeInteraction,
+        distance: Float,
+        destinationTag: String,
+    ): List<Float> {
+        val titleNodes = compose.onAllNodesWithTag(destinationTag)
+        compose.mainClock.autoAdvance = false
+        try {
+            list.performSemanticsAction(SemanticsActions.ScrollBy) { scrollBy ->
+                assertTrue(scrollBy(0f, distance))
+            }
+            return buildList {
+                repeat(24) {
+                    compose.mainClock.advanceTimeBy(32)
+                    val title = titleNodes.fetchSemanticsNodes().singleOrNull()
+                    if (title != null) add(title.positionInRoot.x)
+                }
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
         }
     }
 

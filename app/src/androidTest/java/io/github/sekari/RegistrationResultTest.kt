@@ -89,10 +89,10 @@ class RegistrationResultTest {
         val exiting = detailHeaderMotion { compose.onNodeWithContentDescription("뒤로 가기").performClick() }
         assertTrue("상세가 오른쪽으로 빠져야 합니다. Δx=$exiting", exiting > 0f)
         card.assertIsDisplayed().performClick()
-        compose.onNodeWithText("작품 정보").assertIsDisplayed()
+        compose.onNodeWithTag("detailContent").assertIsDisplayed()
         pressBack()
         card.assertIsDisplayed()
-        compose.onNodeWithText("작품 정보").assertDoesNotExist()
+        compose.onNodeWithTag("detailContent").assertDoesNotExist()
     }
 
     @Test
@@ -242,7 +242,7 @@ class RegistrationResultTest {
     }
 
     private fun detailHeaderMotion(navigate: () -> Unit): Float {
-        val header = compose.onNodeWithText("작품 정보")
+        val header = compose.onNodeWithTag("detailContent")
         compose.mainClock.autoAdvance = false
         try {
             navigate()

@@ -1,11 +1,17 @@
 package io.github.sekari.feature.library.detail
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -16,9 +22,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -37,7 +43,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -45,11 +53,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,6 +88,8 @@ private class OpeningPlatformLink(
 )
 
 private enum class DetailAddAction { RANGE, PLATFORM }
+
+private val DetailListContentPadding = 16.dp
 
 @Composable
 internal fun DetailScreen(
@@ -109,60 +123,82 @@ internal fun DetailScreen(
     val canAddRange = edition?.unit != null && edition.holdingsByPlatform.values.any { it.isNotEmpty() }
     var addingToEditionId by rememberSaveable { mutableStateOf<Long?>(null) }
     var addAction by rememberSaveable { mutableStateOf<DetailAddAction?>(null) }
-    Scaffold(
-        contentWindowInsets = WindowInsets.safeDrawing,
-        topBar = {
-            DetailTopBar(
-                onClose = onClose,
-                addDescription = if (edition?.unit == null) "보유 범위 추가" else "$unitLabel 추가",
-                canAddRange = canAddRange,
-                canAddPlatform = detail != null,
-                onAdd = { action ->
-                    addingToEditionId = edition?.id
-                    selectedEditionId = addingToEditionId
-                    addAction = action
-                },
-            )
-        },
-        snackbarHost = { SnackbarHost(hostState = snackbar) },
-    ) { outerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(outerPadding)
-                .consumeWindowInsets(outerPadding)
-                .testTag("detailContent"),
-            contentAlignment = Alignment.Center,
-        ) {
-            when (state) {
-                is DetailState.Ready -> WorkDetailContent(
-                    detail = state.detail,
-                    edition = edition,
-                    unitHoldings = unitHoldings,
-                    unitLabel = unitLabel,
-                    onSelectEdition = { selectedEditionId = it },
-                    savedCoverFile = savedCoverFile,
-                    openingLinkId = openingLink?.linkId,
-                    onOpenLink = { platform, link ->
-                        openLinkJob?.cancel()
-                        val request = OpeningPlatformLink(link.id)
-                        openingLink = request
-                        openLinkJob = scope.launch {
-                            val opened = try {
-                                onOpenLink(platform, link.url)
-                            } finally {
-                                if (openingLink === request) openingLink = null
-                            }
-                            if (!opened) snackbar.showSnackbar(message = "링크를 열 수 없습니다.")
-                        }
+    val listState = key(detail?.summary?.workId) { rememberLazyListState() }
+    val titleScrollThreshold = with(LocalDensity.current) { DetailListContentPadding.roundToPx() }
+    val titleInTopBar by remember(listState, titleScrollThreshold) {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset >= titleScrollThreshold
+        }
+    }
+    SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            topBar = {
+                DetailTopBar(
+                    onClose = onClose,
+                    title = {
+                        DetailTopBarTitle(
+                            summary = detail?.summary,
+                            visible = titleInTopBar,
+                        )
+                    },
+                    addDescription = if (edition?.unit == null) "보유 범위 추가" else "$unitLabel 추가",
+                    canAddRange = canAddRange,
+                    canAddPlatform = detail != null,
+                    onAdd = { action ->
+                        addingToEditionId = edition?.id
+                        selectedEditionId = addingToEditionId
+                        addAction = action
                     },
                 )
+            },
+            snackbarHost = { SnackbarHost(hostState = snackbar) },
+        ) { outerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(outerPadding)
+                    .consumeWindowInsets(outerPadding)
+                    .testTag("detailContent"),
+                contentAlignment = Alignment.Center,
+            ) {
+                when (state) {
+                    is DetailState.Ready -> WorkDetailContent(
+                        detail = state.detail,
+                        edition = edition,
+                        unitHoldings = unitHoldings,
+                        unitLabel = unitLabel,
+                        listState = listState,
+                        onSelectEdition = { selectedEditionId = it },
+                        savedCoverFile = savedCoverFile,
+                        openingLinkId = openingLink?.linkId,
+                        onOpenLink = { platform, link ->
+                            openLinkJob?.cancel()
+                            val request = OpeningPlatformLink(link.id)
+                            openingLink = request
+                            openLinkJob = scope.launch {
+                                val opened = try {
+                                    onOpenLink(platform, link.url)
+                                } finally {
+                                    if (openingLink === request) openingLink = null
+                                }
+                                if (!opened) snackbar.showSnackbar(message = "링크를 열 수 없습니다.")
+                            }
+                        },
+                        title = {
+                            DetailHeaderTitle(
+                                summary = state.detail.summary,
+                                visible = !titleInTopBar,
+                            )
+                        },
+                    )
 
-                DetailState.Loading -> CircularProgressIndicator()
+                    DetailState.Loading -> CircularProgressIndicator()
 
-                DetailState.Missing -> Text(text = "작품을 찾을 수 없습니다.")
+                    DetailState.Missing -> Text(text = "작품을 찾을 수 없습니다.")
 
-                DetailState.Error -> Text(text = "작품 정보를 불러오지 못했습니다.")
+                    DetailState.Error -> Text(text = "작품 정보를 불러오지 못했습니다.")
+                }
             }
         }
     }
@@ -195,44 +231,54 @@ private fun WorkDetailContent(
     edition: LibraryUnitHoldings?,
     unitHoldings: List<LibraryUnitHoldings>,
     unitLabel: String,
+    listState: LazyListState,
     onSelectEdition: (Long) -> Unit,
     savedCoverFile: (String) -> File?,
     openingLinkId: Long?,
     onOpenLink: (platform: String, link: PlatformLinkOption) -> Unit,
+    title: @Composable () -> Unit,
 ) {
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .testTag("detailList"),
+        state = listState,
+        contentPadding = PaddingValues(DetailListContentPadding),
+        verticalArrangement = Arrangement.spacedBy(space = DetailListContentPadding),
     ) {
-        DetailHeader(
-            detail = detail,
-            edition = edition,
-            unitLabel = unitLabel,
-            savedCoverFile = savedCoverFile,
-        )
+        item(key = "header") {
+            DetailHeader(
+                detail = detail,
+                edition = edition,
+                unitLabel = unitLabel,
+                savedCoverFile = savedCoverFile,
+                title = title,
+            )
+        }
         if (edition == null) {
-            Text(text = "등록된 보유 정보가 없습니다.")
-            return@Column
+            item { Text(text = "등록된 보유 정보가 없습니다.") }
+            return@LazyColumn
         }
 
-        PrimaryTabRow(selectedTabIndex = unitHoldings.indexOfFirst { it.id == edition.id }) {
-            unitHoldings.forEach { target ->
-                Tab(
-                    selected = edition.id == target.id,
-                    onClick = { onSelectEdition(target.id) },
-                    text = { Text(text = target.unit?.label ?: "단위 미지정") },
-                )
+        item(key = "tabs") {
+            PrimaryTabRow(selectedTabIndex = unitHoldings.indexOfFirst { it.id == edition.id }) {
+                unitHoldings.forEach { target ->
+                    Tab(
+                        selected = edition.id == target.id,
+                        onClick = { onSelectEdition(target.id) },
+                        text = { Text(text = target.unit?.label ?: "단위 미지정") },
+                    )
+                }
             }
         }
-        EditionHoldings(
-            edition = edition,
-            unitLabel = unitLabel,
-            openingLinkId = openingLinkId,
-            onOpenLink = onOpenLink,
-        )
+        item(key = "holdings") {
+            EditionHoldings(
+                edition = edition,
+                unitLabel = unitLabel,
+                openingLinkId = openingLinkId,
+                onOpenLink = onOpenLink,
+            )
+        }
     }
 }
 
@@ -242,6 +288,7 @@ private fun DetailHeader(
     edition: LibraryUnitHoldings?,
     unitLabel: String,
     savedCoverFile: (String) -> File?,
+    title: @Composable () -> Unit,
 ) {
     val summary = detail.summary
     val count = edition?.ownedCount ?: 0
@@ -260,12 +307,7 @@ private fun DetailHeader(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = summary.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.semantics { heading() },
-                )
+                title()
                 Text(
                     text = detail.authorDisplay?.takeIf(String::isNotBlank) ?: "작가 미입력",
                     style = MaterialTheme.typography.bodyMedium,
@@ -282,6 +324,80 @@ private fun DetailHeader(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SharedTransitionScope.DetailHeaderTitle(
+    summary: LibraryCardSummary,
+    visible: Boolean,
+) {
+    val style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
+    Box {
+        // Keep the multiline title's space while the shared title is in the app bar.
+        Text(
+            text = summary.title,
+            modifier = Modifier
+                .clearAndSetSemantics { hideFromAccessibility() }
+                .alpha(0f),
+            style = style,
+        )
+        SharedWorkTitle(
+            workId = summary.workId,
+            visible = visible,
+            modifier = Modifier.matchParentSize(),
+        ) { titleModifier ->
+            Text(
+                text = summary.title,
+                modifier = titleModifier
+                    .testTag("detailHeaderTitle")
+                    .semantics { heading() },
+                style = style,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SharedTransitionScope.DetailTopBarTitle(
+    summary: LibraryCardSummary?,
+    visible: Boolean,
+) {
+    if (summary == null) return
+    SharedWorkTitle(
+        workId = summary.workId,
+        visible = visible,
+    ) { titleModifier ->
+        Text(
+            text = summary.title,
+            modifier = titleModifier
+                .testTag("detailTopBarTitle")
+                .semantics { heading() },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun SharedTransitionScope.SharedWorkTitle(
+    workId: Long,
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable (Modifier) -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = fadeIn(),
+        exit = fadeOut(),
+    ) {
+        content(
+            Modifier.sharedBounds(
+                sharedContentState = rememberSharedContentState(key = "detail-title:$workId"),
+                animatedVisibilityScope = this,
+            ),
+        )
     }
 }
 
@@ -398,6 +514,7 @@ private fun PlatformLinkDialog(
 @Composable
 private fun DetailTopBar(
     onClose: () -> Unit,
+    title: @Composable () -> Unit,
     addDescription: String,
     canAddRange: Boolean,
     canAddPlatform: Boolean,
@@ -405,7 +522,7 @@ private fun DetailTopBar(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     TopAppBar(
-        title = { Text(text = "작품 정보") },
+        title = title,
         navigationIcon = {
             IconButton(onClick = onClose) {
                 AppIcon(

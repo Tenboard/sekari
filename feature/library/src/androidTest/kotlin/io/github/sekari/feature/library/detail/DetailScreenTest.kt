@@ -46,8 +46,8 @@ class DetailScreenTest {
 
     private val unexpectedSeriesLookup: suspend (String) -> String? = { error("Unexpected Series content lookup") }
     private val unexpectedRangeSave: suspend (Long, Long, LongRange) -> String? = { _, _, _ -> error("Unexpected range save") }
-    private val unexpectedPlatformSave: suspend (Long, Platform, String, LongRange?) -> Result<Unit> =
-        { _, _, _, _ -> error("Unexpected platform save") }
+    private val unexpectedPlatformSave: suspend (Long?, LibraryEditionUnit?, Platform, String, LongRange?) -> Result<Unit> =
+        { _, _, _, _, _ -> error("Unexpected platform save") }
 
     @Test
     fun showsFourRowsBesideTheSavedCoverAndCountsOverlappingHoldingsOnce() {
@@ -299,8 +299,9 @@ class DetailScreenTest {
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
-                onAddPlatform = { editionId, platform, input, range ->
+                onAddPlatform = { editionId, unit, platform, input, range ->
                     assertEquals(edition.id, editionId)
+                    assertEquals(edition.unit, unit)
                     assertEquals(shortUrl, input)
                     assertNull(range)
                     savedPlatform = platform
@@ -342,6 +343,53 @@ class DetailScreenTest {
         add.performClick()
         link.assertDoesNotExist()
         compose.runOnIdle { assertEquals(Platform.NAVER_SERIES, savedPlatform) }
+    }
+
+    @Test
+    fun choosesAnExactTargetAndEnablesRangesWhenChangingFromAnUnspecifiedEdition() {
+        val legacy = LibraryEditionDetail(7, null, "기존 판본", emptyMap())
+        val first = LibraryEditionDetail(8, LibraryEditionUnit.EPISODE, "초판", emptyMap())
+        val revised = first.copy(id = 9, label = "개정판")
+        val detail = LibraryWorkDetail(LibraryCardSummary(1, "작품", "COMIC"), null, listOf(legacy, first, revised))
+        val url = "https://ridibooks.com/books/30"
+        var savedEditionId: Long? = null
+        compose.setContent {
+            DetailScreen(
+                state = DetailState.Ready(detail),
+                savedCoverFile = { null },
+                onClose = {},
+                onAddPlatform = { editionId, unit, platform, input, range ->
+                    assertEquals(LibraryEditionUnit.EPISODE, unit)
+                    assertEquals(Platform.RIDI, platform)
+                    assertEquals(url, input)
+                    assertEquals(1L..3L, range)
+                    savedEditionId = editionId
+                    Result.success(Unit)
+                },
+                onAddRange = unexpectedRangeSave,
+                onOpenLink = { _, _ -> error("Unexpected link open") },
+            )
+        }
+
+        compose.onNodeWithText("기타 판본").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("플랫폼 추가").performClick()
+        compose.onNodeWithTag("detailEdition-UNSPECIFIED").assertIsSelected()
+        compose.onNodeWithTag("detailPlatformStart").assertDoesNotExist()
+        compose.onNodeWithTag("detailPlatformLink").performScrollTo().performTextReplacement(url)
+
+        compose.onNodeWithTag("detailEdition-EPISODE").performScrollTo().performClick()
+        compose.onNodeWithTag("detailPlatformStart").performScrollTo().performTextReplacement("1")
+        compose.onNodeWithTag("detailPlatformEnd").performScrollTo().performTextReplacement("3")
+        val add = compose.onNodeWithText("추가")
+        add.assertIsNotEnabled()
+        compose
+            .onNodeWithTag("detailTargetEdition-${revised.id}")
+            .performScrollTo()
+            .performClick()
+            .assertIsSelected()
+        add.assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(revised.id, savedEditionId) }
     }
 
     @Test

@@ -1,5 +1,6 @@
 package io.github.sekari.domain.usecase
 
+import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.LibraryEntry
 import io.github.sekari.data.Work
 import io.github.sekari.data.WorkDetailRecord
@@ -29,10 +30,11 @@ internal abstract class ReadOnlyLibraryRepository : LibraryRepository {
 
     override suspend fun addPlatform(
         workId: Long,
-        editionId: Long,
+        editionId: Long?,
         platform: Platform,
         rawInput: String,
         range: LongRange?,
+        unit: EditionUnit?,
     ): Nothing = error("Unexpected write")
 
     override suspend fun addHoldingRange(

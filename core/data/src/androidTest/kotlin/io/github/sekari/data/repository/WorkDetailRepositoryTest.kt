@@ -258,7 +258,63 @@ class WorkDetailRepositoryTest {
             assertInputRejected { repository.addPlatform(workId, revised, Platform.NAVER_SERIES, "", 0L..1L) }
             assertInputRejected { repository.addPlatform(workId, legacy, Platform.RIDI, "", 1L..1L) }
             assertInputRejected { repository.addPlatform(otherWork, revised, Platform.RIDI, "", 4L..6L) }
+            assertInputRejected {
+                repository.addPlatform(workId, revised, Platform.RIDI, "", 4L..6L, unit = EditionUnit.EPISODE)
+            }
+            assertInputRejected {
+                repository.addPlatform(workId, null, Platform.RIDI, "", 4L..6L, unit = EditionUnit.VOLUME)
+            }
             assertEquals(before, repository.observeWorkDetail(workId).first())
+        }
+
+    @Test
+    fun addsPlatformToTheOnlyExistingEditionOfTheSelectedUnit() =
+        runBlocking {
+            val workId = dao.insertWork(Work(title = "작품", kind = "COMIC"))
+            val volumeId = dao.insertEdition(Edition(workId = workId, unit = EditionUnit.VOLUME))
+            val episodeId = dao.insertEdition(Edition(workId = workId, label = "개정판", unit = EditionUnit.EPISODE))
+            val url = "https://ridibooks.com/books/100"
+            repository.addPlatform(workId, volumeId, Platform.RIDI, url, 1L..3L)
+            val before = requireNotNull(repository.observeWorkDetail(workId).first())
+
+            repository.addPlatform(workId, null, Platform.RIDI, url, 1L..3L, unit = EditionUnit.EPISODE)
+
+            val editions = requireNotNull(repository.observeWorkDetail(workId).first()).editions.associateBy { it.edition.id }
+            assertEquals(setOf(volumeId, episodeId), editions.keys)
+            assertEquals(before.editions.single { it.edition.id == volumeId }, editions.getValue(volumeId))
+            val episodeLink = editions.getValue(episodeId).holdings.single()
+            assertEquals(url, episodeLink.url)
+            assertEquals(listOf(1L..3L), episodeLink.ranges.map { it.startNumber..it.endNumber })
+        }
+
+    @Test
+    fun createsTheMissingEditionAndRollsBackTheCreationIfSavingThePlatformFails() =
+        runBlocking {
+            val workId = dao.insertWork(Work(title = "작품", kind = "COMIC"))
+            val volumeId = dao.insertEdition(Edition(workId = workId, unit = EditionUnit.VOLUME))
+            val url = "https://ridibooks.com/books/100"
+            val details = repository.observeWorkDetail(workId)
+            val before = requireNotNull(details.first())
+
+            assertInputRejected {
+                repository.addPlatform(workId, null, Platform.KAKAO_PAGE, url, 1L..3L, unit = EditionUnit.EPISODE)
+            }
+            assertEquals(before, details.first())
+
+            repository.addPlatform(workId, null, Platform.RIDI, url, 1L..3L, unit = EditionUnit.EPISODE)
+            assertInputRejected {
+                repository.addPlatform(workId, null, Platform.RIDI, url, 4L..6L, unit = EditionUnit.EPISODE)
+            }
+            repository.addPlatform(workId, null, Platform.RIDI, "", 4L..6L, unit = EditionUnit.EPISODE)
+
+            val editions = requireNotNull(details.first()).editions
+            assertEquals(2, editions.size)
+            assertEquals(before.editions.single(), editions.single { it.edition.id == volumeId })
+            val episode = editions.single { it.edition.unit == EditionUnit.EPISODE }
+            assertEquals(
+                mapOf(url to listOf(1L..3L), null to listOf(4L..6L)),
+                episode.holdings.associate { link -> link.url to link.ranges.map { it.startNumber..it.endNumber } },
+            )
         }
 
     private suspend fun assertInputRejected(write: suspend () -> Unit) {

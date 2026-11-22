@@ -28,15 +28,24 @@ import androidx.compose.ui.unit.dp
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.share.parseShareInput
 import io.github.sekari.domain.model.LibraryEditionDetail
+import io.github.sekari.domain.model.LibraryEditionUnit
 import io.github.sekari.feature.library.holdingRangeError
 import kotlinx.coroutines.launch
 
 @Composable
 internal fun AddPlatformDialog(
     edition: LibraryEditionDetail,
-    onSave: suspend (Platform, String, LongRange?) -> Result<Unit>,
+    editions: List<LibraryEditionDetail>,
+    onSave: suspend (editionId: Long?, unit: LibraryEditionUnit?, platform: Platform, rawInput: String, range: LongRange?) -> Result<Unit>,
     onDismiss: () -> Unit,
 ) {
+    var selectedUnit by rememberSaveable(edition.id) { mutableStateOf(edition.unit) }
+    var selectedEditionId by rememberSaveable(edition.id) { mutableStateOf<Long?>(edition.id) }
+    val candidates = editions.filter { it.unit == selectedUnit }
+    val target = candidates.find { it.id == selectedEditionId } ?: candidates.singleOrNull()
+    val canChooseTarget = target != null || (selectedUnit != null && candidates.isEmpty())
+    val units = if (edition.unit == null) LibraryEditionUnit.entries + listOf(null) else LibraryEditionUnit.entries
+
     var rawInput by rememberSaveable(edition.id) { mutableStateOf("") }
     val share = remember(rawInput) { parseShareInput(rawInput) }
     val platformFromUrl = share.urlPlatform != Platform.UNKNOWN
@@ -49,25 +58,61 @@ internal fun AddPlatformDialog(
     var platform by rememberSaveable(edition.id, suggestionUrl, suggestedPlatform) { mutableStateOf(suggestedPlatform) }
     var start by rememberSaveable(edition.id) { mutableStateOf("") }
     var end by rememberSaveable(edition.id) { mutableStateOf("") }
-    var saveError by rememberSaveable(platform, rawInput, start, end) { mutableStateOf<String?>(null) }
-    val rangeError = holdingRangeError(start, end)
-    val range = if (edition.unit != null && start.isNotBlank() && rangeError == null) start.trim().toLong()..end.trim().toLong() else null
+    var saveError by rememberSaveable(selectedUnit, target?.id, platform, rawInput, start, end) { mutableStateOf<String?>(null) }
+    val rangeError = if (selectedUnit != null) holdingRangeError(start, end) else null
+    val range = if (selectedUnit != null && start.isNotBlank() && rangeError == null) start.trim().toLong()..end.trim().toLong() else null
     DetailAddDialog(
         title = "플랫폼 추가",
-        canSave = platform != Platform.UNKNOWN && rangeError == null && (rawInput.isNotBlank() || range != null),
+        canSave = canChooseTarget && platform != Platform.UNKNOWN && rangeError == null && (rawInput.isNotBlank() || range != null),
         error = rangeError ?: saveError,
         onSubmit = {
-            onSave(platform, rawInput, range)
+            onSave(target?.id, selectedUnit, platform, rawInput, range)
                 .onSuccess { onDismiss() }
                 .onFailure { saveError = it.message ?: "플랫폼을 추가하지 못했어요." }
         },
         onDismiss = onDismiss,
     ) { enabled ->
-        Text(
-            text = edition.displayLabel,
-            style = MaterialTheme.typography.titleSmall,
-        )
-        if (edition.unit != null) Text(text = "작품 링크나 보유 범위 중 하나 이상을 입력해 주세요.")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            units.forEach { choice ->
+                FilterChip(
+                    selected = selectedUnit == choice,
+                    onClick = {
+                        if (selectedUnit != choice) {
+                            selectedUnit = choice
+                            selectedEditionId = edition.id.takeIf { choice == edition.unit }
+                        }
+                    },
+                    label = { Text(text = choice?.label ?: "기타 판본") },
+                    enabled = enabled,
+                    modifier = Modifier.testTag("detailEdition-${choice?.name ?: "UNSPECIFIED"}"),
+                )
+            }
+        }
+        when {
+            candidates.size > 1 -> {
+                if (target == null) Text(text = "저장할 판본을 선택해 주세요.")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    candidates.forEachIndexed { index, candidate ->
+                        FilterChip(
+                            selected = target?.id == candidate.id,
+                            onClick = { selectedEditionId = candidate.id },
+                            label = { Text(text = candidate.label.ifBlank { "판본 ${index + 1}" }) },
+                            enabled = enabled,
+                            modifier = Modifier.testTag("detailTargetEdition-${candidate.id}"),
+                        )
+                    }
+                }
+            }
+
+            target == null && selectedUnit != null -> {
+                Text(text = "새 ${selectedUnit?.label} 판본에 추가해요.")
+            }
+
+            target != null && target.label.isNotBlank() -> {
+                Text(text = target.label)
+            }
+        }
+        if (selectedUnit != null) Text(text = "작품 링크나 보유 범위 중 하나 이상을 입력해 주세요.")
         OutlinedTextField(
             value = rawInput,
             onValueChange = { rawInput = it },
@@ -103,7 +148,7 @@ internal fun AddPlatformDialog(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        if (edition.unit != null) {
+        if (selectedUnit != null) {
             DetailRangeFields(
                 start = start,
                 end = end,

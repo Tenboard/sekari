@@ -96,19 +96,32 @@ internal class LibraryRepositoryImpl @Inject constructor(
 
     override suspend fun addPlatform(
         workId: Long,
-        editionId: Long,
+        editionId: Long?,
         platform: Platform,
         rawInput: String,
         range: LongRange?,
+        unit: EditionUnit?,
     ) {
         database.withTransaction {
-            val edition = requireNotNull(dao.findEdition(editionId)?.takeIf { it.workId == workId }) {
-                "플랫폼을 추가할 판본을 다시 확인해 주세요."
+            val edition = editionId?.let { id ->
+                requireNotNull(dao.findEdition(id)?.takeIf { it.workId == workId && (unit == null || it.unit == unit) }) {
+                    "플랫폼을 추가할 판본을 다시 확인해 주세요."
+                }
             }
-            val item = NewWorkItem(platform = platform, unit = edition.unit, rawInput = rawInput, ranges = listOfNotNull(range))
-            val link = item.toPlatformLink(editionId, emptyMap())
-            require(link.url == null || dao.findLink(editionId, link.url) == null) { "같은 판본에 이미 등록된 링크예요." }
-            if (range != null) requireNoExistingOverlap(editionId, platform.name, item.ranges)
+            val targetUnit = edition?.unit ?: unit
+            val targetEditionId = edition?.id ?: run {
+                val selectedUnit = requireNotNull(targetUnit) { "권 또는 화를 선택해 주세요." }
+                val candidates = dao.findEditionIds(workId, selectedUnit)
+                require(candidates.size <= 1) { "같은 단위의 판본이 여러 개 있어요. 추가할 판본을 선택해 주세요." }
+                candidates.singleOrNull() ?: run {
+                    requireNotNull(dao.findWork(workId)) { "플랫폼을 추가할 작품을 다시 확인해 주세요." }
+                    dao.insertEdition(Edition(workId = workId, unit = selectedUnit))
+                }
+            }
+            val item = NewWorkItem(platform = platform, unit = targetUnit, rawInput = rawInput, ranges = listOfNotNull(range))
+            val link = item.toPlatformLink(targetEditionId, emptyMap())
+            require(link.url == null || dao.findLink(targetEditionId, link.url) == null) { "같은 판본에 이미 등록된 링크예요." }
+            if (range != null) requireNoExistingOverlap(targetEditionId, platform.name, item.ranges)
             insertHoldingRanges(dao.insertLink(link), item.ranges)
         }
     }

@@ -57,12 +57,13 @@ class RegistrationResultTest {
     private val title = "등록 검증 ${UUID.randomUUID()}"
     private val volumeUrl = "https://ridibooks.com/books/1019109406"
     private val episodeUrl = "https://series.naver.com/comic/detail.series?productNo=1234"
+    private val kakaoUrl = "https://link-page.kakao.com/open/content?utm_source=sh_more&series_id=52742170"
     private val draftFiles = mutableListOf<File>()
     private val databaseFile get() = context.getDatabasePath("sekari.db")
 
     @Test
     fun aWorkWithBothEditionTypesOpensFromOneCardAndReturnsToTheShelf() {
-        registerWorkWithBothEditionTypes()
+        registerWork()
         val cards = compose.onAllNodesWithContentDescription(title, substring = true)
         cards.assertCountEquals(1)
         val card = compose.onNodeWithContentDescription(title, substring = true)
@@ -96,7 +97,7 @@ class RegistrationResultTest {
 
     @Test
     fun overlappingVolumeRangeKeepsInputAndRetryUpdatesOnlyTheRidiHolding() {
-        registerWorkWithBothEditionTypes()
+        registerWork()
         val card = compose.onNodeWithContentDescription(title, substring = true)
         card.performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
@@ -132,20 +133,21 @@ class RegistrationResultTest {
         compose.onNodeWithText("1~3권, 4~6권").performScrollTo().assertIsDisplayed()
     }
 
-    private fun registerWorkWithBothEditionTypes() {
+    private fun registerWork(includeEpisode: Boolean = true) {
         compose.onNodeWithTag("addBook").performClick()
         compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
         enterHolding(1, 2, "RIDI", "volume", volumeUrl, "3")
-        compose.onNodeWithTag("addPlatform").performScrollTo().performClick()
-        enterHolding(3, 4, "NAVER_SERIES", "episode", episodeUrl, "12")
+        if (includeEpisode) {
+            compose.onNodeWithTag("addPlatform").performScrollTo().performClick()
+            enterHolding(3, 4, "NAVER_SERIES", "episode", episodeUrl, "12")
+        }
         compose.onNodeWithTag("registerBook").performScrollTo().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(title, substring = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
     fun moreMenuAddsThePlatformFromASharedLinkToTheSelectedEdition() {
-        registerWorkWithBothEditionTypes()
-        val kakaoUrl = "https://link-page.kakao.com/open/content?utm_source=sh_more&series_id=52742170"
+        registerWork()
         val card = compose.onNodeWithContentDescription(title, substring = true)
         card.performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
@@ -175,6 +177,68 @@ class RegistrationResultTest {
         compose.onNodeWithText(episodeUrl).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(kakaoUrl).assertDoesNotExist()
         compose.onNodeWithText("4~6권").assertDoesNotExist()
+    }
+
+    @Test
+    fun changesEditionAfterPastingTheLinkAndSavesToTheExistingEpisodeEdition() {
+        registerWork()
+        val card = compose.onNodeWithContentDescription(title, substring = true)
+        card.performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
+
+        addKakaoPlatformToEpisodes()
+        pressBack()
+        card.performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(volumeUrl).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(kakaoUrl).assertDoesNotExist()
+
+        compose.onNodeWithText("연재").performScrollTo().performClick()
+        compose.onNodeWithText("총 15화 보유").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(episodeUrl).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("13~15화").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(kakaoUrl).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun createsAndSavesToTheEpisodeEditionWhenOnlyVolumeExists() {
+        registerWork(includeEpisode = false)
+        val card = compose.onNodeWithContentDescription(title, substring = true)
+        card.performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("단행본").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("연재").assertDoesNotExist()
+
+        addKakaoPlatformToEpisodes()
+        pressBack()
+        card.performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(volumeUrl).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(kakaoUrl).assertDoesNotExist()
+
+        compose.onNodeWithText("연재").performScrollTo().performClick()
+        compose.onNodeWithText("총 3화 보유").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("13~15화").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(kakaoUrl).performScrollTo().assertIsDisplayed()
+    }
+
+    private fun addKakaoPlatformToEpisodes() {
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("플랫폼 추가").performClick()
+        compose.onNodeWithTag("detailEdition-VOLUME").performScrollTo().assertIsSelected()
+
+        compose.onNodeWithTag("detailPlatformLink").performScrollTo().performTextReplacement(kakaoUrl)
+        compose.onNodeWithTag("detailPlatform-KAKAO_PAGE").performScrollTo().assertIsSelected()
+        compose
+            .onNodeWithTag("detailEdition-EPISODE")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+            .assertIsSelected()
+        compose.onNodeWithTag("detailPlatformStart").performScrollTo().performTextReplacement("13")
+        compose.onNodeWithTag("detailPlatformEnd").performScrollTo().performTextReplacement("15")
+        compose.onNodeWithText("추가").assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("detailPlatformLink").fetchSemanticsNodes().isEmpty() }
     }
 
     private fun detailHeaderMotion(navigate: () -> Unit): Float {

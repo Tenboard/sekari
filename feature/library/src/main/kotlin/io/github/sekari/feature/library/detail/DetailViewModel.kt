@@ -6,10 +6,12 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.data.repository.NaverSeriesLinkRepository
+import io.github.sekari.domain.model.LibraryEditionUnit
 import io.github.sekari.domain.model.LibraryWorkDetail
 import io.github.sekari.domain.usecase.ObserveWorkDetailUseCase
 import kotlinx.coroutines.CancellationException
@@ -52,13 +54,19 @@ internal class DetailViewModel @AssistedInject constructor(
         }.exceptionOrNull()?.let { it.message ?: "보유 범위를 확인해 주세요." }
 
     suspend fun addPlatform(
-        editionId: Long,
+        editionId: Long?,
+        unit: LibraryEditionUnit?,
         platform: Platform,
         rawInput: String,
         range: LongRange?,
     ): Result<Unit> =
         saveDetailChange("플랫폼을 추가하지 못했어요. 다시 시도해 주세요.") {
-            library.addPlatform(workId, editionId, platform, rawInput, range)
+            val storageUnit = when (unit) {
+                LibraryEditionUnit.VOLUME -> EditionUnit.VOLUME
+                LibraryEditionUnit.EPISODE -> EditionUnit.EPISODE
+                null -> null
+            }
+            library.addPlatform(workId, editionId, platform, rawInput, range, storageUnit)
         }
 
     private suspend fun <T> saveDetailChange(

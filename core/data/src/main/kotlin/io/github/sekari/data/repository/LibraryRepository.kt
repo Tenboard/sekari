@@ -1,5 +1,6 @@
 package io.github.sekari.data.repository
 
+import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.LibraryEntry
 import io.github.sekari.data.Work
 import io.github.sekari.data.WorkDetailRecord
@@ -36,10 +37,11 @@ interface LibraryRepository {
 
     suspend fun addPlatform(
         workId: Long,
-        editionId: Long,
+        editionId: Long?,
         platform: Platform,
         rawInput: String,
         range: LongRange?,
+        unit: EditionUnit? = null,
     )
 
     suspend fun save(request: SaveRequest): SaveResult

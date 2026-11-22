@@ -1,5 +1,6 @@
 package io.github.sekari.feature.library.registration
 
+import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.LibraryEntry
 import io.github.sekari.data.Work
 import io.github.sekari.data.WorkDetailRecord
@@ -31,10 +32,11 @@ internal class TestRegistrationRepository(
 
     override suspend fun addPlatform(
         workId: Long,
-        editionId: Long,
+        editionId: Long?,
         platform: Platform,
         rawInput: String,
         range: LongRange?,
+        unit: EditionUnit?,
     ): Nothing = error("이 테스트에서 플랫폼 추가가 호출됐습니다.")
 
     override suspend fun addHoldingRange(

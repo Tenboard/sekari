@@ -85,7 +85,13 @@ internal fun DetailScreen(
     savedCoverFile: (String) -> File?,
     onClose: () -> Unit,
     onAddRange: suspend (editionId: Long, linkId: Long, range: LongRange) -> String?,
-    onAddPlatform: suspend (editionId: Long, platform: Platform, rawInput: String, range: LongRange?) -> Result<Unit>,
+    onAddPlatform: suspend (
+        editionId: Long?,
+        unit: LibraryEditionUnit?,
+        platform: Platform,
+        rawInput: String,
+        range: LongRange?,
+    ) -> Result<Unit>,
     onOpenLink: suspend (platform: String, url: String) -> Boolean,
 ) {
     val snackbar = remember { SnackbarHostState() }
@@ -116,6 +122,7 @@ internal fun DetailScreen(
                 canAddPlatform = edition != null,
                 onAdd = { action ->
                     addingToEditionId = edition?.id
+                    selectedEditionId = addingToEditionId
                     addAction = action
                 },
             )
@@ -175,7 +182,8 @@ internal fun DetailScreen(
         DetailAddAction.PLATFORM -> if (edition != null && edition.id == addingToEditionId) {
             AddPlatformDialog(
                 edition = edition,
-                onSave = { platform, rawInput, range -> onAddPlatform(edition.id, platform, rawInput, range) },
+                editions = editions,
+                onSave = onAddPlatform,
                 onDismiss = { addAction = null },
             )
         }
@@ -494,7 +502,7 @@ private fun DetailScreenPreview() {
             savedCoverFile = { null },
             onClose = {},
             onAddRange = { _, _, _ -> null },
-            onAddPlatform = { _, _, _, _ -> Result.success(Unit) },
+            onAddPlatform = { _, _, _, _, _ -> Result.success(Unit) },
             onOpenLink = { _, _ -> true },
         )
     }

@@ -151,6 +151,12 @@ interface LibraryDao {
     @Query("SELECT * FROM editions WHERE id = :id")
     suspend fun findEdition(id: Long): Edition?
 
+    @Query("SELECT id FROM editions WHERE workId = :workId AND unit = :unit LIMIT 2")
+    suspend fun findEditionIds(
+        workId: Long,
+        unit: EditionUnit,
+    ): List<Long>
+
     @Query("SELECT id FROM editions WHERE workId = :workId AND unit = :unit AND label = '' LIMIT 2")
     suspend fun findUnnamedEditionIds(
         workId: Long,

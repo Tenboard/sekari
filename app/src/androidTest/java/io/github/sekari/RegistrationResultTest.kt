@@ -190,8 +190,9 @@ class RegistrationResultTest {
 
         compose.waitUntil(5_000) { compose.onAllNodesWithText("총 6권 보유").fetchSemanticsNodes().isNotEmpty() }
         start.assertDoesNotExist()
-        detailText("1~6권").assertIsDisplayed()
-        detailText(volumeUrl).assertIsDisplayed()
+        detailText("4~6권").assertIsDisplayed()
+        detailText("방금 추가한 범위예요").assertIsDisplayed()
+        detailText("1~3권").assertIsDisplayed()
         detailText("연재").performClick()
         detailText("총 12화 보유").assertIsDisplayed()
         detailText("1~12화").assertIsDisplayed()
@@ -202,6 +203,8 @@ class RegistrationResultTest {
         card.assertIsDisplayed().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("총 6권 보유").fetchSemanticsNodes().isNotEmpty() }
         detailText("1~6권").assertIsDisplayed()
+        detailText(volumeUrl).assertIsDisplayed()
+        compose.onNodeWithText("방금 추가한 범위예요").assertDoesNotExist()
         compose.onNodeWithContentDescription("더보기").performClick()
         compose.onNodeWithText("묶음 정렬").performClick()
         compose.onNodeWithText("권·화 개별 보기").performClick()
@@ -214,6 +217,87 @@ class RegistrationResultTest {
         detailText("6권").assertIsDisplayed()
         compose.onNodeWithText("1~6권").assertDoesNotExist()
     }
+
+    @Test
+    fun editsTheRecentRangeThenEditsTheMergedRangeOnTheNextVisit() {
+        registerWork()
+        val workId = workIdFor(title)
+        val card = compose.onNodeWithContentDescription(title, substring = true)
+        card.performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("권 추가").performClick()
+        compose.onNodeWithTag("detailRangeStart").performTextReplacement("4")
+        compose.onNodeWithTag("detailRangeEnd").performTextReplacement("8")
+        compose.onNodeWithText("추가").assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 8권 보유").fetchSemanticsNodes().isNotEmpty() }
+        detailText("4~8권").assertIsDisplayed()
+        detailText("방금 추가한 범위예요").assertIsDisplayed()
+        val added = savedVolumeRanges(workId)
+        assertEquals(listOf(1L..3L, 4L..8L), added.values.toList())
+
+        val start = compose.onNodeWithTag("editRangeStart")
+        val end = compose.onNodeWithTag("editRangeEnd")
+        val save = compose.onNodeWithText("저장")
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("보유 범위 수정").performClick()
+        start.assertTextContains("4").performTextReplacement("3")
+        end.assertTextContains("8").performTextReplacement("6")
+        save.assertIsEnabled().performClick()
+        val overlap = "같은 플랫폼의 기존 보유 범위와 겹쳐요."
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(overlap).fetchSemanticsNodes().isNotEmpty() }
+        start.assertTextContains("3")
+        end.assertTextContains("6")
+        assertEquals(added, savedVolumeRanges(workId))
+        start.performTextReplacement("4")
+        save.assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 6권 보유").fetchSemanticsNodes().isNotEmpty() }
+        val corrected = savedVolumeRanges(workId)
+        assertEquals(added.keys, corrected.keys)
+        assertEquals(listOf(1L..3L, 4L..6L), corrected.values.toList())
+
+        detailText("연재").performClick()
+        detailText("1~12화").assertIsDisplayed()
+        detailText("단행본").performClick()
+        compose.activityRule.scenario.recreate()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 6권 보유").fetchSemanticsNodes().isNotEmpty() }
+        detailText("4~6권").assertIsDisplayed()
+        detailText("방금 추가한 범위예요").assertIsDisplayed()
+
+        pressBack()
+        card.assertIsDisplayed().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 6권 보유").fetchSemanticsNodes().isNotEmpty() }
+        detailText("1~6권").assertIsDisplayed()
+        compose.onNodeWithText("방금 추가한 범위예요").assertDoesNotExist()
+        assertEquals(corrected, savedVolumeRanges(workId))
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("보유 범위 수정").performClick()
+        start.assertTextContains("1").performTextReplacement("2")
+        end.assertTextContains("6").performTextReplacement("5")
+        save.assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 4권 보유").fetchSemanticsNodes().isNotEmpty() }
+        detailText("2~5권").assertIsDisplayed()
+        detailText(volumeUrl).assertIsDisplayed()
+        detailText("연재").performClick()
+        detailText("총 12화 보유").assertIsDisplayed()
+        detailText("1~12화").assertIsDisplayed()
+        detailText(episodeUrl).assertIsDisplayed()
+    }
+
+    private fun savedVolumeRanges(workId: Long): Map<Long, LongRange> =
+        SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            val query =
+                """
+                SELECT r.id, r.startNumber, r.endNumber
+                FROM holding_ranges r
+                JOIN platform_links l ON l.id = r.platformLinkId
+                JOIN editions e ON e.id = l.editionId
+                WHERE e.workId = ? AND l.url = ?
+                ORDER BY r.startNumber
+                """.trimIndent()
+            db.rawQuery(query, arrayOf(workId.toString(), volumeUrl)).use { rows ->
+                buildMap { while (rows.moveToNext()) put(rows.getLong(0), rows.getLong(1)..rows.getLong(2)) }
+            }
+        }
 
     private fun registerWork(includeEpisode: Boolean = true) {
         runBlocking {

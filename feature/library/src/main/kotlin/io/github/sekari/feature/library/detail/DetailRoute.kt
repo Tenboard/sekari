@@ -29,6 +29,7 @@ fun DetailRoute(
     val state by model.uiState.collectAsStateWithLifecycle()
     val grouping by model.grouping.collectAsStateWithLifecycle()
     val saveState by model.saveState.collectAsStateWithLifecycle()
+    val recentRangeId by model.recentRangeId.collectAsStateWithLifecycle()
     val groupingError by model.groupingError.collectAsStateWithLifecycle()
     val context = LocalContext.current
     DetailScreen(
@@ -36,6 +37,8 @@ fun DetailRoute(
         savedCoverFile = model::savedCoverFile,
         onClose = onClose,
         onAddRange = model::addHoldingRange,
+        onUpdateHoldingRange = model::updateHoldingRange,
+        recentRangeId = recentRangeId,
         onAddPlatform = model::addPlatform,
         onUpdateWorkInfo = model::updateWorkInfo,
         saveState = saveState,

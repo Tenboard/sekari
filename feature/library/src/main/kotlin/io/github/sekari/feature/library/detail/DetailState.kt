@@ -14,7 +14,7 @@ internal sealed interface DetailState {
     data object Error : DetailState
 }
 
-internal enum class DetailEdit { WORK_INFO, RANGE, PLATFORM }
+internal enum class DetailEdit { WORK_INFO, ADD_RANGE, EDIT_RANGE, PLATFORM }
 
 internal sealed interface DetailSaveState {
     data object Idle : DetailSaveState

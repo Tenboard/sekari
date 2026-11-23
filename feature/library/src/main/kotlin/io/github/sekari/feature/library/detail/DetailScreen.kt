@@ -115,6 +115,13 @@ internal fun DetailScreen(
     ) -> Unit,
     onUpdateWorkInfo: (title: String, authorDisplay: String?, kind: String, replacementCover: Uri?) -> Unit,
     onOpenLink: suspend (platform: String, url: String) -> Boolean,
+    recentRangeId: Long? = null,
+    onUpdateHoldingRange: (
+        editionId: Long,
+        linkId: Long,
+        originals: List<LibraryHoldingRange>,
+        range: LongRange,
+    ) -> Unit = { _, _, _, _ -> },
     saveState: DetailSaveState = DetailSaveState.Idle,
     onClearSaveResult: (DetailSaveState) -> Unit = {},
     grouping: HoldingGrouping = HoldingGrouping.RANGE,
@@ -138,7 +145,7 @@ internal fun DetailScreen(
         null -> "편"
     }
     val canAddRange = edition?.unit != null && edition.holdingsByPlatform.values.any { it.isNotEmpty() }
-    var addingToEditionId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var editingEditionId by rememberSaveable { mutableStateOf<Long?>(null) }
     var activeEdit by rememberSaveable { mutableStateOf<DetailEdit?>(null) }
     var editingWorkId by rememberSaveable { mutableStateOf<Long?>(null) }
     val workId = detail?.summary?.workId
@@ -183,14 +190,15 @@ internal fun DetailScreen(
                     },
                     addDescription = if (edition?.unit == null) "보유 범위 추가" else "$unitLabel 추가",
                     canAddRange = canAddRange,
+                    canEditRange = edition?.unit != null && edition.ownedCount > 0,
                     hasWork = detail != null,
                     grouping = grouping,
                     onGroupingChange = onGroupingChange,
                     onEdit = { edit ->
                         editingWorkId = workId
                         if (edit != DetailEdit.WORK_INFO) {
-                            addingToEditionId = edition?.id
-                            selectedEditionId = addingToEditionId
+                            editingEditionId = edition?.id
+                            selectedEditionId = editingEditionId
                         }
                         activeEdit = edit
                     },
@@ -213,6 +221,7 @@ internal fun DetailScreen(
                         unitHoldings = unitHoldings,
                         unitLabel = unitLabel,
                         grouping = grouping,
+                        recentRangeId = recentRangeId,
                         listState = listState,
                         page = page,
                         onPageChange = { page = it },
@@ -268,7 +277,7 @@ internal fun DetailScreen(
             onDismiss = dismissEditor,
         )
 
-        DetailEdit.RANGE -> if (edition != null && canAddRange && edition.id == addingToEditionId) {
+        DetailEdit.ADD_RANGE -> if (edition != null && canAddRange && edition.id == editingEditionId) {
             AddHoldingRangeDialog(
                 edition = edition,
                 unitLabel = unitLabel,
@@ -280,14 +289,27 @@ internal fun DetailScreen(
             )
         }
 
-        DetailEdit.PLATFORM -> if (addingToEditionId == null || edition?.id == addingToEditionId) {
+        DetailEdit.PLATFORM -> if (editingEditionId == null || edition?.id == editingEditionId) {
             AddPlatformDialog(
-                initialUnit = if (addingToEditionId == null) LibraryHoldingUnit.VOLUME else edition?.unit,
+                initialUnit = if (editingEditionId == null) LibraryHoldingUnit.VOLUME else edition?.unit,
                 onSave = onAddPlatform,
                 saving = saving,
                 saveError = failure?.message,
                 onClearSaveError = clearError,
                 onDismiss = dismissEditor,
+            )
+        }
+
+        DetailEdit.EDIT_RANGE -> if (edition != null && edition.id == editingEditionId) {
+            EditHoldingRangeDialog(
+                edition = edition,
+                unitLabel = unitLabel,
+                recentRangeId = recentRangeId,
+                saving = saving,
+                saveError = failure?.message,
+                onDismiss = dismissEditor,
+                onClearSaveError = clearError,
+                onSave = { linkId, originals, range -> onUpdateHoldingRange(edition.id, linkId, originals, range) },
             )
         }
 
@@ -303,6 +325,7 @@ private fun WorkDetailContent(
     unitHoldings: List<LibraryUnitHoldings>,
     unitLabel: String,
     grouping: HoldingGrouping,
+    recentRangeId: Long?,
     listState: LazyListState,
     page: Long,
     onPageChange: (Long) -> Unit,
@@ -312,9 +335,10 @@ private fun WorkDetailContent(
     onOpenLink: (HoldingRow, PlatformLinkOption) -> Unit,
     title: @Composable () -> Unit,
 ) {
-    val rows = remember(edition, grouping) {
+    val rows = remember(edition, grouping, recentRangeId) {
         val groups = if (grouping == HoldingGrouping.INDIVIDUAL) HoldingGrouping.RANGE else grouping
-        edition?.holdingRows(groups)?.toList().orEmpty()
+        val markedRangeId = recentRangeId.takeIf { grouping == HoldingGrouping.RANGE }
+        edition?.holdingRows(groups, markedRangeId)?.toList().orEmpty()
     }
     LazyColumn(
         modifier = Modifier
@@ -536,6 +560,13 @@ private fun HoldingListItem(
         supportingContent = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(text = if (platformFirst) numbers else platforms)
+                if (row.isRecent) {
+                    Text(
+                        text = "방금 추가한 범위예요",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
                 if (links.isEmpty()) Text(text = "등록된 링크가 없습니다.")
                 if (singleLink != null) {
                     Text(
@@ -613,6 +644,7 @@ private fun DetailTopBar(
     title: @Composable () -> Unit,
     addDescription: String,
     canAddRange: Boolean,
+    canEditRange: Boolean,
     hasWork: Boolean,
     grouping: HoldingGrouping,
     onGroupingChange: (HoldingGrouping) -> Unit,
@@ -632,7 +664,7 @@ private fun DetailTopBar(
         },
         actions = {
             IconButton(
-                onClick = { onEdit(DetailEdit.RANGE) },
+                onClick = { onEdit(DetailEdit.ADD_RANGE) },
                 enabled = canAddRange,
                 colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary),
             ) {
@@ -660,6 +692,14 @@ private fun DetailTopBar(
                         onClick = {
                             menuExpanded = false
                             onEdit(DetailEdit.WORK_INFO)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(text = "보유 범위 수정") },
+                        enabled = canEditRange,
+                        onClick = {
+                            menuExpanded = false
+                            onEdit(DetailEdit.EDIT_RANGE)
                         },
                     )
                     DropdownMenuItem(

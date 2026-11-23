@@ -14,6 +14,7 @@ import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.data.repository.NaverSeriesLinkRepository
 import io.github.sekari.domain.model.HoldingGrouping
+import io.github.sekari.domain.model.LibraryHoldingRange
 import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.domain.model.LibraryWorkDetail
 import io.github.sekari.domain.usecase.ObserveWorkDetailUseCase
@@ -65,6 +66,9 @@ internal class DetailViewModel @AssistedInject constructor(
 
     private val _saveState = MutableStateFlow<DetailSaveState>(DetailSaveState.Idle)
     val saveState: StateFlow<DetailSaveState> = _saveState.asStateFlow()
+
+    private val _recentRangeId = MutableStateFlow<Long?>(null)
+    val recentRangeId: StateFlow<Long?> = _recentRangeId.asStateFlow()
 
     private val _groupingError = MutableStateFlow<String?>(null)
     val groupingError: StateFlow<String?> = _groupingError.asStateFlow()
@@ -142,8 +146,26 @@ internal class DetailViewModel @AssistedInject constructor(
         linkId: Long,
         range: LongRange,
     ) {
-        saveDetailChange(DetailEdit.RANGE, "보유 범위를 저장하지 못했어요. 다시 시도해 주세요.") {
-            library.addHoldingRange(workId, editionId, linkId, range)
+        saveDetailChange(DetailEdit.ADD_RANGE, "보유 범위를 저장하지 못했어요. 다시 시도해 주세요.") {
+            _recentRangeId.value = library.addHoldingRange(workId, editionId, linkId, range)
+        }
+    }
+
+    fun updateHoldingRange(
+        editionId: Long,
+        linkId: Long,
+        originals: List<LibraryHoldingRange>,
+        range: LongRange,
+    ) {
+        saveDetailChange(DetailEdit.EDIT_RANGE, "보유 범위를 수정하지 못했어요. 다시 시도해 주세요.") {
+            library.updateHoldingRange(
+                workId = workId,
+                editionId = editionId,
+                linkId = linkId,
+                originalRanges = originals.associate { it.rangeId to it.numbers },
+                range = range,
+                recentRangeId = _recentRangeId.value,
+            )
         }
     }
 
@@ -159,7 +181,7 @@ internal class DetailViewModel @AssistedInject constructor(
                 LibraryHoldingUnit.EPISODE -> EditionUnit.EPISODE
                 null -> null
             }
-            library.addPlatform(workId, storageUnit, platform, rawInput, range)
+            library.addPlatform(workId, storageUnit, platform, rawInput, range)?.let { _recentRangeId.value = it }
         }
     }
 

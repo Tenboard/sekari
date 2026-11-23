@@ -193,6 +193,7 @@ internal fun DetailAddDialog(
     error: String?,
     onSubmit: () -> Unit,
     onDismiss: () -> Unit,
+    confirmLabel: String = "추가",
     content: @Composable (enabled: Boolean) -> Unit,
 ) {
     AlertDialog(
@@ -216,7 +217,7 @@ internal fun DetailAddDialog(
             TextButton(
                 enabled = canSave && !saving,
                 onClick = onSubmit,
-            ) { Text(text = if (saving) "저장 중" else "추가") }
+            ) { Text(text = if (saving) "저장 중" else confirmLabel) }
         },
         dismissButton = {
             TextButton(

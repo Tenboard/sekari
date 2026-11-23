@@ -518,7 +518,7 @@ class DetailScreenTest {
                 onAddPlatform = unexpectedPlatformSave,
                 onAddRange = { editionId, linkId, range ->
                     saves.add(Triple(editionId, linkId, range))
-                    saveState = DetailSaveState.Saving(DetailEdit.RANGE)
+                    saveState = DetailSaveState.Saving(DetailEdit.ADD_RANGE)
                 },
                 onOpenLink = { _, _ -> error("Unexpected link open") },
             )
@@ -547,7 +547,7 @@ class DetailScreenTest {
         compose.onNodeWithText("저장 중").assertIsNotEnabled()
         compose.onNodeWithTag("detailRangeStart").assertIsNotEnabled()
         compose.onNodeWithTag("detailHolding-12").assertIsSelected()
-        compose.runOnIdle { saveState = DetailSaveState.Saved(DetailEdit.RANGE) }
+        compose.runOnIdle { saveState = DetailSaveState.Saved(DetailEdit.ADD_RANGE) }
         compose.onNodeWithText("보유 범위 추가").assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf(Triple(10L, 12L, 6L..6L)), saves) }
     }

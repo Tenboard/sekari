@@ -19,9 +19,9 @@ import io.github.sekari.feature.library.LibraryRoute
 import io.github.sekari.feature.library.detail.DetailRoute
 import io.github.sekari.feature.library.registration.RegistrationRoute
 import io.github.sekari.feature.settings.SettingsRoute
-import io.github.sekari.ui.HistoryScreen
 import io.github.sekari.ui.LibraryShell
-import io.github.sekari.ui.MoreScreen
+import io.github.sekari.ui.screen.HistoryScreen
+import io.github.sekari.ui.screen.MoreScreen
 
 private val detailTransitions = metadata {
     put(NavDisplay.TransitionKey) {

@@ -3,6 +3,7 @@ package io.github.sekari.feature.library.detail
 import android.content.ActivityNotFoundException
 import android.content.ContextWrapper
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +58,8 @@ class DetailScreenTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val unexpectedSeriesLookup: suspend (String) -> String? = { error("Unexpected Series content lookup") }
+    private val unexpectedWorkUpdate: suspend (String, String?, String, Uri?) -> Result<Unit> =
+        { _, _, _, _ -> error("Unexpected work update") }
     private val unexpectedRangeSave: suspend (Long, Long, LongRange) -> String? = { _, _, _ -> error("Unexpected range save") }
     private val unexpectedPlatformSave: suspend (LibraryHoldingUnit?, Platform, String, LongRange?) -> Result<Unit> =
         { _, _, _, _ -> error("Unexpected platform save") }
@@ -107,6 +110,7 @@ class DetailScreenTest {
                         null
                     },
                     onClose = { closed = true },
+                    onUpdateWorkInfo = unexpectedWorkUpdate,
                     onAddPlatform = unexpectedPlatformSave,
                     onAddRange = unexpectedRangeSave,
                     onOpenLink = { _, url -> openedUrls.add(url) },
@@ -183,6 +187,7 @@ class DetailScreenTest {
                 },
                 savedCoverFile = { null },
                 onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
                 onAddPlatform = unexpectedPlatformSave,
                 onAddRange = unexpectedRangeSave,
                 onOpenLink = { platform, url -> opened.add(platform to url) },
@@ -246,6 +251,7 @@ class DetailScreenTest {
                 grouping = HoldingGrouping.RANGE,
                 savedCoverFile = { null },
                 onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
                 onAddPlatform = unexpectedPlatformSave,
                 onAddRange = unexpectedRangeSave,
                 onOpenLink = { _, _ -> error("Unexpected link open") },
@@ -278,6 +284,7 @@ class DetailScreenTest {
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
                 onAddPlatform = unexpectedPlatformSave,
                 onAddRange = unexpectedRangeSave,
                 onOpenLink = { _, _ -> error("Unexpected link open") },
@@ -362,6 +369,7 @@ class DetailScreenTest {
                 grouping = HoldingGrouping.INDIVIDUAL,
                 savedCoverFile = { null },
                 onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
                 onAddPlatform = unexpectedPlatformSave,
                 onAddRange = unexpectedRangeSave,
                 onOpenLink = { _, selected ->
@@ -417,6 +425,7 @@ class DetailScreenTest {
                     state = DetailState.Ready(detail),
                     savedCoverFile = { error("No saved cover") },
                     onClose = {},
+                    onUpdateWorkInfo = unexpectedWorkUpdate,
                     onAddPlatform = unexpectedPlatformSave,
                     onAddRange = unexpectedRangeSave,
                     onOpenLink = { _, _ -> error("No link click") },
@@ -452,6 +461,7 @@ class DetailScreenTest {
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
                 onAddPlatform = unexpectedPlatformSave,
                 onAddRange = unexpectedRangeSave,
                 onOpenLink = { _, url ->
@@ -489,6 +499,7 @@ class DetailScreenTest {
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
                 onAddPlatform = unexpectedPlatformSave,
                 onAddRange = { editionId, linkId, range ->
                     saves.add(Triple(editionId, linkId, range))
@@ -567,6 +578,7 @@ class DetailScreenTest {
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
                 onAddPlatform = { unit, platform, input, range ->
                     assertEquals(Platform.RIDI, platform)
                     assertEquals("", input)
@@ -604,6 +616,7 @@ class DetailScreenTest {
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
                 onAddPlatform = { unit, platform, input, range ->
                     assertEquals(edition.unit, unit)
                     assertEquals(shortUrl, input)
@@ -660,6 +673,7 @@ class DetailScreenTest {
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
                 onAddPlatform = { unit, platform, input, range ->
                     assertEquals(Platform.RIDI, platform)
                     assertEquals(url, input)
@@ -715,6 +729,7 @@ class DetailScreenTest {
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
                 onAddPlatform = unexpectedPlatformSave,
                 onAddRange = unexpectedRangeSave,
                 onOpenLink = { platform, url -> openedLinks.add(platform to url) },
@@ -765,6 +780,7 @@ class DetailScreenTest {
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
                 onAddPlatform = unexpectedPlatformSave,
                 onAddRange = unexpectedRangeSave,
                 onOpenLink = { _, _ -> result.await() },

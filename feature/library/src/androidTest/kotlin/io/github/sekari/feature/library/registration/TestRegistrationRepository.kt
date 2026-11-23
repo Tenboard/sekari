@@ -25,6 +25,14 @@ internal class TestRegistrationRepository(
 
     override suspend fun saveNewWork(request: NewWorkRequest): Long = saveNewWork.invoke(request)
 
+    override suspend fun updateWorkInfo(
+        workId: Long,
+        title: String,
+        authorDisplay: String?,
+        kind: String,
+        replacementCoverFileName: String?,
+    ): Nothing = error("이 테스트에서 작품 정보 수정이 호출됐습니다.")
+
     override suspend fun addToWork(
         workId: Long,
         request: NewWorkRequest,

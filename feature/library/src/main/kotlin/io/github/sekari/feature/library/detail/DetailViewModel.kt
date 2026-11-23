@@ -1,5 +1,7 @@
 package io.github.sekari.feature.library.detail
 
+import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.assisted.Assisted
@@ -70,6 +72,52 @@ internal class DetailViewModel @AssistedInject constructor(
         }
 
     fun savedCoverFile(fileName: String): File? = covers.savedFileFor(fileName)
+
+    suspend fun updateWorkInfo(
+        title: String,
+        authorDisplay: String?,
+        kind: String,
+        replacementCover: Uri?,
+    ): Result<Unit> =
+        saveDetailChange("작품 정보를 저장하지 못했어요. 다시 시도해 주세요.") {
+            if (replacementCover == null) {
+                library.updateWorkInfo(workId, title, authorDisplay, kind)
+            } else {
+                replaceCover(replacementCover) { fileName ->
+                    library.updateWorkInfo(workId, title, authorDisplay, kind, fileName)
+                }
+            }
+        }
+
+    private suspend fun replaceCover(
+        uri: Uri,
+        updateWork: suspend (String) -> String?,
+    ) {
+        val previewName = covers.importCover(uri)
+        var savedFileToDelete: String? = null
+        try {
+            val preview = requireNotNull(covers.fileFor(previewName)) { "선택한 표지를 읽을 수 없어요. 다시 선택해 주세요." }
+            val replacement = covers.persistCover(preview)
+            savedFileToDelete = replacement
+            currentCoroutineContext().ensureActive()
+            // Once Room commits, only the previous, unreferenced file may be deleted.
+            withContext(NonCancellable) { savedFileToDelete = updateWork(replacement) }
+        } finally {
+            withContext(NonCancellable) {
+                savedFileToDelete?.let { name -> cleanUpCover { covers.deleteSavedCover(name) } }
+                cleanUpCover { covers.delete(previewName) }
+            }
+        }
+        currentCoroutineContext().ensureActive()
+    }
+
+    private suspend fun cleanUpCover(delete: suspend () -> Unit) {
+        try {
+            delete()
+        } catch (error: Exception) {
+            Log.w("Sekari", "Work cover cleanup failed", error)
+        }
+    }
 
     suspend fun addHoldingRange(
         editionId: Long,

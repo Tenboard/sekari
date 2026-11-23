@@ -40,8 +40,7 @@ internal class LibraryRepositoryImpl @Inject constructor(
 
     override suspend fun saveNewWork(request: NewWorkRequest): Long =
         database.withTransaction {
-            validateWork(request.title, request.kind)
-            require(request.authorDisplay == null || request.authorDisplay.length <= MAX_SHARE_LENGTH) { "작가 표시가 너무 깁니다." }
+            validateWork(request.title, request.kind, request.authorDisplay)
             require(request.coverFileName == null || CoverStorage.isValidFileName(request.coverFileName)) { "올바르지 않은 표지 파일 이름입니다." }
             val workId = dao.insertWork(
                 Work(
@@ -55,6 +54,31 @@ internal class LibraryRepositoryImpl @Inject constructor(
                 saveEdition(workId, unit, items, request.resolvedShortLinkPlatforms)
             }
             workId
+        }
+
+    override suspend fun updateWorkInfo(
+        workId: Long,
+        title: String,
+        authorDisplay: String?,
+        kind: String,
+        replacementCoverFileName: String?,
+    ): String? =
+        database.withTransaction {
+            validateWork(title, kind, authorDisplay)
+            require(replacementCoverFileName == null || CoverStorage.isValidFileName(replacementCoverFileName)) { "올바르지 않은 표지 파일 이름입니다." }
+            val work = requireNotNull(dao.findWork(workId)) { "수정할 작품을 찾을 수 없어요." }
+            dao.updateWork(
+                work.copy(
+                    title = title.trim(),
+                    authorDisplay = authorDisplay?.takeIf(String::isNotBlank),
+                    kind = kind,
+                    coverFileName = replacementCoverFileName ?: work.coverFileName,
+                ),
+            )
+            work.coverFileName?.takeIf { previous ->
+                replacementCoverFileName != null && previous != replacementCoverFileName &&
+                    CoverStorage.isValidFileName(previous) && !dao.isCoverInUse(previous)
+            }
         }
 
     override suspend fun addToWork(
@@ -216,9 +240,11 @@ internal class LibraryRepositoryImpl @Inject constructor(
 private fun validateWork(
     title: String,
     kind: String,
+    authorDisplay: String? = null,
 ) {
     require(title.isNotBlank() && title.length <= 500) { "제목은 1~500자로 입력해 주세요." }
     require(kind in setOf("COMIC", "LIGHT_NOVEL", "UNKNOWN")) { "작품 종류를 확인해 주세요." }
+    require(authorDisplay == null || authorDisplay.length <= MAX_SHARE_LENGTH) { "작가 표시가 너무 깁니다." }
 }
 
 internal fun NewWorkItem.toPlatformLink(

@@ -13,12 +13,15 @@ import io.github.sekari.data.PlatformLinkWithRanges
 import io.github.sekari.data.Work
 import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.data.model.Platform
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.zip
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -40,6 +43,116 @@ class WorkDetailRepositoryTest {
     fun closeDatabase() {
         database.close()
     }
+
+    @Test
+    fun editingByIdUpdatesShelfAndDetailWhilePreservingBothUnitsAndNamesakes() =
+        runBlocking {
+            val work = Work(1, "원제", "COMIC", "기존 작가", "00000000-0000-4000-8000-000000000001.jpg")
+            val namesake = work.copy(id = 2, authorDisplay = "다른 작가")
+            val destinationNamesake = Work(3, "수정 제목", "LIGHT_NOVEL")
+            listOf(work, namesake, destinationNamesake).forEach { dao.insertWork(it) }
+            repository.addPlatform(work.id, EditionUnit.VOLUME, Platform.RIDI, "https://ridibooks.com/books/42", 1L..3L)
+            repository.addPlatform(work.id, EditionUnit.EPISODE, Platform.NAVER_SERIES, "https://naver.me/example", 1L..12L)
+            val before = requireNotNull(repository.observeWorkDetail(work.id).first())
+            val updated = work.copy(title = destinationNamesake.title, authorDisplay = "수정 작가", kind = destinationNamesake.kind)
+
+            val emissions = withTimeout(10_000) {
+                repository.works
+                    .distinctUntilChanged()
+                    .zip(repository.observeWorkDetail(work.id).distinctUntilChanged()) { shelf, detail -> shelf to detail }
+                    .onEach { (_, detail) ->
+                        if (detail == before) {
+                            repository.updateWorkInfo(work.id, "  수정 제목  ", updated.authorDisplay, updated.kind)
+                        }
+                    }.take(2)
+                    .toList()
+            }
+
+            assertEquals(
+                listOf(
+                    listOf(destinationNamesake, namesake, work) to before,
+                    listOf(destinationNamesake, namesake, updated) to before.copy(work = updated),
+                ),
+                emissions,
+            )
+        }
+
+    @Test
+    fun editsTitleOnlyWorkAtLengthLimitsAndClearsAnAuthor() =
+        runBlocking {
+            val work = Work(5, "제목만 등록", "UNKNOWN")
+            dao.insertWork(work)
+            val title = "가".repeat(500)
+            val author = "나".repeat(16_000)
+
+            repository.updateWorkInfo(work.id, title, author, "COMIC")
+            assertEquals(work.copy(title = title, authorDisplay = author, kind = "COMIC"), dao.findWork(work.id))
+
+            repository.updateWorkInfo(work.id, title, "  ", "UNKNOWN")
+            assertEquals(WorkDetailRecord(work.copy(title = title), emptyList()), repository.observeWorkDetail(work.id).first())
+        }
+
+    @Test
+    fun rejectsInvalidWorkInfoAndMissingWorkWithoutModifyingTheLibrary() =
+        runBlocking {
+            val original = Work(1, "이전 제목", "COMIC", "기존 작가")
+            dao.insertWork(original)
+            val requested = original.copy(title = "새 제목", authorDisplay = "새 작가", kind = "LIGHT_NOVEL")
+            val invalidRequests = listOf(
+                requested.copy(title = "   "),
+                requested.copy(title = "가".repeat(501)),
+                requested.copy(authorDisplay = "가".repeat(16_001)),
+                requested.copy(kind = "INVALID"),
+                requested.copy(id = 99),
+            )
+            for (invalid in invalidRequests) {
+                assertInputRejected { repository.updateWorkInfo(invalid.id, invalid.title, invalid.authorDisplay, invalid.kind) }
+                assertEquals(listOf(original), repository.works.first())
+            }
+        }
+
+    @Test
+    fun replacingCoverReleasesItOnlyAfterTheLastWorkStopsUsingIt() =
+        runBlocking {
+            val sharedCover = "00000000-0000-4000-8000-000000000001.jpg"
+            val newCover = "00000000-0000-4000-8000-000000000002.jpg"
+            val work = Work(1, "동명 작품", "COMIC", coverFileName = sharedCover)
+            val namesake = work.copy(id = 2)
+            dao.insertWork(work)
+            dao.insertWork(namesake)
+
+            assertInputRejected { repository.updateWorkInfo(work.id, "잘못된 변경", null, "UNKNOWN", "../cover.jpg") }
+            assertEquals(work, dao.findWork(work.id))
+            val edited = work.copy(title = "수정 제목", authorDisplay = "수정 작가", kind = "LIGHT_NOVEL", coverFileName = newCover)
+            assertNull(repository.updateWorkInfo(work.id, edited.title, edited.authorDisplay, edited.kind, newCover))
+            assertEquals(edited, dao.findWork(work.id))
+            assertEquals(namesake, dao.findWork(namesake.id))
+
+            assertNull(repository.updateWorkInfo(namesake.id, namesake.title, null, namesake.kind))
+            assertEquals(namesake, dao.findWork(namesake.id))
+            assertNull(repository.updateWorkInfo(namesake.id, namesake.title, null, namesake.kind, sharedCover))
+            assertEquals(sharedCover, repository.updateWorkInfo(namesake.id, namesake.title, null, namesake.kind, newCover))
+            assertEquals(newCover, dao.findWork(namesake.id)?.coverFileName)
+        }
+
+    @Test
+    fun concurrentReplacementsReturnOnlySupersededCoversAndKeepTheMatchingTitle() =
+        runBlocking {
+            val oldCover = "00000000-0000-4000-8000-000000000001.jpg"
+            val workId = dao.insertWork(Work(title = "동시 수정", kind = "COMIC", coverFileName = oldCover))
+            val edits = mapOf(
+                "첫 번째 편집" to "00000000-0000-4000-8000-000000000002.jpg",
+                "두 번째 편집" to "00000000-0000-4000-8000-000000000003.jpg",
+            )
+            val retired = edits
+                .map { (title, cover) ->
+                    async { repository.updateWorkInfo(workId, title, null, "COMIC", cover) }
+                }.awaitAll()
+
+            val saved = requireNotNull(dao.findWork(workId))
+            assertEquals(edits.getValue(saved.title), saved.coverFileName)
+            assertEquals((edits.values + oldCover).toSet() - saved.coverFileName, retired.toSet())
+        }
 
     @Test
     fun returnsAllEditionsOfOneWorkAndKeepsEachLinksRangesTogether() =

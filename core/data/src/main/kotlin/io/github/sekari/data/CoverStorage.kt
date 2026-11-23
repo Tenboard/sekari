@@ -130,7 +130,7 @@ class CoverStorage @Inject constructor(
             return withContext(Dispatchers.IO) {
                 val source = preview.canonicalFile
                 require(isValidFileName(preview.name) && source == File(directory.canonicalFile, preview.name) && source.isFile) {
-                    "등록 화면의 표지 파일을 찾을 수 없습니다."
+                    "선택한 표지 파일을 찾을 수 없습니다."
                 }
                 check(savedDirectory.mkdirs() || savedDirectory.isDirectory) { "표지 저장 공간을 만들 수 없습니다." }
                 val target = File(savedDirectory, "${UUID.randomUUID()}.${source.extension}")

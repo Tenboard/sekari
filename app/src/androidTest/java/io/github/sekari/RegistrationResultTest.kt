@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.provider.MediaStore
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -42,11 +43,15 @@ import androidx.test.runner.intent.IntentStubberRegistry
 import io.github.sekari.data.CoverStorage
 import io.github.sekari.domain.model.HoldingGrouping
 import io.github.sekari.settings.HoldingGroupingSettingsRepository
+import io.github.sekari.settings.ThemeMode
+import io.github.sekari.settings.ThemeSettingsRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -62,10 +67,11 @@ class RegistrationResultTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val title = "등록 검증 ${UUID.randomUUID()}"
+    private val editedTitle = "수정 검증 ${UUID.randomUUID()}"
     private val volumeUrl = "https://ridibooks.com/books/1019109406"
     private val episodeUrl = "https://series.naver.com/comic/detail.series?productNo=1234"
     private val kakaoUrl = "https://link-page.kakao.com/open/content?utm_source=sh_more&series_id=52742170"
-    private val draftFiles = mutableListOf<File>()
+    private val testCoverFiles = mutableListOf<File>()
     private val databaseFile get() = context.getDatabasePath("sekari.db")
     private val groupingSettings = HoldingGroupingSettingsRepository(context)
     private var restoreGrouping: (suspend () -> Unit)? = null
@@ -108,6 +114,57 @@ class RegistrationResultTest {
         card.assertIsDisplayed()
         compose.onNodeWithTag("detailContent").assertDoesNotExist()
     }
+
+    @Test
+    fun editingWorkInfoRefreshesDetailAndShelfForTheSameWork() {
+        registerWork()
+        val originalId = workIdFor(title)
+        compose.onNodeWithContentDescription(title, substring = true).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("작품 정보 수정").performClick()
+        compose.onNodeWithTag("editWorkTitle").assertTextContains(title).performTextReplacement(editedTitle)
+        val author = "수정한 작가"
+        compose.onNodeWithTag("editWorkAuthor").performTextReplacement(author)
+        compose.onNodeWithTag("editWorkKind-LIGHT_NOVEL").performScrollTo().performClick()
+        compose
+            .onNodeWithText("저장")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+
+        val updatedHeader = hasTestTag("detailHeaderTitle") and hasText(editedTitle)
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("editWorkTitle").fetchSemanticsNodes().isEmpty() &&
+                compose.onAllNodes(updatedHeader).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(updatedHeader).assertIsDisplayed()
+        detailText(author).assertIsDisplayed()
+        detailText("라이트노벨 · 단행본").assertIsDisplayed()
+        detailText("1~3권").assertIsDisplayed()
+        detailText(volumeUrl).assertIsDisplayed()
+        assertEquals(originalId, workIdFor(editedTitle))
+
+        pressBack()
+        val cardDescription = "$editedTitle, 라이트노벨"
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(cardDescription).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithContentDescription(cardDescription).assertCountEquals(1)
+        compose.onNodeWithContentDescription(title, substring = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription(cardDescription).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(updatedHeader).fetchSemanticsNodes().isNotEmpty() }
+        detailText(author).assertIsDisplayed()
+        detailText("연재").performClick()
+        detailText("1~12화").assertIsDisplayed()
+        detailText(episodeUrl).assertIsDisplayed()
+    }
+
+    private fun workIdFor(workTitle: String): Long =
+        SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            db.rawQuery("SELECT id FROM works WHERE title = ?", arrayOf(workTitle)).use { rows ->
+                check(rows.count == 1 && rows.moveToFirst())
+                rows.getLong(0)
+            }
+        }
 
     @Test
     fun overlappingVolumeRangeKeepsInputAndRetryUpdatesOnlyTheRidiHolding() {
@@ -312,6 +369,72 @@ class RegistrationResultTest {
     }
 
     @Test
+    fun editingAddsAndReplacesAnOfflineCoverForTheSameWork() {
+        registerWork(includeEpisode = false)
+        val originalWorkId = workIdFor(title)
+        val firstFile = editCoverFromShelf(Color.RED).also(testCoverFiles::add)
+        awaitShelfCover { pixel -> Color.red(pixel) > 240 && Color.green(pixel) < 10 && Color.blue(pixel) < 10 }
+        assertTrue(firstFile.length() > 0)
+
+        val newFile = editCoverFromShelf(Color.BLUE)
+        assertNotEquals(firstFile, newFile)
+        assertFalse(firstFile.exists())
+        assertTrue(newFile.length() > 0)
+        assertEquals(originalWorkId, workIdFor(title))
+        compose.activityRule.scenario.recreate()
+        awaitShelfCover { pixel -> Color.blue(pixel) > 240 && Color.red(pixel) < 10 && Color.green(pixel) < 10 }
+    }
+
+    @Test
+    fun transparentCoverPreviewMatchesSavedWhiteBackgroundInDarkTheme() {
+        val settings = ThemeSettingsRepository(context)
+        val originalTheme = runBlocking { settings.theme.first() }
+        try {
+            runBlocking { settings.setTheme(ThemeMode.DARK) }
+            registerWork(includeEpisode = false)
+            val saved = editCoverFromShelf(Color.TRANSPARENT) {
+                val preview = compose
+                    .onNodeWithTag("editWorkCoverPreview")
+                    .performScrollTo()
+                    .captureToImage()
+                    .asAndroidBitmap()
+                assertEquals(Color.WHITE, preview.getPixel(preview.width / 2, preview.height / 2))
+            }
+            val bitmap = requireNotNull(BitmapFactory.decodeFile(saved.path))
+            try {
+                assertEquals(Color.WHITE, bitmap.getPixel(bitmap.width / 2, bitmap.height / 2))
+            } finally {
+                bitmap.recycle()
+            }
+        } finally {
+            runBlocking { settings.setTheme(originalTheme) }
+        }
+    }
+
+    private fun editCoverFromShelf(
+        color: Int,
+        checkPreview: () -> Unit = {},
+    ): File {
+        compose.onNodeWithContentDescription(title, substring = true).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("작품 정보 수정").performClick()
+        withPickerImage(color) {
+            compose.onNodeWithTag("editWorkPickCover").performScrollTo().performClick()
+            val save = hasText("저장") and isEnabled()
+            compose.waitUntil(5_000) { compose.onAllNodes(save).fetchSemanticsNodes().isNotEmpty() }
+            checkPreview()
+            compose.onNode(save).performScrollTo().performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("editWorkTitle").fetchSemanticsNodes().isEmpty() }
+        }
+        pressBack()
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(title, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        return SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            requireNotNull(savedCovers(db).single()?.let(CoverStorage(context)::savedFileFor))
+        }
+    }
+
+    @Test
     fun missingPreviewKeepsTheFormAndPickingAnotherCoverReturnsToLibrary() {
         val author = "직접 입력한 작가"
         val link = "https://ridibooks.com/books/1019109406"
@@ -327,7 +450,7 @@ class RegistrationResultTest {
 
         val register = compose.onNodeWithTag("registerBook")
         register.performScrollTo().assertIsEnabled().performClick()
-        val copyFailure = "등록 화면의 표지 파일을 찾을 수 없습니다."
+        val copyFailure = "선택한 표지 파일을 찾을 수 없습니다."
         assertSnackbar(copyFailure)
         register.performScrollTo()
         val buttonBounds = register.fetchSemanticsNode().boundsInRoot
@@ -382,7 +505,24 @@ class RegistrationResultTest {
         compose.onNodeWithText(message).assertIsDisplayed()
     }
 
-    private fun pickCover(color: Int): File {
+    private fun pickCover(color: Int): File =
+        withPickerImage(color) {
+            val directory = File(context.cacheDir, "registration-covers")
+            val existing = directory.listFiles().orEmpty().toSet()
+            compose.onNodeWithTag("pickCover").performClick()
+            val manualCover = hasTestTag("pickCover") and isEnabled() and
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "선택한 표지")
+            compose.waitUntil(5_000) {
+                directory.listFiles().orEmpty().any { it !in existing && it.length() > 0 } &&
+                    compose.onAllNodes(manualCover).fetchSemanticsNodes().isNotEmpty()
+            }
+            (directory.listFiles().orEmpty().toSet() - existing).single().also(testCoverFiles::add)
+        }
+
+    private fun <T> withPickerImage(
+        color: Int,
+        select: () -> T,
+    ): T {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "sekari-test-${UUID.randomUUID()}.png")
@@ -398,8 +538,6 @@ class RegistrationResultTest {
             } finally {
                 bitmap.recycle()
             }
-            val directory = File(context.cacheDir, "registration-covers")
-            val existing = directory.listFiles().orEmpty().toSet()
             IntentStubberRegistry.load { intent ->
                 if (intent.action == Intent.ACTION_OPEN_DOCUMENT) {
                     Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri))
@@ -408,14 +546,7 @@ class RegistrationResultTest {
                 }
             }
             try {
-                compose.onNodeWithTag("pickCover").performClick()
-                val manualCover = hasTestTag("pickCover") and isEnabled() and
-                    SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "선택한 표지")
-                compose.waitUntil(5_000) {
-                    directory.listFiles().orEmpty().any { it !in existing && it.length() > 0 } &&
-                        compose.onAllNodes(manualCover).fetchSemanticsNodes().isNotEmpty()
-                }
-                return (directory.listFiles().orEmpty().toSet() - existing).single().also(draftFiles::add)
+                return select()
             } finally {
                 IntentStubberRegistry.reset()
             }
@@ -425,26 +556,27 @@ class RegistrationResultTest {
     }
 
     private fun savedCovers(db: SQLiteDatabase): List<String?> =
-        db.rawQuery("SELECT coverFileName FROM works WHERE title = ?", arrayOf(title)).use { rows ->
+        db.rawQuery("SELECT coverFileName FROM works WHERE title IN (?, ?)", arrayOf(title, editedTitle)).use { rows ->
             buildList { while (rows.moveToNext()) add(rows.getString(0)) }
         }
 
     @After
     fun removeTestRegistration() {
         runBlocking { restoreGrouping?.invoke() }
-        draftFiles.forEach(File::delete)
+        testCoverFiles.forEach(File::delete)
         if (!databaseFile.isFile) return
         val coverNames = SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
             db.beginTransaction()
             try {
                 val names = savedCovers(db).filterNotNull()
-                val work = "SELECT id FROM works WHERE title = ?"
+                val testTitles = arrayOf(title, editedTitle)
+                val work = "SELECT id FROM works WHERE title IN (?, ?)"
                 val edition = "SELECT id FROM editions WHERE workId IN ($work)"
                 val link = "SELECT id FROM platform_links WHERE editionId IN ($edition)"
-                db.delete("holding_ranges", "platformLinkId IN ($link)", arrayOf(title))
-                db.delete("platform_links", "editionId IN ($edition)", arrayOf(title))
-                db.delete("editions", "workId IN ($work)", arrayOf(title))
-                db.delete("works", "title = ?", arrayOf(title))
+                db.delete("holding_ranges", "platformLinkId IN ($link)", testTitles)
+                db.delete("platform_links", "editionId IN ($edition)", testTitles)
+                db.delete("editions", "workId IN ($work)", testTitles)
+                db.delete("works", "title IN (?, ?)", testTitles)
                 db.setTransactionSuccessful()
                 names
             } finally {

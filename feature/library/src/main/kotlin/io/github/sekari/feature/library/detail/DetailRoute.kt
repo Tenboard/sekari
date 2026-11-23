@@ -35,6 +35,7 @@ fun DetailRoute(
         onClose = onClose,
         onAddRange = model::addHoldingRange,
         onAddPlatform = model::addPlatform,
+        onUpdateWorkInfo = model::updateWorkInfo,
         grouping = grouping,
         onGroupingChange = model::setGrouping,
         onOpenLink = { platform, url ->

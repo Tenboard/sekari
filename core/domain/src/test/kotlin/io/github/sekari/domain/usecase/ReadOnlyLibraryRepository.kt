@@ -23,6 +23,14 @@ internal abstract class ReadOnlyLibraryRepository : LibraryRepository {
 
     override suspend fun saveNewWork(request: NewWorkRequest): Nothing = error("Unexpected write")
 
+    override suspend fun updateWorkInfo(
+        workId: Long,
+        title: String,
+        authorDisplay: String?,
+        kind: String,
+        replacementCoverFileName: String?,
+    ): Nothing = error("Unexpected write")
+
     override suspend fun addToWork(
         workId: Long,
         request: NewWorkRequest,

@@ -17,6 +17,7 @@ import androidx.room.Relation
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "works")
@@ -149,6 +150,12 @@ interface LibraryDao {
 
     @Query("SELECT * FROM works WHERE id = :id")
     suspend fun findWork(id: Long): Work?
+
+    @Update
+    suspend fun updateWork(work: Work)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM works WHERE coverFileName = :fileName)")
+    suspend fun isCoverInUse(fileName: String): Boolean
 
     @Transaction
     @Query("SELECT * FROM works WHERE id = :workId")

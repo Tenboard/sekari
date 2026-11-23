@@ -7,6 +7,8 @@ import io.github.sekari.data.share.parseShareInput
 import io.github.sekari.data.validation.MAX_SHARE_LENGTH
 import io.github.sekari.feature.library.holdingRangeError
 import io.github.sekari.feature.library.registration.RegistrationMetadataState.Loading
+import io.github.sekari.feature.library.workAuthorError
+import io.github.sekari.feature.library.workTitleError
 
 internal enum class RegistrationKind(
     val label: String,
@@ -204,13 +206,8 @@ private fun validateRegistration(state: RegistrationUiState): RegistrationValida
         }
     }
     return RegistrationValidation(
-        titleError =
-            when {
-                state.title.isBlank() -> "제목을 입력해 주세요."
-                state.title.length > 500 -> "제목은 500자 이내로 입력해 주세요."
-                else -> null
-            },
-        authorError = if (state.author.length > MAX_SHARE_LENGTH) "작가 표시는 ${MAX_SHARE_LENGTH}자 이내로 입력해 주세요." else null,
+        titleError = workTitleError(state.title),
+        authorError = workAuthorError(state.author),
         items = errors,
     )
 }

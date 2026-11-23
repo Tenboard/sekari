@@ -1,5 +1,6 @@
 package io.github.sekari.feature.library.detail
 
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
@@ -112,6 +113,7 @@ internal fun DetailScreen(
         rawInput: String,
         range: LongRange?,
     ) -> Result<Unit>,
+    onUpdateWorkInfo: suspend (title: String, authorDisplay: String?, kind: String, replacementCover: Uri?) -> Result<Unit>,
     onOpenLink: suspend (platform: String, url: String) -> Boolean,
     grouping: HoldingGrouping = HoldingGrouping.RANGE,
     onGroupingChange: suspend (HoldingGrouping) -> Boolean = { true },
@@ -134,6 +136,7 @@ internal fun DetailScreen(
     val canAddRange = edition?.unit != null && edition.holdingsByPlatform.values.any { it.isNotEmpty() }
     var addingToEditionId by rememberSaveable { mutableStateOf<Long?>(null) }
     var addAction by rememberSaveable { mutableStateOf<DetailAddAction?>(null) }
+    var editingWorkId by rememberSaveable { mutableStateOf<Long?>(null) }
     val workId = detail?.summary?.workId
     var page by key(workId, edition?.id, grouping) {
         rememberSaveable { mutableLongStateOf(0L) }
@@ -159,7 +162,8 @@ internal fun DetailScreen(
                     },
                     addDescription = if (edition?.unit == null) "보유 범위 추가" else "$unitLabel 추가",
                     canAddRange = canAddRange,
-                    canAddPlatform = detail != null,
+                    hasWork = detail != null,
+                    onEditWork = { editingWorkId = workId },
                     grouping = grouping,
                     onGroupingChange = { selection ->
                         scope.launch {
@@ -225,6 +229,18 @@ internal fun DetailScreen(
                 }
             }
         }
+    }
+    if (detail != null && editingWorkId == detail.summary.workId) {
+        WorkInfoEditSheet(
+            detail = detail,
+            savedCoverFile = savedCoverFile,
+            onSave = onUpdateWorkInfo,
+            onDismiss = { editingWorkId = null },
+            onSaved = {
+                editingWorkId = null
+                scope.launch { snackbar.showSnackbar(message = "작품 정보를 수정했어요.") }
+            },
+        )
     }
     when (addAction) {
         DetailAddAction.RANGE -> if (edition != null && canAddRange && edition.id == addingToEditionId) {
@@ -566,7 +582,8 @@ private fun DetailTopBar(
     title: @Composable () -> Unit,
     addDescription: String,
     canAddRange: Boolean,
-    canAddPlatform: Boolean,
+    hasWork: Boolean,
+    onEditWork: () -> Unit,
     grouping: HoldingGrouping,
     onGroupingChange: (HoldingGrouping) -> Unit,
     onAdd: (DetailAddAction) -> Unit,
@@ -597,7 +614,7 @@ private fun DetailTopBar(
             Box {
                 IconButton(
                     onClick = { menuExpanded = true },
-                    enabled = canAddPlatform,
+                    enabled = hasWork,
                 ) {
                     AppIcon(
                         symbol = AppSymbol.MORE_VERTICAL,
@@ -605,9 +622,16 @@ private fun DetailTopBar(
                     )
                 }
                 DropdownMenu(
-                    expanded = menuExpanded && canAddPlatform,
+                    expanded = menuExpanded && hasWork,
                     onDismissRequest = { menuExpanded = false },
                 ) {
+                    DropdownMenuItem(
+                        text = { Text(text = "작품 정보 수정") },
+                        onClick = {
+                            menuExpanded = false
+                            onEditWork()
+                        },
+                    )
                     DropdownMenuItem(
                         text = { Text(text = "플랫폼 추가") },
                         onClick = {
@@ -626,7 +650,7 @@ private fun DetailTopBar(
             }
         },
     )
-    if (choosingGrouping && canAddPlatform) {
+    if (choosingGrouping && hasWork) {
         AlertDialog(
             onDismissRequest = { choosingGrouping = false },
             title = { Text(text = "묶음 정렬") },
@@ -698,6 +722,7 @@ private fun DetailScreenPreview() {
             onClose = {},
             onAddRange = { _, _, _ -> null },
             onAddPlatform = { _, _, _, _ -> Result.success(Unit) },
+            onUpdateWorkInfo = { _, _, _, _ -> Result.success(Unit) },
             onOpenLink = { _, _ -> true },
         )
     }

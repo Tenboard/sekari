@@ -23,6 +23,15 @@ interface LibraryRepository {
 
     suspend fun saveNewWork(request: NewWorkRequest): Long
 
+    /** Returns the replaced cover file name if no work references it after this edit. */
+    suspend fun updateWorkInfo(
+        workId: Long,
+        title: String,
+        authorDisplay: String?,
+        kind: String,
+        replacementCoverFileName: String? = null,
+    ): String?
+
     suspend fun addToWork(
         workId: Long,
         request: NewWorkRequest,

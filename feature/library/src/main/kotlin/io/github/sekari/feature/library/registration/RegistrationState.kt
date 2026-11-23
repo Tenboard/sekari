@@ -5,7 +5,10 @@ import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.ShareInputError
 import io.github.sekari.data.share.parseShareInput
 import io.github.sekari.data.validation.MAX_SHARE_LENGTH
+import io.github.sekari.feature.library.holdingRangeError
 import io.github.sekari.feature.library.registration.RegistrationMetadataState.Loading
+import io.github.sekari.feature.library.workAuthorError
+import io.github.sekari.feature.library.workTitleError
 
 internal enum class RegistrationKind(
     val label: String,
@@ -30,7 +33,7 @@ internal data class RegistrationRange(
     val hasInput: Boolean get() = start.isNotBlank() || end.isNotBlank()
 
     fun toNumberRange(): LongRange? {
-        if (start.isBlank() || end.isBlank() || rangeError(this) != null) return null
+        if (start.isBlank() || end.isBlank() || holdingRangeError(start, end) != null) return null
         return start.trim().toLong()..end.trim().toLong()
     }
 }
@@ -144,20 +147,6 @@ internal data class RegistrationValidation(
     val isValid: Boolean get() = titleError == null && authorError == null && items.values.none { it.hasErrors }
 }
 
-private fun rangeError(range: RegistrationRange): String? {
-    val start = range.start.trim()
-    val end = range.end.trim()
-    if (start.isEmpty() && end.isEmpty()) return null
-    if (start.isEmpty() || end.isEmpty()) return "시작과 끝 번호를 모두 입력해 주세요."
-    if (!start.all { it in '0'..'9' } || !end.all { it in '0'..'9' } ||
-        start.toLongOrNull()?.let { it > 0 } != true || end.toLongOrNull()?.let { it > 0 } != true
-    ) {
-        return "1 이상의 정수 번호를 입력해 주세요."
-    }
-    if (start.toLong() > end.toLong()) return "끝 번호는 시작 번호보다 작을 수 없어요."
-    return null
-}
-
 private data class EnteredRange(
     val itemId: Long,
     val rangeId: Long,
@@ -176,7 +165,7 @@ private fun validateRegistration(state: RegistrationUiState): RegistrationValida
         if (link.url != null) {
             itemsByEditionAndUrl.getOrPut(item.unit to link.url) { mutableListOf() }.add(item.id)
         }
-        val rangeErrors = item.ranges.mapNotNull { range -> rangeError(range)?.let { range.id to it } }.toMap()
+        val rangeErrors = item.ranges.mapNotNull { range -> holdingRangeError(range.start, range.end)?.let { range.id to it } }.toMap()
         val hasRange = item.ranges.any { it.start.isNotBlank() || it.end.isNotBlank() }
         val linkPlatform = state.resolvedShortLinkPlatforms[link.url] ?: link.detectedPlatform
         val linkError = when {
@@ -201,7 +190,7 @@ private fun validateRegistration(state: RegistrationUiState): RegistrationValida
     }
     for (itemIds in itemsByEditionAndUrl.values.filter { it.size > 1 }) {
         for (id in itemIds) {
-            errors[id] = errors.getValue(id).copy(groupError = "같은 판본에 같은 링크가 있어요. 보유 범위는 한 항목에 추가해 주세요.")
+            errors[id] = errors.getValue(id).copy(groupError = "같은 단위에 같은 링크가 있어요. 보유 범위는 한 항목에 추가해 주세요.")
         }
     }
     for ((index, range) in enteredRanges.withIndex()) {
@@ -211,19 +200,14 @@ private fun validateRegistration(state: RegistrationUiState): RegistrationValida
             ) {
                 for (conflict in listOf(range, other)) {
                     val itemErrors = errors.getValue(conflict.itemId)
-                    errors[conflict.itemId] = itemErrors.copy(ranges = itemErrors.ranges + (conflict.rangeId to "같은 플랫폼·판본의 범위가 겹쳐요."))
+                    errors[conflict.itemId] = itemErrors.copy(ranges = itemErrors.ranges + (conflict.rangeId to "같은 플랫폼에서 같은 단위의 범위가 겹쳐요."))
                 }
             }
         }
     }
     return RegistrationValidation(
-        titleError =
-            when {
-                state.title.isBlank() -> "제목을 입력해 주세요."
-                state.title.length > 500 -> "제목은 500자 이내로 입력해 주세요."
-                else -> null
-            },
-        authorError = if (state.author.length > MAX_SHARE_LENGTH) "작가 표시는 ${MAX_SHARE_LENGTH}자 이내로 입력해 주세요." else null,
+        titleError = workTitleError(state.title),
+        authorError = workAuthorError(state.author),
         items = errors,
     )
 }

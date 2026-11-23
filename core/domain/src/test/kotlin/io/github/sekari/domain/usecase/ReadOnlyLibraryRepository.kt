@@ -1,10 +1,13 @@
 package io.github.sekari.domain.usecase
 
+import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.LibraryEntry
 import io.github.sekari.data.Work
 import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.data.model.NewWorkRequest
+import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.SaveRequest
+import io.github.sekari.data.model.WorkInfoEdit
 import io.github.sekari.data.repository.LibraryRepository
 import kotlinx.coroutines.flow.Flow
 
@@ -21,9 +24,47 @@ internal abstract class ReadOnlyLibraryRepository : LibraryRepository {
 
     override suspend fun saveNewWork(request: NewWorkRequest): Nothing = error("Unexpected write")
 
+    override suspend fun updateWorkInfo(
+        workId: Long,
+        edit: WorkInfoEdit,
+        replacementCoverFileName: String?,
+    ): Nothing = error("Unexpected write")
+
     override suspend fun addToWork(
         workId: Long,
         request: NewWorkRequest,
+    ): Nothing = error("Unexpected write")
+
+    override suspend fun addPlatform(
+        workId: Long,
+        unit: EditionUnit?,
+        platform: Platform,
+        rawInput: String,
+        range: LongRange?,
+    ): Nothing = error("Unexpected write")
+
+    override suspend fun addHoldingRange(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        range: LongRange,
+    ): Nothing = error("Unexpected write")
+
+    override suspend fun updateHoldingRange(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        originalRanges: Map<Long, LongRange>,
+        range: LongRange,
+        recentRangeId: Long?,
+    ): Nothing = error("Unexpected write")
+
+    override suspend fun updatePlatformLink(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        expectedUrl: String?,
+        rawInput: String,
     ): Nothing = error("Unexpected write")
 
     override suspend fun save(request: SaveRequest): Nothing = error("Unexpected write")

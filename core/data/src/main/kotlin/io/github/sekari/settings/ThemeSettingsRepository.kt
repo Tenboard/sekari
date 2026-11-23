@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.settingsStore by preferencesDataStore("settings")
+internal val Context.settingsStore by preferencesDataStore("settings")
 
 enum class ThemeMode(
     val label: String,

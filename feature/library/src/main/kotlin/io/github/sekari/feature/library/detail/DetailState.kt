@@ -13,3 +13,22 @@ internal sealed interface DetailState {
 
     data object Error : DetailState
 }
+
+internal enum class DetailEdit { WORK_INFO, ADD_RANGE, EDIT_RANGE, PLATFORM, EDIT_LINK }
+
+internal sealed interface DetailSaveState {
+    data object Idle : DetailSaveState
+
+    data class Saving(
+        val edit: DetailEdit,
+    ) : DetailSaveState
+
+    data class Saved(
+        val edit: DetailEdit,
+    ) : DetailSaveState
+
+    data class Failed(
+        val edit: DetailEdit,
+        val message: String,
+    ) : DetailSaveState
+}

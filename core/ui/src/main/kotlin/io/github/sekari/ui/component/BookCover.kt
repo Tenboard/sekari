@@ -1,5 +1,6 @@
 package io.github.sekari.ui.component
 
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -85,15 +86,44 @@ fun CoverFileImage(
     contentScale: ContentScale = ContentScale.Crop,
     onDecoded: (Boolean) -> Unit = {},
 ) {
+    LocalCoverImage(
+        source = file,
+        modifier = modifier,
+        contentScale = contentScale,
+        onDecoded = onDecoded,
+    )
+}
+
+@Composable
+fun CoverUriImage(
+    uri: Uri,
+    modifier: Modifier = Modifier,
+    onDecoded: (Boolean) -> Unit,
+) {
+    LocalCoverImage(
+        source = uri,
+        modifier = modifier,
+        contentScale = ContentScale.Crop,
+        onDecoded = onDecoded,
+    )
+}
+
+@Composable
+private fun LocalCoverImage(
+    source: Any,
+    modifier: Modifier,
+    contentScale: ContentScale,
+    onDecoded: (Boolean) -> Unit,
+) {
     val context = LocalContext.current
     val request =
         remember(
             key1 = context,
-            key2 = file,
+            key2 = source,
         ) {
             ImageRequest
                 .Builder(context)
-                .data(file)
+                .data(source)
                 // Temporary covers must be read again after deletion or cache eviction.
                 .memoryCachePolicy(CachePolicy.DISABLED)
                 .diskCachePolicy(CachePolicy.DISABLED)

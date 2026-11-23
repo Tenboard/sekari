@@ -30,7 +30,7 @@ class LibraryDatabaseMigrationTest {
     }
 
     @Test
-    fun migrationPreservesLegacyIdsLabelsLinksAndSourcesWithoutInferringNewFields() =
+    fun originalDatabaseKeepsLinkSourcesAndLeavesTheHoldingUnitUnspecified() =
         runBlocking {
             val url = "https://link.ridi.com/legacy?source=share&part=1#detail"
             val rawInput = "공유한 제목\n$url"
@@ -46,7 +46,7 @@ class LibraryDatabaseMigrationTest {
                     arrayOf(url, rawInput),
                 )
             }
-            migration.runMigrationsAndValidate(name, 2, true).use { db ->
+            migration.runMigrationsAndValidate(name, 3, true, MIGRATION_2_3).use { db ->
                 db.query("SELECT COUNT(*) FROM holding_ranges").use { rows ->
                     rows.moveToFirst()
                     assertEquals(0L, rows.getLong(0))
@@ -60,7 +60,7 @@ class LibraryDatabaseMigrationTest {
                     .first()
                     .single()
                 assertEquals(Work(id = 7, title = "입력한 제목", kind = "UNKNOWN"), entry.work)
-                assertEquals(Edition(id = 15, workId = 7, label = "1권 소장판"), entry.edition)
+                assertEquals(Edition(id = 15, workId = 7), entry.edition)
                 assertEquals(
                     PlatformLink(
                         id = 31,
@@ -75,6 +75,99 @@ class LibraryDatabaseMigrationTest {
                         urlSource = "SHARED_TEXT",
                     ),
                     entry.links.single(),
+                )
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun migrationConsolidatesOnlyEqualWorkAndUnitAndKeepsEveryLinkAndRange() =
+        runBlocking {
+            val sharedUrl = "https://naver.me/shared"
+            migration.createDatabase(name, 2).use { db ->
+                db.execSQL("INSERT INTO works (id, title, kind) VALUES (1, '작품', 'COMIC'), (2, '작품', 'COMIC')")
+                db.execSQL(
+                    """
+                    INSERT INTO editions (id, workId, label, unit) VALUES
+                      (10, 1, '일반판', 'VOLUME'), (20, 1, '특별판', 'VOLUME'), (30, 1, '', 'EPISODE'),
+                      (40, 1, '단위 없음', NULL), (50, 2, '소장판', 'VOLUME'), (60, 1, '', NULL)
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO platform_links (id, editionId, platform, url, finalUrl, rawInput) VALUES
+                      (101, 10, 'RIDI', ?, 'https://ridibooks.com/books/1', '공유 원문 A'),
+                      (102, 20, 'NAVER_SERIES', ?, 'https://series.naver.com/comic/detail.series?productNo=1', '공유 원문 B'),
+                      (103, 20, 'RIDI', NULL, NULL, NULL), (104, 30, 'NAVER_SERIES', NULL, NULL, NULL),
+                      (105, 60, 'RIDI', NULL, NULL, NULL), (106, 50, 'RIDI', NULL, NULL, NULL)
+                    """.trimIndent(),
+                    arrayOf(sharedUrl, sharedUrl),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO holding_ranges (id, platformLinkId, startNumber, endNumber) VALUES
+                      (1, 101, 1, 3), (2, 102, 2, 4), (3, 103, 5, 6), (4, 104, 1, 12), (5, 106, 1, 1)
+                    """.trimIndent(),
+                )
+            }
+
+            val db = Room.databaseBuilder(context, LibraryDatabase::class.java, name).addMigrations(MIGRATION_2_3).build()
+            try {
+                val dao = db.dao()
+                val detail = requireNotNull(dao.observeWorkDetail(1).first())
+                val units = detail.editions.associateBy { it.edition.unit }
+                assertEquals(setOf(EditionUnit.VOLUME, EditionUnit.EPISODE, null), units.keys)
+                val volume = units.getValue(EditionUnit.VOLUME)
+                assertEquals(10L, volume.edition.id)
+                val ranges = volume.holdings.associate { link -> link.id to link.ranges.single() }
+                assertEquals(
+                    mapOf(
+                        101L to HoldingRange(1, 101, 1, 3),
+                        102L to HoldingRange(2, 102, 2, 4),
+                        103L to HoldingRange(3, 103, 5, 6),
+                    ),
+                    ranges,
+                )
+                val links = dao.findLinks(volume.edition.id, sharedUrl)
+                assertEquals(listOf("공유 원문 A", "공유 원문 B"), links.map(PlatformLink::rawInput))
+                assertEquals(listOf("RIDI", "NAVER_SERIES"), links.map(PlatformLink::platform))
+                assertEquals(
+                    listOf("https://ridibooks.com/books/1", "https://series.naver.com/comic/detail.series?productNo=1"),
+                    links.map(PlatformLink::finalUrl),
+                )
+                assertEquals(
+                    HoldingRange(4, 104, 1, 12),
+                    units
+                        .getValue(EditionUnit.EPISODE)
+                        .holdings
+                        .single()
+                        .ranges
+                        .single(),
+                )
+                assertEquals(
+                    105L,
+                    units
+                        .getValue(null)
+                        .holdings
+                        .single()
+                        .id,
+                )
+                assertEquals(40L, dao.findEditionId(1, null))
+                val otherWorkUnit = requireNotNull(dao.observeWorkDetail(2).first()).editions.single()
+                assertEquals(50L, otherWorkUnit.edition.id)
+                assertEquals(
+                    HoldingRange(5, 106, 1, 1),
+                    otherWorkUnit.holdings
+                        .single()
+                        .ranges
+                        .single(),
+                )
+                assertEquals(
+                    0,
+                    db.openHelper.readableDatabase
+                        .query("PRAGMA foreign_key_check")
+                        .use { it.count },
                 )
             } finally {
                 db.close()
@@ -123,6 +216,12 @@ class LibraryDatabaseMigrationTest {
                     HoldingRange(platformLinkId = ridiId, startNumber = 2, endNumber = 1)
                 }
                 val sql = db.openHelper.writableDatabase
+                sql.execSQL("INSERT INTO editions (workId, unit) VALUES (?, '$UNSPECIFIED_UNIT')", arrayOf(workId))
+                for (unit in listOf("VOLUME", "EPISODE", UNSPECIFIED_UNIT)) {
+                    assertThrows(SQLiteConstraintException::class.java) {
+                        sql.execSQL("INSERT INTO editions (workId, unit) VALUES (?, ?)", arrayOf<Any>(workId, unit))
+                    }
+                }
                 assertThrows(SQLiteConstraintException::class.java) {
                     sql.execSQL("INSERT INTO holding_ranges (platformLinkId, startNumber, endNumber) VALUES (-1, 1, 3)")
                 }

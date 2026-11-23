@@ -3,25 +3,46 @@ package io.github.sekari.feature.library.detail
 import android.content.ActivityNotFoundException
 import android.content.ContextWrapper
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sekari.data.model.Platform
+import io.github.sekari.data.model.WorkInfoEdit
+import io.github.sekari.domain.model.HoldingGrouping
 import io.github.sekari.domain.model.LibraryCardSummary
-import io.github.sekari.domain.model.LibraryEditionDetail
-import io.github.sekari.domain.model.LibraryEditionUnit
+import io.github.sekari.domain.model.LibraryHoldingRange
+import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.domain.model.LibraryPlatformHolding
+import io.github.sekari.domain.model.LibraryUnitHoldings
 import io.github.sekari.domain.model.LibraryWorkDetail
 import io.github.sekari.ui.theme.SekariTheme
 import kotlinx.coroutines.CompletableDeferred
@@ -40,6 +61,15 @@ class DetailScreenTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val unexpectedSeriesLookup: suspend (String) -> String? = { error("Unexpected Series content lookup") }
+    private val unexpectedWorkUpdate: (WorkInfoEdit, Uri?) -> Unit = { _, _ -> error("Unexpected work update") }
+    private val unexpectedRangeSave: (Long, Long, LongRange) -> Unit = { _, _, _ -> error("Unexpected range save") }
+    private val unexpectedPlatformSave: (LibraryHoldingUnit?, Platform, String, LongRange?) -> Unit =
+        { _, _, _, _ -> error("Unexpected platform save") }
+
+    private fun detailText(text: String): SemanticsNodeInteraction {
+        compose.onNodeWithTag("detailList").performScrollToNode(hasText(text))
+        return compose.onNodeWithText(text)
+    }
 
     @Test
     fun showsFourRowsBesideTheSavedCoverAndCountsOverlappingHoldingsOnce() {
@@ -49,24 +79,22 @@ class DetailScreenTest {
         val detail = LibraryWorkDetail(
             summary = summary,
             authorDisplay = "한여름 글 · 은하 그림",
-            editions = listOf(
-                LibraryEditionDetail(
+            unitHoldings = listOf(
+                LibraryUnitHoldings(
                     id = 8,
-                    unit = LibraryEditionUnit.EPISODE,
-                    label = "",
+                    unit = LibraryHoldingUnit.EPISODE,
                     holdingsByPlatform = mapOf(
-                        "RIDI" to listOf(LibraryPlatformHolding(3, episodeUrl, null, listOf(1L..30L))),
+                        "RIDI" to listOf(LibraryPlatformHolding(3, episodeUrl, null, listOf(LibraryHoldingRange(13, 1L..30L)))),
                     ),
                 ),
-                LibraryEditionDetail(
+                LibraryUnitHoldings(
                     id = 9,
-                    unit = LibraryEditionUnit.VOLUME,
-                    label = "",
+                    unit = LibraryHoldingUnit.VOLUME,
                     holdingsByPlatform = mapOf(
                         "RIDI" to listOf(
-                            LibraryPlatformHolding(1, volumeUrl, "https://ridibooks.com/books/1", listOf(1L..10L)),
+                            LibraryPlatformHolding(1, volumeUrl, "https://ridibooks.com/books/1", listOf(LibraryHoldingRange(11, 1L..10L))),
                         ),
-                        "NAVER_SERIES" to listOf(LibraryPlatformHolding(2, null, null, listOf(1L..3L))),
+                        "NAVER_SERIES" to listOf(LibraryPlatformHolding(2, null, null, listOf(LibraryHoldingRange(12, 1L..3L)))),
                     ),
                 ),
             ),
@@ -78,11 +106,15 @@ class DetailScreenTest {
             SekariTheme(darkTheme = false) {
                 DetailScreen(
                     state = DetailState.Ready(detail),
+                    grouping = HoldingGrouping.PLATFORM,
                     savedCoverFile = {
                         requestedFile = it
                         null
                     },
                     onClose = { closed = true },
+                    onUpdateWorkInfo = unexpectedWorkUpdate,
+                    onAddPlatform = unexpectedPlatformSave,
+                    onAddRange = unexpectedRangeSave,
                     onOpenLink = { _, url -> openedUrls.add(url) },
                 )
             }
@@ -93,32 +125,28 @@ class DetailScreenTest {
         }
         assertTrue(rows.zipWithNext().all { (above, below) -> above.bottom <= below.top && above.left == below.left })
         compose.onNodeWithText("단행본").assertIsSelected()
-        compose.onNodeWithText("1~3권").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText(volumeUrl).performScrollTo().assertIsDisplayed()
+        detailText("1~3권").assertIsDisplayed()
+        detailText(volumeUrl).assertIsDisplayed()
         compose.onNodeWithText(episodeUrl).assertDoesNotExist()
-        compose.onNodeWithText("1~10권").performScrollTo().performClick()
+        detailText("1~10권").performClick()
         compose.onNodeWithText("열 링크 선택").assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf(volumeUrl), openedUrls) }
 
-        compose
-            .onNodeWithText("연재")
-            .performScrollTo()
+        detailText("연재")
             .performClick()
             .assertIsSelected()
-        compose.onNodeWithText("총 30화 보유").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("1~30화").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText(episodeUrl).performScrollTo().assertIsDisplayed()
+        detailText("총 30화 보유").assertIsDisplayed()
+        detailText("1~30화").assertIsDisplayed()
+        detailText(episodeUrl).assertIsDisplayed()
         compose.onNodeWithText(volumeUrl).assertDoesNotExist()
         compose.onNodeWithText("1~10권").assertDoesNotExist()
-        compose.onNodeWithText("리디").performScrollTo().performClick()
+        detailText("리디").performClick()
         compose.runOnIdle { assertEquals(listOf(volumeUrl, episodeUrl), openedUrls) }
 
-        compose
-            .onNodeWithText("단행본")
-            .performScrollTo()
+        detailText("단행본")
             .performClick()
             .assertIsSelected()
-        compose.onNodeWithText("총 10권 보유").performScrollTo().assertIsDisplayed()
+        detailText("총 10권 보유").assertIsDisplayed()
         compose.onNodeWithContentDescription("뒤로 가기").performClick()
         compose.runOnIdle {
             assertEquals("cover.png", requestedFile)
@@ -127,15 +155,275 @@ class DetailScreenTest {
     }
 
     @Test
+    fun switchesGroupingAndOffersOnlyLinksThatOwnTheSelectedNumbers() {
+        val lowerVolumes = "https://ridibooks.com/books/10"
+        val upperVolumes = "https://ridibooks.com/books/15"
+        val sharedVolumes = "https://series.naver.com/comic/detail.series?productNo=11"
+        val episodes = "https://page.kakao.com/content/22"
+        val volume = LibraryUnitHoldings(
+            1,
+            LibraryHoldingUnit.VOLUME,
+            mapOf(
+                "RIDI" to listOf(
+                    LibraryPlatformHolding(1, lowerVolumes, null, listOf(LibraryHoldingRange(11, 1L..10L))),
+                    LibraryPlatformHolding(2, upperVolumes, null, listOf(LibraryHoldingRange(12, 12L..15L))),
+                ),
+                "NAVER_SERIES" to listOf(
+                    LibraryPlatformHolding(
+                        3,
+                        sharedVolumes,
+                        null,
+                        listOf(LibraryHoldingRange(13, 2L..3L), LibraryHoldingRange(14, 11L..11L)),
+                    ),
+                ),
+            ),
+        )
+        val episode = LibraryUnitHoldings(
+            2,
+            LibraryHoldingUnit.EPISODE,
+            mapOf("KAKAO_PAGE" to listOf(LibraryPlatformHolding(4, episodes, null, listOf(LibraryHoldingRange(15, 1L..2L))))),
+        )
+        val detail = LibraryWorkDetail(LibraryCardSummary(1, "같은 작품", "COMIC"), null, listOf(volume, episode))
+        val opened = mutableListOf<Pair<String, String>>()
+        compose.setContent {
+            var grouping by remember { mutableStateOf(HoldingGrouping.RANGE) }
+            DetailScreen(
+                state = DetailState.Ready(detail),
+                grouping = grouping,
+                onGroupingChange = { grouping = it },
+                savedCoverFile = { null },
+                onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
+                onAddPlatform = unexpectedPlatformSave,
+                onAddRange = unexpectedRangeSave,
+                onOpenLink = { platform, url -> opened.add(platform to url) },
+            )
+        }
+
+        openGrouping()
+        compose.onNodeWithText("범위별 묶음").assertIsSelected()
+        compose.onNodeWithText("플랫폼별 묶음").performClick()
+        detailText("리디").performClick()
+        val inDialog = hasAnyAncestor(isDialog())
+        compose.onNode(hasText(lowerVolumes) and inDialog).assertIsDisplayed()
+        compose.onNode(hasText(upperVolumes) and inDialog).assertIsDisplayed()
+        compose.onNode(hasText(sharedVolumes) and inDialog).assertDoesNotExist()
+        compose.onNodeWithText("취소").performClick()
+
+        openGrouping()
+        compose.onNodeWithText("범위별 묶음").performClick()
+        detailText("12~15권").performClick()
+        detailText("2~3권").performClick()
+        compose.onNode(hasText(lowerVolumes) and inDialog).assertIsDisplayed()
+        compose.onNode(hasText(upperVolumes) and inDialog).assertDoesNotExist()
+        compose.onNode(hasText(sharedVolumes) and inDialog).performClick()
+
+        openGrouping()
+        compose.onNodeWithText("권·화 개별 보기").performClick()
+        detailText("11권").performClick()
+        detailText("2권").performClick()
+        compose.onNode(hasText(upperVolumes) and inDialog).assertDoesNotExist()
+        compose.onNode(hasText(lowerVolumes) and inDialog).performClick()
+        detailText("연재").performClick()
+        detailText("2화").performClick()
+        compose.onNodeWithText("2권").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(
+                listOf(
+                    "RIDI" to upperVolumes,
+                    "NAVER_SERIES" to sharedVolumes,
+                    "NAVER_SERIES" to sharedVolumes,
+                    "RIDI" to lowerVolumes,
+                    "KAKAO_PAGE" to episodes,
+                ),
+                opened,
+            )
+        }
+    }
+
+    private fun openGrouping() {
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("묶음 정렬").performClick()
+    }
+
+    @Test
+    fun keepsSectionSpacingAboveCloselySpacedHoldingRows() {
+        val holding = LibraryPlatformHolding(
+            1,
+            "https://ridibooks.com/books/7",
+            null,
+            listOf(LibraryHoldingRange(11, 1L..1L), LibraryHoldingRange(12, 3L..3L)),
+        )
+        val volume = LibraryUnitHoldings(1, LibraryHoldingUnit.VOLUME, mapOf("RIDI" to listOf(holding)))
+        val detail = LibraryWorkDetail(LibraryCardSummary(1, "작품", "COMIC"), null, listOf(volume))
+        compose.setContent {
+            DetailScreen(
+                state = DetailState.Ready(detail),
+                grouping = HoldingGrouping.RANGE,
+                savedCoverFile = { null },
+                onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
+                onAddPlatform = unexpectedPlatformSave,
+                onAddRange = unexpectedRangeSave,
+                onOpenLink = { _, _ -> error("Unexpected link open") },
+            )
+        }
+
+        val tab = compose.onNodeWithText("단행본").getUnclippedBoundsInRoot()
+        val firstRow = compose.onNodeWithText("3권").getUnclippedBoundsInRoot()
+        val secondRow = compose.onNodeWithText("1권").getUnclippedBoundsInRoot()
+        assertEquals(16f, (firstRow.top - tab.bottom).value, 1f)
+        assertEquals(4f, (secondRow.top - firstRow.bottom).value, 1f)
+    }
+
+    @Test
+    fun movesTheWorkTitleToTheTopBarAndBackWhileTheHeaderRemainsVisible() {
+        val title = "별이 쏟아지는 밤에 만난 작은 이야기"
+        val author = "한여름 글"
+        val holdings = List(64) { index ->
+            val number = index.toLong() * 2 + 1
+            LibraryPlatformHolding(number, null, null, listOf(LibraryHoldingRange(number, number..number)))
+        }
+        val volume = LibraryUnitHoldings(
+            id = 1,
+            unit = LibraryHoldingUnit.VOLUME,
+            holdingsByPlatform = mapOf("RIDI" to holdings),
+        )
+        val detail = LibraryWorkDetail(LibraryCardSummary(1, title, "COMIC"), author, listOf(volume))
+        compose.setContent {
+            DetailScreen(
+                state = DetailState.Ready(detail),
+                savedCoverFile = { null },
+                onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
+                onAddPlatform = unexpectedPlatformSave,
+                onAddRange = unexpectedRangeSave,
+                onOpenLink = { _, _ -> error("Unexpected link open") },
+            )
+        }
+
+        val bodyTitle = compose.onNodeWithTag("detailHeaderTitle")
+        val topBarTitle = compose.onNodeWithTag("detailTopBarTitle")
+        val initialBounds = bodyTitle.assertIsDisplayed().assertTextEquals(title).getUnclippedBoundsInRoot()
+        val bodyX = bodyTitle.fetchSemanticsNode().positionInRoot.x
+        topBarTitle.assertDoesNotExist()
+
+        val list = compose.onNodeWithTag("detailList")
+        val scrollDistance = 40f * compose.activity.resources.displayMetrics.density
+        val towardTopBar = titlePositionsDuringScroll(list, scrollDistance, "detailTopBarTitle")
+        val topBarX = topBarTitle
+            .assertIsDisplayed()
+            .assertTextEquals(title)
+            .fetchSemanticsNode()
+            .positionInRoot.x
+        bodyTitle.assertDoesNotExist()
+        compose.onNodeWithText(author).assertIsDisplayed()
+        assertTrue(
+            "Expected title motion toward the top bar: $towardTopBar",
+            towardTopBar.any { it > topBarX + 1f && it < bodyX - 1f },
+        )
+
+        val towardBody = titlePositionsDuringScroll(list, -scrollDistance, "detailHeaderTitle")
+        assertEquals(initialBounds, bodyTitle.assertIsDisplayed().getUnclippedBoundsInRoot())
+        topBarTitle.assertDoesNotExist()
+        assertTrue(
+            "Expected title motion toward the body: $towardBody",
+            towardBody.any { it > topBarX + 1f && it < bodyX - 1f },
+        )
+
+        list.performScrollToIndex(2)
+        bodyTitle.assertDoesNotExist()
+        topBarTitle.assertIsDisplayed().assertTextEquals(title)
+    }
+
+    private fun titlePositionsDuringScroll(
+        list: SemanticsNodeInteraction,
+        distance: Float,
+        destinationTag: String,
+    ): List<Float> {
+        val titleNodes = compose.onAllNodesWithTag(destinationTag)
+        compose.mainClock.autoAdvance = false
+        try {
+            list.performSemanticsAction(SemanticsActions.ScrollBy) { scrollBy ->
+                assertTrue(scrollBy(0f, distance))
+            }
+            return buildList {
+                repeat(24) {
+                    compose.mainClock.advanceTimeBy(32)
+                    val title = titleNodes.fetchSemanticsNodes().singleOrNull()
+                    if (title != null) add(title.positionInRoot.x)
+                }
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun keepsEditionTabsPinnedAndSwitchesEditionsAtTheEndOfALongList() {
+        val url = "https://ridibooks.com/books/150"
+        val episodes = LibraryUnitHoldings(
+            1,
+            LibraryHoldingUnit.EPISODE,
+            mapOf("RIDI" to listOf(LibraryPlatformHolding(1, url, null, listOf(LibraryHoldingRange(11, 1L..150L))))),
+        )
+        val volume = LibraryUnitHoldings(
+            2,
+            LibraryHoldingUnit.VOLUME,
+            mapOf("RIDI" to listOf(LibraryPlatformHolding(2, null, null, listOf(LibraryHoldingRange(12, 1L..1L))))),
+        )
+        val detail = LibraryWorkDetail(LibraryCardSummary(1, "긴 연재", "COMIC"), null, listOf(volume, episodes))
+        var openedUrl: String? = null
+        compose.setContent {
+            DetailScreen(
+                state = DetailState.Ready(detail),
+                grouping = HoldingGrouping.INDIVIDUAL,
+                savedCoverFile = { null },
+                onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
+                onAddPlatform = unexpectedPlatformSave,
+                onAddRange = unexpectedRangeSave,
+                onOpenLink = { _, selected ->
+                    openedUrl = selected
+                    true
+                },
+            )
+        }
+
+        compose.onNodeWithText("긴 연재").assertIsDisplayed()
+        val episodeTab = compose.onNodeWithText("연재")
+        episodeTab.performClick().assertIsSelected()
+        compose.onNodeWithText("1화").assertDoesNotExist()
+        val list = compose.onNodeWithTag("detailList")
+        list.performScrollToIndex(75)
+        val pinnedTop = episodeTab.assertIsDisplayed().getUnclippedBoundsInRoot().top
+        compose.onNodeWithTag("detailHeaderTitle").assertDoesNotExist()
+        compose.onNodeWithTag("detailTopBarTitle").assertIsDisplayed().assertTextEquals("긴 연재")
+        list.performScrollToIndex(150)
+        detailText("1화").performClick()
+        assertEquals(pinnedTop, episodeTab.assertIsDisplayed().getUnclippedBoundsInRoot().top)
+        compose.onNodeWithTag("detailHeaderTitle").assertDoesNotExist()
+        compose.onNodeWithTag("detailTopBarTitle").assertIsDisplayed().assertTextEquals("긴 연재")
+        compose.runOnIdle { assertEquals(url, openedUrl) }
+        compose
+            .onNodeWithText("단행본")
+            .assertIsDisplayed()
+            .performClick()
+            .assertIsSelected()
+        compose.onNodeWithText("1권").assertIsDisplayed()
+        compose.onNodeWithText("1화").assertDoesNotExist()
+        compose.onNodeWithText("긴 연재").assertIsDisplayed()
+    }
+
+    @Test
     fun showsMissingAuthorAndUnknownCountForAnEditionWithOnlyALink() {
         val detail = LibraryWorkDetail(
             summary = LibraryCardSummary(workId = 3, title = "달빛", kind = "LIGHT_NOVEL"),
             authorDisplay = null,
-            editions = listOf(
-                LibraryEditionDetail(
+            unitHoldings = listOf(
+                LibraryUnitHoldings(
                     id = 4,
                     unit = null,
-                    label = "소장판",
                     holdingsByPlatform = mapOf(
                         "RIDI" to listOf(LibraryPlatformHolding(5, "https://ridibooks.com/books/1", null, emptyList())),
                     ),
@@ -148,40 +436,47 @@ class DetailScreenTest {
                     state = DetailState.Ready(detail),
                     savedCoverFile = { error("No saved cover") },
                     onClose = {},
+                    onUpdateWorkInfo = unexpectedWorkUpdate,
+                    onAddPlatform = unexpectedPlatformSave,
+                    onAddRange = unexpectedRangeSave,
                     onOpenLink = { _, _ -> error("No link click") },
                 )
             }
         }
 
         compose.onNodeWithText("작가 미입력").assertIsDisplayed()
-        compose.onNodeWithText("라이트노벨 · 소장판").assertIsDisplayed()
+        compose.onNodeWithText("라이트노벨").assertIsDisplayed()
+        compose.onNodeWithText("단위 미지정").assertIsSelected()
         compose.onNodeWithText("보유 범위 미입력").assertIsDisplayed()
-        compose.onNodeWithText("https://ridibooks.com/books/1").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("보유 범위 추가").assertIsDisplayed().assertIsNotEnabled()
+        detailText("https://ridibooks.com/books/1").assertIsDisplayed()
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("플랫폼 링크 수정").assertIsEnabled()
     }
 
     @Test
-    fun selectsEditionsOfTheSameUnitWithoutCombiningTheirRangesOrLinks() {
-        val revisedUrl = "https://ridibooks.com/books/7"
-        val first = LibraryEditionDetail(
+    fun opensOnlyLinkedNumbersInTheSelectedUnitAndReportsLaunchFailure() {
+        val linkedUrl = "https://ridibooks.com/books/7"
+        val volume = LibraryUnitHoldings(
             id = 10,
-            unit = LibraryEditionUnit.VOLUME,
-            label = "초판",
+            unit = LibraryHoldingUnit.VOLUME,
             holdingsByPlatform = mapOf(
-                "RIDI" to listOf(LibraryPlatformHolding(1, null, "https://ridibooks.com/books/1", listOf(1L..3L))),
+                "RIDI" to listOf(
+                    LibraryPlatformHolding(1, null, "https://ridibooks.com/books/1", listOf(LibraryHoldingRange(11, 1L..3L))),
+                    LibraryPlatformHolding(2, linkedUrl, null, listOf(LibraryHoldingRange(12, 7L..7L))),
+                ),
             ),
         )
-        val revised = first.copy(
-            id = 11,
-            label = "개정판",
-            holdingsByPlatform = mapOf("RIDI" to listOf(LibraryPlatformHolding(2, revisedUrl, null, listOf(7L..7L)))),
-        )
-        val detail = LibraryWorkDetail(LibraryCardSummary(1, "같은 작품", "COMIC"), null, listOf(first, revised))
+        val detail = LibraryWorkDetail(LibraryCardSummary(1, "같은 작품", "COMIC"), null, listOf(volume))
         var openedUrl: String? = null
         compose.setContent {
             DetailScreen(
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
+                onAddPlatform = unexpectedPlatformSave,
+                onAddRange = unexpectedRangeSave,
                 onOpenLink = { _, url ->
                     openedUrl = url
                     false
@@ -189,17 +484,248 @@ class DetailScreenTest {
             )
         }
 
-        compose.onNodeWithText("1~3권").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("7권").assertDoesNotExist()
-        compose.onNodeWithText("등록된 링크가 없습니다.").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("리디").assertHasNoClickAction()
-        compose.onNodeWithText("개정판").performScrollTo().performClick()
-        compose.onNodeWithText("총 1권 보유").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("7권").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("1~3권").assertDoesNotExist()
-        compose.onNodeWithText("리디").performScrollTo().performClick()
+        detailText("총 4권 보유").assertIsDisplayed()
+        detailText("1~3권").assertIsDisplayed().assertHasNoClickAction()
+        detailText("등록된 링크가 없습니다.").assertIsDisplayed()
+        detailText("7권").performClick()
         compose.onNodeWithText("링크를 열 수 없습니다.").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(revisedUrl, openedUrl) }
+        compose.runOnIdle { assertEquals(linkedUrl, openedUrl) }
+    }
+
+    @Test
+    fun restoresPendingEpisodeRangeAndClosesItAfterTheSelectedHoldingIsSaved() {
+        val edition = LibraryUnitHoldings(
+            id = 10,
+            unit = LibraryHoldingUnit.EPISODE,
+            holdingsByPlatform = mapOf(
+                "RIDI" to listOf(
+                    LibraryPlatformHolding(11, "https://ridibooks.com/books/11", null, listOf(LibraryHoldingRange(21, 1L..3L))),
+                    LibraryPlatformHolding(12, null, null, listOf(LibraryHoldingRange(22, 5L..5L))),
+                ),
+            ),
+        )
+        val volume = LibraryUnitHoldings(9, LibraryHoldingUnit.VOLUME, emptyMap())
+        val detail = LibraryWorkDetail(LibraryCardSummary(1, "작품", "COMIC"), null, listOf(volume, edition))
+        val saves = mutableListOf<Triple<Long, Long, LongRange>>()
+        var saveState by mutableStateOf<DetailSaveState>(DetailSaveState.Idle)
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            DetailScreen(
+                state = DetailState.Ready(detail),
+                saveState = saveState,
+                onClearSaveResult = { saveState = DetailSaveState.Idle },
+                savedCoverFile = { null },
+                onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
+                onAddPlatform = unexpectedPlatformSave,
+                onAddRange = { editionId, linkId, range ->
+                    saves.add(Triple(editionId, linkId, range))
+                    saveState = DetailSaveState.Saving(DetailEdit.ADD_RANGE)
+                },
+                onOpenLink = { _, _ -> error("Unexpected link open") },
+            )
+        }
+
+        val add = compose.onNodeWithContentDescription("권 추가").assertIsDisplayed().assertIsNotEnabled()
+        val more = compose.onNodeWithContentDescription("더보기").assertIsDisplayed().assertIsEnabled()
+        val addBounds = add.getUnclippedBoundsInRoot()
+        val moreBounds = more.getUnclippedBoundsInRoot()
+        val backBounds = compose.onNodeWithContentDescription("뒤로 가기").getUnclippedBoundsInRoot()
+        assertTrue(backBounds.right <= addBounds.left && addBounds.right <= moreBounds.left)
+        assertEquals(backBounds.top, addBounds.top)
+        assertEquals(addBounds.top, moreBounds.top)
+        detailText("연재").performClick()
+        compose.onNodeWithContentDescription("화 추가").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("detailRangeStart").performScrollTo().performTextReplacement("6")
+        compose.onNodeWithTag("detailRangeEnd").performScrollTo().performTextReplacement("6")
+        compose.onNodeWithText("추가").assertIsNotEnabled()
+        compose
+            .onNodeWithTag("detailHolding-12")
+            .performScrollTo()
+            .performClick()
+            .assertIsSelected()
+        compose.onNodeWithText("추가").performClick()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("저장 중").assertIsNotEnabled()
+        compose.onNodeWithTag("detailRangeStart").assertIsNotEnabled()
+        compose.onNodeWithTag("detailHolding-12").assertIsSelected()
+        compose.runOnIdle { saveState = DetailSaveState.Saved(DetailEdit.ADD_RANGE) }
+        compose.onNodeWithText("보유 범위 추가").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(Triple(10L, 12L, 6L..6L)), saves) }
+    }
+
+    @Test
+    fun distinguishesSavedLinksWithTheSamePlatformAndShareUrlWhenAddingARange() {
+        val share = "https://link.ridi.com/shared"
+        val first = "https://ridibooks.com/books/10"
+        val second = "https://ridibooks.com/books/20"
+        val unit = LibraryUnitHoldings(
+            id = 1,
+            unit = LibraryHoldingUnit.VOLUME,
+            holdingsByPlatform = mapOf(
+                "RIDI" to listOf(
+                    LibraryPlatformHolding(10, share, first, listOf(LibraryHoldingRange(11, 1L..3L))),
+                    LibraryPlatformHolding(20, share, second, listOf(LibraryHoldingRange(12, 1L..3L))),
+                ),
+            ),
+        )
+        var savedLinkId: Long? = null
+        compose.setContent {
+            AddHoldingRangeDialog(
+                edition = unit,
+                unitLabel = "권",
+                saving = false,
+                saveError = null,
+                onSave = { linkId, _ -> savedLinkId = linkId },
+                onClearSaveError = {},
+                onDismiss = {},
+            )
+        }
+
+        compose.onNodeWithText("작품 주소 $first").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("작품 주소 $second").performScrollTo().performClick()
+        compose.onNodeWithTag("detailHolding-20").assertIsSelected()
+        compose.onNodeWithTag("detailRangeStart").performScrollTo().performTextReplacement("4")
+        compose.onNodeWithTag("detailRangeEnd").performScrollTo().performTextReplacement("4")
+        compose.onNodeWithText("추가").performClick()
+        compose.runOnIdle { assertEquals(20L, savedLinkId) }
+    }
+
+    @Test
+    fun addsTheFirstPlatformToATitleOnlyWorkByUnit() {
+        val detail = LibraryWorkDetail(LibraryCardSummary(1, "작품", "COMIC"), null, emptyList())
+        var savedUnit: LibraryHoldingUnit? = null
+        compose.setContent {
+            var saveState by remember { mutableStateOf<DetailSaveState>(DetailSaveState.Idle) }
+            DetailScreen(
+                state = DetailState.Ready(detail),
+                saveState = saveState,
+                onClearSaveResult = { saveState = DetailSaveState.Idle },
+                savedCoverFile = { null },
+                onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
+                onAddPlatform = { unit, platform, input, range ->
+                    assertEquals(Platform.RIDI, platform)
+                    assertEquals("", input)
+                    assertEquals(1L..3L, range)
+                    savedUnit = unit
+                    saveState = DetailSaveState.Saved(DetailEdit.PLATFORM)
+                },
+                onAddRange = unexpectedRangeSave,
+                onOpenLink = { _, _ -> error("Unexpected link open") },
+            )
+        }
+
+        compose.onNodeWithContentDescription("보유 범위 추가").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("플랫폼 링크 수정").assertIsNotEnabled()
+        compose.onNodeWithText("플랫폼 추가").performClick()
+        compose.onNodeWithTag("detailEdition-VOLUME").assertIsSelected()
+        compose.onNodeWithTag("detailEdition-UNSPECIFIED").assertDoesNotExist()
+        compose.onNodeWithTag("detailEdition-EPISODE").performClick()
+        compose.onNodeWithTag("detailPlatform-RIDI").performScrollTo().performClick()
+        compose.onNodeWithTag("detailPlatformStart").performScrollTo().performTextReplacement("1")
+        compose.onNodeWithTag("detailPlatformEnd").performScrollTo().performTextReplacement("3")
+        compose.onNodeWithText("추가").performClick()
+        compose.onNodeWithTag("detailPlatformLink").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(LibraryHoldingUnit.EPISODE, savedUnit) }
+    }
+
+    @Test
+    fun platformSelectionFollowsThePastedLinkAndAllowsManualSelectionForABareShortLink() {
+        val edition = LibraryUnitHoldings(7, LibraryHoldingUnit.VOLUME, emptyMap())
+        val detail = LibraryWorkDetail(LibraryCardSummary(1, "작품", "COMIC"), null, listOf(edition))
+        val shortUrl = "https://naver.me/5FERtD2Z"
+        var savedPlatform: Platform? = null
+        compose.setContent {
+            var saveState by remember { mutableStateOf<DetailSaveState>(DetailSaveState.Idle) }
+            DetailScreen(
+                state = DetailState.Ready(detail),
+                saveState = saveState,
+                onClearSaveResult = { saveState = DetailSaveState.Idle },
+                savedCoverFile = { null },
+                onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
+                onAddPlatform = { unit, platform, input, range ->
+                    assertEquals(edition.unit, unit)
+                    assertEquals(shortUrl, input)
+                    assertNull(range)
+                    savedPlatform = platform
+                    saveState = DetailSaveState.Saved(DetailEdit.PLATFORM)
+                },
+                onAddRange = unexpectedRangeSave,
+                onOpenLink = { _, _ -> error("Unexpected link open") },
+            )
+        }
+
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("판본 추가").assertDoesNotExist()
+        compose.onNodeWithText("플랫폼 추가").performClick()
+
+        val link = compose.onNodeWithTag("detailPlatformLink")
+        val ridi = compose.onNodeWithTag("detailPlatform-RIDI")
+        val kakao = compose.onNodeWithTag("detailPlatform-KAKAO_PAGE")
+        val series = compose.onNodeWithTag("detailPlatform-NAVER_SERIES")
+        val add = compose.onNodeWithText("추가")
+        link.performScrollTo().performTextReplacement("https://link.ridi.com/m2btumd")
+        ridi.assertIsSelected()
+        series.assertIsNotEnabled()
+        add.assertIsEnabled()
+        val kakaoShare = "https://link-page.kakao.com/open/content?series_id=52742170 [카카오페이지] 늑대와 향신료 | ISUNA HASEKURA"
+        link.performTextReplacement(kakaoShare)
+        kakao.assertIsSelected()
+        ridi.assertIsNotSelected()
+        link.performTextReplacement("마남 이치\n출처 : 시리즈\n$shortUrl")
+        series.assertIsSelected()
+        ridi.assertIsEnabled()
+        link.performTextReplacement("https://series.naver.com/comic/detail.series?productNo=30")
+        series.assertIsSelected()
+        ridi.assertIsNotEnabled()
+
+        link.performTextReplacement(shortUrl)
+        series.assertIsNotSelected()
+        add.assertIsNotEnabled()
+        series.performScrollTo().performClick().assertIsSelected()
+        add.performClick()
+        link.assertDoesNotExist()
+        compose.runOnIdle { assertEquals(Platform.NAVER_SERIES, savedPlatform) }
+    }
+
+    @Test
+    fun savesByUnitAndEnablesRangesWhenChangingFromAnUnspecifiedUnit() {
+        val legacy = LibraryUnitHoldings(7, null, emptyMap())
+        val detail = LibraryWorkDetail(LibraryCardSummary(1, "작품", "COMIC"), null, listOf(legacy))
+        val url = "https://ridibooks.com/books/30"
+        var savedUnit: LibraryHoldingUnit? = null
+        compose.setContent {
+            DetailScreen(
+                state = DetailState.Ready(detail),
+                savedCoverFile = { null },
+                onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
+                onAddPlatform = { unit, platform, input, range ->
+                    assertEquals(Platform.RIDI, platform)
+                    assertEquals(url, input)
+                    assertEquals(1L..3L, range)
+                    savedUnit = unit
+                },
+                onAddRange = unexpectedRangeSave,
+                onOpenLink = { _, _ -> error("Unexpected link open") },
+            )
+        }
+
+        detailText("단위 미지정").assertIsSelected()
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("플랫폼 추가").performClick()
+        compose.onNodeWithTag("detailEdition-UNSPECIFIED").assertIsSelected()
+        compose.onNodeWithTag("detailPlatformStart").assertDoesNotExist()
+        compose.onNodeWithTag("detailPlatformLink").performScrollTo().performTextReplacement(url)
+
+        compose.onNodeWithTag("detailEdition-EPISODE").performScrollTo().performClick()
+        compose.onNodeWithTag("detailPlatformStart").performScrollTo().performTextReplacement("1")
+        compose.onNodeWithTag("detailPlatformEnd").performScrollTo().performTextReplacement("3")
+        compose.onNodeWithText("추가").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(LibraryHoldingUnit.EPISODE, savedUnit) }
     }
 
     @Test
@@ -210,15 +736,15 @@ class DetailScreenTest {
         val detail = LibraryWorkDetail(
             summary = LibraryCardSummary(workId = 1, title = "같은 작품", kind = "COMIC"),
             authorDisplay = null,
-            editions = listOf(
-                LibraryEditionDetail(
+            unitHoldings = listOf(
+                LibraryUnitHoldings(
                     id = 1,
-                    unit = LibraryEditionUnit.VOLUME,
-                    label = "",
+                    unit = LibraryHoldingUnit.VOLUME,
                     holdingsByPlatform = mapOf(
                         "RIDI" to listOf(
                             LibraryPlatformHolding(1, ridiUrl, null, emptyList()),
                             LibraryPlatformHolding(2, otherRidiUrl, null, emptyList()),
+                            LibraryPlatformHolding(4, ridiUrl, null, emptyList()),
                         ),
                         "NAVER_SERIES" to listOf(LibraryPlatformHolding(3, naverUrl, null, emptyList())),
                     ),
@@ -231,14 +757,17 @@ class DetailScreenTest {
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
+                onAddPlatform = unexpectedPlatformSave,
+                onAddRange = unexpectedRangeSave,
                 onOpenLink = { platform, url -> openedLinks.add(platform to url) },
             )
         }
 
-        val ridi = compose.onNodeWithText("리디")
+        val ridi = detailText("리디")
         val dialogTitle = compose.onNodeWithText("열 링크 선택")
         val inDialog = hasAnyAncestor(isDialog())
-        ridi.performScrollTo().performClick()
+        ridi.performClick()
         dialogTitle.assertIsDisplayed()
         compose.onNode(hasText(ridiUrl) and inDialog).assertIsDisplayed()
         compose.onNode(hasText(otherRidiUrl) and inDialog).assertIsDisplayed()
@@ -252,7 +781,7 @@ class DetailScreenTest {
         dialogTitle.assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf(Platform.RIDI.name to otherRidiUrl), openedLinks) }
 
-        compose.onNodeWithText("네이버 시리즈").performScrollTo().performClick()
+        detailText("네이버 시리즈").performClick()
         dialogTitle.assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf(Platform.RIDI.name to otherRidiUrl, Platform.NAVER_SERIES.name to naverUrl), openedLinks) }
     }
@@ -263,11 +792,10 @@ class DetailScreenTest {
         val detail = LibraryWorkDetail(
             summary = LibraryCardSummary(workId = 1, title = "같은 작품", kind = "COMIC"),
             authorDisplay = null,
-            editions = listOf(
-                LibraryEditionDetail(
+            unitHoldings = listOf(
+                LibraryUnitHoldings(
                     id = 1,
-                    unit = LibraryEditionUnit.VOLUME,
-                    label = "",
+                    unit = LibraryHoldingUnit.VOLUME,
                     holdingsByPlatform = mapOf(
                         Platform.RIDI.name to listOf(LibraryPlatformHolding(1, "https://ridibooks.com/books/10", null, emptyList())),
                         Platform.NAVER_SERIES.name to listOf(LibraryPlatformHolding(2, "https://naver.me/5FERtD2Z", null, emptyList())),
@@ -280,14 +808,17 @@ class DetailScreenTest {
                 state = DetailState.Ready(detail),
                 savedCoverFile = { null },
                 onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
+                onAddPlatform = unexpectedPlatformSave,
+                onAddRange = unexpectedRangeSave,
                 onOpenLink = { _, _ -> result.await() },
             )
         }
 
         val progress = compose.onNodeWithContentDescription("링크를 여는 중", useUnmergedTree = true)
-        val naverSeriesRow = compose.onNodeWithText("네이버 시리즈")
+        val naverSeriesRow = detailText("네이버 시리즈")
         progress.assertDoesNotExist()
-        naverSeriesRow.performScrollTo().performClick()
+        naverSeriesRow.performClick()
         progress.assertIsDisplayed()
         val rowBounds = naverSeriesRow.getUnclippedBoundsInRoot()
         val progressBounds = progress.getUnclippedBoundsInRoot()

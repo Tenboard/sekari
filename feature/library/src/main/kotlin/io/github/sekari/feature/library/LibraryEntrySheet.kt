@@ -46,7 +46,7 @@ internal fun LibraryEntrySheet(
                 modifier = Modifier.semantics { heading() },
             )
             Text(
-                text = listOf(kindLabel(entry.work.kind), entry.edition.label).filter { it.isNotBlank() }.joinToString(" · "),
+                text = kindLabel(entry.work.kind),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             val links = entry.links.mapNotNull { link -> link.url?.let { url -> link.platform to url } }

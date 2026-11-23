@@ -209,8 +209,6 @@ private fun WorkDetailRecord.holdingLabels(): List<String> =
                     null -> "보유 범위 없음"
                 }
             }
-            listOf(platformLabel(platform), edition.label, rangeLabel)
-                .filter(String::isNotBlank)
-                .joinToString(" · ")
+            "${platformLabel(platform)} · $rangeLabel"
         }
     }

@@ -3,22 +3,21 @@ package io.github.sekari.domain.model
 data class LibraryWorkDetail(
     val summary: LibraryCardSummary,
     val authorDisplay: String?,
-    val editions: List<LibraryEditionDetail>,
+    val unitHoldings: List<LibraryUnitHoldings>,
 )
 
-data class LibraryEditionDetail(
+data class LibraryUnitHoldings(
     val id: Long,
-    val unit: LibraryEditionUnit?,
-    val label: String,
+    val unit: LibraryHoldingUnit?,
     val holdingsByPlatform: Map<String, List<LibraryPlatformHolding>>,
 ) {
     val ownedCount: Long = holdingsByPlatform.values
         .flatten()
-        .flatMap(LibraryPlatformHolding::ranges)
+        .flatMap(LibraryPlatformHolding::numberRanges)
         .countDistinctOwnedNumbers()
 }
 
-enum class LibraryEditionUnit(
+enum class LibraryHoldingUnit(
     val label: String,
 ) {
     VOLUME("단행본"),
@@ -29,8 +28,42 @@ data class LibraryPlatformHolding(
     val linkId: Long,
     val originalUrl: String?,
     val finalUrl: String?,
-    val ranges: List<LongRange>,
+    val ranges: List<LibraryHoldingRange>,
+) {
+    val numberRanges: List<LongRange> get() = ranges.map(LibraryHoldingRange::numbers)
+}
+
+data class LibraryHoldingRange(
+    val rangeId: Long,
+    val numbers: LongRange,
 )
+
+data class EditableHoldingRange(
+    val numbers: LongRange,
+    val originals: List<LibraryHoldingRange>,
+)
+
+fun LibraryPlatformHolding.editableRanges(recentRangeId: Long?): List<EditableHoldingRange> {
+    val sorted = ranges.sortedBy { it.numbers.first }
+    val groups = mutableListOf<EditableHoldingRange>()
+    var start = 0
+    while (start < sorted.size) {
+        val first = sorted[start]
+        var lastNumber = first.numbers.last
+        var next = start + 1
+        if (first.rangeId != recentRangeId) {
+            while (next < sorted.size) {
+                val candidate = sorted[next]
+                if (candidate.rangeId == recentRangeId || candidate.numbers.first - 1 > lastNumber) break
+                lastNumber = maxOf(lastNumber, candidate.numbers.last)
+                next++
+            }
+        }
+        groups.add(EditableHoldingRange(first.numbers.first..lastNumber, sorted.subList(start, next)))
+        start = next
+    }
+    return groups
+}
 
 fun List<LongRange>.countDistinctOwnedNumbers(): Long {
     var count = 0L

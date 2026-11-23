@@ -2,11 +2,14 @@ package io.github.sekari.data
 
 import android.content.Context
 import androidx.room.AutoMigration
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
+import androidx.room.Delete
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
+import androidx.room.Ignore
 import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.PrimaryKey
@@ -15,6 +18,7 @@ import androidx.room.Relation
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "works")
@@ -28,6 +32,8 @@ data class Work(
 
 enum class EditionUnit { VOLUME, EPISODE }
 
+internal const val UNSPECIFIED_UNIT = "UNSPECIFIED"
+
 @Entity(
     tableName = "editions",
     foreignKeys = [
@@ -39,14 +45,20 @@ enum class EditionUnit { VOLUME, EPISODE }
             onUpdate = ForeignKey.RESTRICT,
         ),
     ],
-    indices = [Index("workId")],
+    indices = [Index(value = ["workId", "unit"], unique = true)],
 )
-data class Edition(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+@ConsistentCopyVisibility
+data class Edition internal constructor(
+    @PrimaryKey(autoGenerate = true) val id: Long,
     val workId: Long,
-    val label: String = "",
-    val unit: EditionUnit? = null,
-)
+    @ColumnInfo(name = "unit") internal val unitCode: String,
+) {
+    @Ignore
+    constructor(id: Long = 0, workId: Long, unit: EditionUnit? = null) : this(id, workId, unit?.name ?: UNSPECIFIED_UNIT)
+
+    val unit: EditionUnit?
+        get() = if (unitCode == UNSPECIFIED_UNIT) null else EditionUnit.valueOf(unitCode)
+}
 
 @Entity(
     tableName = "platform_links",
@@ -59,7 +71,7 @@ data class Edition(
             onUpdate = ForeignKey.RESTRICT,
         ),
     ],
-    indices = [Index(value = ["editionId", "url"], unique = true)],
+    indices = [Index(value = ["editionId", "url"])],
 )
 data class PlatformLink(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -95,7 +107,7 @@ data class HoldingRange(
     val endNumber: Long,
 ) {
     init {
-        require(startNumber in 1..endNumber)
+        require(startNumber in 1..endNumber) { "1 이상의 시작 번호와 그 이상의 끝 번호를 입력해 주세요." }
     }
 }
 
@@ -140,6 +152,12 @@ interface LibraryDao {
     @Query("SELECT * FROM works WHERE id = :id")
     suspend fun findWork(id: Long): Work?
 
+    @Update
+    suspend fun updateWork(work: Work)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM works WHERE coverFileName = :fileName)")
+    suspend fun isCoverInUse(fileName: String): Boolean
+
     @Transaction
     @Query("SELECT * FROM works WHERE id = :workId")
     fun observeWorkDetail(workId: Long): Flow<WorkDetailRecord?>
@@ -151,17 +169,53 @@ interface LibraryDao {
     @Query("SELECT * FROM editions WHERE id = :id")
     suspend fun findEdition(id: Long): Edition?
 
-    @Query("SELECT id FROM editions WHERE workId = :workId AND unit = :unit AND label = '' LIMIT 2")
-    suspend fun findUnnamedEditionIds(
+    @Query("SELECT id FROM editions WHERE workId = :workId AND unit = COALESCE(:unit, '$UNSPECIFIED_UNIT')")
+    suspend fun findEditionId(
         workId: Long,
-        unit: EditionUnit,
-    ): List<Long>
+        unit: EditionUnit?,
+    ): Long?
 
-    @Query("SELECT * FROM platform_links WHERE editionId = :editionId AND url = :url LIMIT 1")
+    @Query("SELECT * FROM platform_links WHERE editionId = :editionId AND url = :url ORDER BY id LIMIT 1")
     suspend fun findLink(
         editionId: Long,
         url: String,
     ): PlatformLink?
+
+    @Query("SELECT * FROM platform_links WHERE editionId = :editionId AND url = :url ORDER BY id")
+    suspend fun findLinks(
+        editionId: Long,
+        url: String,
+    ): List<PlatformLink>
+
+    @Query(
+        """
+        SELECT platform_links.* FROM platform_links
+        JOIN editions ON editions.id = platform_links.editionId
+        WHERE editions.workId = :workId AND editions.id = :editionId AND platform_links.id = :linkId
+        """,
+    )
+    suspend fun findWorkLink(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+    ): PlatformLink?
+
+    @Update
+    suspend fun updateLink(link: PlatformLink)
+
+    @Query(
+        """
+        SELECT platform_links.platform FROM platform_links
+        JOIN editions ON editions.id = platform_links.editionId
+        WHERE editions.workId = :workId AND editions.id = :editionId AND editions.unit != '$UNSPECIFIED_UNIT'
+          AND platform_links.id = :linkId
+        """,
+    )
+    suspend fun findPlatformForHoldingRange(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+    ): String?
 
     @Query(
         """
@@ -186,11 +240,17 @@ interface LibraryDao {
 
     @Insert
     suspend fun insertHoldingRange(range: HoldingRange): Long
+
+    @Update
+    suspend fun updateHoldingRange(range: HoldingRange)
+
+    @Delete
+    suspend fun deleteHoldingRanges(ranges: List<HoldingRange>)
 }
 
 @Database(
     entities = [Work::class, Edition::class, PlatformLink::class, HoldingRange::class],
-    version = 2,
+    version = 3,
     autoMigrations = [AutoMigration(from = 1, to = 2)],
     exportSchema = true,
 )
@@ -204,6 +264,7 @@ abstract class LibraryDatabase : RoomDatabase() {
                     context.applicationContext,
                     LibraryDatabase::class.java,
                     "sekari.db",
-                ).build()
+                ).addMigrations(MIGRATION_2_3)
+                .build()
     }
 }

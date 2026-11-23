@@ -40,6 +40,7 @@ fun DetailRoute(
         onUpdateHoldingRange = model::updateHoldingRange,
         recentRangeId = recentRangeId,
         onAddPlatform = model::addPlatform,
+        onUpdatePlatformLink = model::updatePlatformLink,
         onUpdateWorkInfo = model::updateWorkInfo,
         saveState = saveState,
         onClearSaveResult = model::clearSaveResult,

@@ -450,6 +450,8 @@ class DetailScreenTest {
         compose.onNodeWithText("보유 범위 미입력").assertIsDisplayed()
         compose.onNodeWithContentDescription("보유 범위 추가").assertIsDisplayed().assertIsNotEnabled()
         detailText("https://ridibooks.com/books/1").assertIsDisplayed()
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("플랫폼 링크 수정").assertIsEnabled()
     }
 
     @Test
@@ -616,6 +618,7 @@ class DetailScreenTest {
 
         compose.onNodeWithContentDescription("보유 범위 추가").assertIsNotEnabled()
         compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("플랫폼 링크 수정").assertIsNotEnabled()
         compose.onNodeWithText("플랫폼 추가").performClick()
         compose.onNodeWithTag("detailEdition-VOLUME").assertIsSelected()
         compose.onNodeWithTag("detailEdition-UNSPECIFIED").assertDoesNotExist()

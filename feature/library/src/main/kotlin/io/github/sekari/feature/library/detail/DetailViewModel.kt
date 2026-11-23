@@ -185,6 +185,17 @@ internal class DetailViewModel @AssistedInject constructor(
         }
     }
 
+    fun updatePlatformLink(
+        editionId: Long,
+        linkId: Long,
+        expectedUrl: String?,
+        rawInput: String,
+    ) {
+        saveDetailChange(DetailEdit.EDIT_LINK, "플랫폼 링크를 수정하지 못했어요. 다시 시도해 주세요.") {
+            library.updatePlatformLink(workId, editionId, linkId, expectedUrl, rawInput)
+        }
+    }
+
     fun clearSaveResult(expected: DetailSaveState) {
         if (expected is DetailSaveState.Saved || expected is DetailSaveState.Failed) {
             _saveState.compareAndSet(expected, DetailSaveState.Idle)

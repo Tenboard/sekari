@@ -20,8 +20,10 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -58,6 +60,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 29)
@@ -165,6 +168,100 @@ class RegistrationResultTest {
                 rows.getLong(0)
             }
         }
+
+    @Test
+    fun correctingTheVolumeLinkKeepsHoldingsAndOpensTheNewUrl() {
+        registerWork()
+        val workId = workIdFor(title)
+        val ranges = savedVolumeRanges(workId)
+        assertEquals(listOf(1L..3L), ranges.values.toList())
+        val card = compose.onNodeWithContentDescription(title, substring = true)
+        card.performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
+        detailText(volumeUrl).assertIsDisplayed()
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("플랫폼 링크 수정").performClick()
+        val input = compose.onNodeWithTag("editPlatformLinkInput")
+        val save = compose.onNodeWithText("저장")
+        input.assertTextContains(volumeUrl).performTextReplacement(episodeUrl)
+        save.assertIsEnabled().performClick()
+        val mismatch = "선택한 플랫폼과 링크가 달라요."
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(mismatch).fetchSemanticsNodes().isNotEmpty() }
+        input.assertTextContains(episodeUrl)
+        assertEquals(ranges, savedVolumeRanges(workId))
+
+        val replacement = "https://link.ridi.com/updated?utm_source=share&tag=a%2Fb"
+        input.performTextReplacement("공유된 다른 제목\n$replacement")
+        save.assertIsEnabled().performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("editPlatformLinkInput").fetchSemanticsNodes().isEmpty() &&
+                compose.onAllNodesWithText(replacement).fetchSemanticsNodes().isNotEmpty()
+        }
+        detailText(replacement).assertIsDisplayed()
+        compose.onNodeWithText(volumeUrl).assertDoesNotExist()
+        assertEquals(ranges, savedVolumeRanges(workId, replacement))
+
+        pressBack()
+        card.assertIsDisplayed().performClick()
+        val originalTitle = hasTestTag("detailHeaderTitle") and hasText(title)
+        compose.waitUntil(5_000) { compose.onAllNodes(originalTitle).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(originalTitle).assertIsDisplayed()
+        detailText("작품 · 단행본").assertIsDisplayed()
+        detailText("총 3권 보유").assertIsDisplayed()
+        detailText("1~3권").assertIsDisplayed()
+        val openedUrl = AtomicReference<String?>()
+        IntentStubberRegistry.load { intent ->
+            if (intent.action == Intent.ACTION_VIEW) {
+                openedUrl.set(intent.dataString)
+                Instrumentation.ActivityResult(Activity.RESULT_OK, null)
+            } else {
+                null
+            }
+        }
+        try {
+            detailText(replacement).performClick()
+            compose.waitUntil(5_000) { openedUrl.get() != null }
+            assertEquals(replacement, openedUrl.get())
+        } finally {
+            IntentStubberRegistry.reset()
+        }
+        detailText("연재").performClick()
+        detailText("총 12화 보유").assertIsDisplayed()
+        detailText("1~12화").assertIsDisplayed()
+        detailText(episodeUrl).assertIsDisplayed()
+    }
+
+    @Test
+    fun duplicateVolumeUrlKeepsBothLinksAndTheSelectedDraft() {
+        registerWork(includeEpisode = false)
+        val workId = workIdFor(title)
+        compose.onNodeWithContentDescription(title, substring = true).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("플랫폼 추가").performClick()
+        val otherUrl = "https://ridibooks.com/books/1019109407"
+        compose.onNodeWithTag("detailPlatformLink").performScrollTo().performTextReplacement(otherUrl)
+        compose.onNodeWithTag("detailPlatformStart").performScrollTo().performTextReplacement("4")
+        compose.onNodeWithTag("detailPlatformEnd").performScrollTo().performTextReplacement("6")
+        compose.onNodeWithText("추가").assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 6권 보유").fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("플랫폼 링크 수정").performClick()
+        val input = compose.onNodeWithTag("editPlatformLinkInput")
+        input.assertDoesNotExist()
+        val selected = compose.onNode(hasText(volumeUrl) and hasAnyAncestor(isDialog()))
+        selected.performScrollTo().performClick()
+        input.assertTextContains(volumeUrl).performTextReplacement(otherUrl)
+        compose.onNodeWithText("저장").assertIsEnabled().performClick()
+
+        val error = "같은 단위에 이미 등록된 링크예요."
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(error).fetchSemanticsNodes().isNotEmpty() }
+        selected.assertIsSelected()
+        input.assertTextContains(otherUrl)
+        assertEquals(listOf(1L..3L), savedVolumeRanges(workId).values.toList())
+        assertEquals(listOf(4L..6L), savedVolumeRanges(workId, otherUrl).values.toList())
+    }
 
     @Test
     fun overlappingVolumeRangeKeepsInputAndRetryUpdatesOnlyTheRidiHolding() {
@@ -283,7 +380,10 @@ class RegistrationResultTest {
         detailText(episodeUrl).assertIsDisplayed()
     }
 
-    private fun savedVolumeRanges(workId: Long): Map<Long, LongRange> =
+    private fun savedVolumeRanges(
+        workId: Long,
+        url: String = volumeUrl,
+    ): Map<Long, LongRange> =
         SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
             val query =
                 """
@@ -294,7 +394,7 @@ class RegistrationResultTest {
                 WHERE e.workId = ? AND l.url = ?
                 ORDER BY r.startNumber
                 """.trimIndent()
-            db.rawQuery(query, arrayOf(workId.toString(), volumeUrl)).use { rows ->
+            db.rawQuery(query, arrayOf(workId.toString(), url)).use { rows ->
                 buildMap { while (rows.moveToNext()) put(rows.getLong(0), rows.getLong(1)..rows.getLong(2)) }
             }
         }

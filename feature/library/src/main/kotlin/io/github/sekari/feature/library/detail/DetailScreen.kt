@@ -122,6 +122,7 @@ internal fun DetailScreen(
         originals: List<LibraryHoldingRange>,
         range: LongRange,
     ) -> Unit = { _, _, _, _ -> },
+    onUpdatePlatformLink: (editionId: Long, linkId: Long, expectedUrl: String?, rawInput: String) -> Unit = { _, _, _, _ -> },
     saveState: DetailSaveState = DetailSaveState.Idle,
     onClearSaveResult: (DetailSaveState) -> Unit = {},
     grouping: HoldingGrouping = HoldingGrouping.RANGE,
@@ -144,7 +145,8 @@ internal fun DetailScreen(
         LibraryHoldingUnit.EPISODE -> "화"
         null -> "편"
     }
-    val canAddRange = edition?.unit != null && edition.holdingsByPlatform.values.any { it.isNotEmpty() }
+    val hasPlatformItems = edition?.holdingsByPlatform?.values?.any { it.isNotEmpty() } == true
+    val canAddRange = edition?.unit != null && hasPlatformItems
     var editingEditionId by rememberSaveable { mutableStateOf<Long?>(null) }
     var activeEdit by rememberSaveable { mutableStateOf<DetailEdit?>(null) }
     var editingWorkId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -191,6 +193,7 @@ internal fun DetailScreen(
                     addDescription = if (edition?.unit == null) "보유 범위 추가" else "$unitLabel 추가",
                     canAddRange = canAddRange,
                     canEditRange = edition?.unit != null && edition.ownedCount > 0,
+                    canEditLink = hasPlatformItems,
                     hasWork = detail != null,
                     grouping = grouping,
                     onGroupingChange = onGroupingChange,
@@ -310,6 +313,18 @@ internal fun DetailScreen(
                 onDismiss = dismissEditor,
                 onClearSaveError = clearError,
                 onSave = { linkId, originals, range -> onUpdateHoldingRange(edition.id, linkId, originals, range) },
+            )
+        }
+
+        DetailEdit.EDIT_LINK -> if (edition != null && edition.id == editingEditionId) {
+            EditPlatformLinkDialog(
+                edition = edition,
+                unitLabel = unitLabel,
+                saving = saving,
+                saveError = failure?.message,
+                onSave = { linkId, expectedUrl, rawInput -> onUpdatePlatformLink(edition.id, linkId, expectedUrl, rawInput) },
+                onClearSaveError = clearError,
+                onDismiss = dismissEditor,
             )
         }
 
@@ -645,6 +660,7 @@ private fun DetailTopBar(
     addDescription: String,
     canAddRange: Boolean,
     canEditRange: Boolean,
+    canEditLink: Boolean,
     hasWork: Boolean,
     grouping: HoldingGrouping,
     onGroupingChange: (HoldingGrouping) -> Unit,
@@ -700,6 +716,14 @@ private fun DetailTopBar(
                         onClick = {
                             menuExpanded = false
                             onEdit(DetailEdit.EDIT_RANGE)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(text = "플랫폼 링크 수정") },
+                        enabled = canEditLink,
+                        onClick = {
+                            menuExpanded = false
+                            onEdit(DetailEdit.EDIT_LINK)
                         },
                     )
                     DropdownMenuItem(

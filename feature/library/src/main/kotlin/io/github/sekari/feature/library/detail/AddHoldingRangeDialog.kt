@@ -24,7 +24,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.sekari.domain.model.LibraryPlatformHolding
 import io.github.sekari.domain.model.LibraryUnitHoldings
-import io.github.sekari.feature.library.holdingRangeError
 import io.github.sekari.feature.library.platformLabel
 
 @Composable
@@ -45,17 +44,15 @@ internal fun AddHoldingRangeDialog(
                 ?.linkId,
         )
     }
-    var start by rememberSaveable { mutableStateOf("") }
-    var end by rememberSaveable { mutableStateOf("") }
-    val inputError = holdingRangeError(start, end)
+    val rangeInput = rememberDetailRangeInput(key = edition.id)
     val selected = linkId?.takeIf { id -> edition.holdingsByPlatform.values.any { holdings -> holdings.any { it.linkId == id } } }
-    val range = if (start.isNotBlank() && end.isNotBlank() && inputError == null) start.trim().toLong()..end.trim().toLong() else null
+    val range = rangeInput.numbers
 
     DetailAddDialog(
         title = "보유 범위 추가",
         saving = saving,
         canSave = selected != null && range != null,
-        error = inputError ?: saveError,
+        error = rangeInput.error ?: saveError,
         onSubmit = { onSave(checkNotNull(selected), checkNotNull(range)) },
         onDismiss = onDismiss,
     ) { enabled ->
@@ -72,10 +69,7 @@ internal fun AddHoldingRangeDialog(
             }
         }
         DetailRangeFields(
-            start = start,
-            end = end,
-            onStartChange = { start = it },
-            onEndChange = { end = it },
+            range = rangeInput,
             onClearSaveError = onClearSaveError,
             enabled = enabled,
             tagPrefix = "detailRange",

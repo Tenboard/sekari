@@ -26,8 +26,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.share.parseShareInput
+import io.github.sekari.data.validation.MAX_SHARE_LENGTH
 import io.github.sekari.domain.model.LibraryHoldingUnit
-import io.github.sekari.feature.library.holdingRangeError
 
 @Composable
 internal fun AddPlatformDialog(
@@ -41,8 +41,11 @@ internal fun AddPlatformDialog(
     var selectedUnit by rememberSaveable(initialUnit) { mutableStateOf(initialUnit) }
     val units = if (initialUnit == null) LibraryHoldingUnit.entries + listOf(null) else LibraryHoldingUnit.entries
 
-    var rawInput by rememberSaveable(initialUnit) { mutableStateOf("") }
-    val share = remember(rawInput) { parseShareInput(rawInput) }
+    val link = rememberDetailTextInput(
+        key = initialUnit,
+        maxLength = MAX_SHARE_LENGTH,
+    )
+    val share = remember(link.text) { parseShareInput(link.text) }
     val platformFromUrl = share.urlPlatform != Platform.UNKNOWN
     val suggestedPlatform = when {
         platformFromUrl -> share.urlPlatform
@@ -51,16 +54,19 @@ internal fun AddPlatformDialog(
     }
     val suggestionUrl = share.originalUrl.takeIf { suggestedPlatform != Platform.UNKNOWN }
     var platform by rememberSaveable(initialUnit, suggestionUrl, suggestedPlatform) { mutableStateOf(suggestedPlatform) }
-    var start by rememberSaveable(initialUnit) { mutableStateOf("") }
-    var end by rememberSaveable(initialUnit) { mutableStateOf("") }
-    val rangeError = if (selectedUnit != null) holdingRangeError(start, end) else null
-    val range = if (selectedUnit != null && start.isNotBlank() && rangeError == null) start.trim().toLong()..end.trim().toLong() else null
+    val rangeInput = rememberDetailRangeInput(key = initialUnit)
+    val range = if (selectedUnit != null) rangeInput.numbers else null
+    val inputError = when {
+        link.tooLong -> SHARE_LENGTH_ERROR
+        selectedUnit != null -> rangeInput.error
+        else -> null
+    }
     DetailAddDialog(
         title = "플랫폼 추가",
         saving = saving,
-        canSave = platform != Platform.UNKNOWN && rangeError == null && (rawInput.isNotBlank() || range != null),
-        error = rangeError ?: saveError,
-        onSubmit = { onSave(selectedUnit, platform, rawInput, range) },
+        canSave = platform != Platform.UNKNOWN && inputError == null && (link.text.isNotBlank() || range != null),
+        error = inputError ?: saveError,
+        onSubmit = { onSave(selectedUnit, platform, link.text, range) },
         onDismiss = onDismiss,
     ) { enabled ->
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -81,15 +87,11 @@ internal fun AddPlatformDialog(
         }
         if (selectedUnit != null) Text(text = "작품 링크나 보유 범위 중 하나 이상을 입력해 주세요.")
         OutlinedTextField(
-            value = rawInput,
-            onValueChange = {
-                if (rawInput != it) {
-                    rawInput = it
-                    onClearSaveError()
-                }
-            },
+            value = link.text,
+            onValueChange = { link.update(it, onClearSaveError) },
             label = { Text(text = "작품 링크 또는 공유 내용") },
             enabled = enabled,
+            isError = link.tooLong,
             maxLines = 3,
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Uri,
@@ -127,10 +129,7 @@ internal fun AddPlatformDialog(
         }
         if (selectedUnit != null) {
             DetailRangeFields(
-                start = start,
-                end = end,
-                onStartChange = { start = it },
-                onEndChange = { end = it },
+                range = rangeInput,
                 onClearSaveError = onClearSaveError,
                 enabled = enabled,
                 tagPrefix = "detailPlatform",
@@ -141,42 +140,31 @@ internal fun AddPlatformDialog(
 
 @Composable
 internal fun DetailRangeFields(
-    start: String,
-    end: String,
-    onStartChange: (String) -> Unit,
-    onEndChange: (String) -> Unit,
+    range: DetailRangeInput,
     onClearSaveError: () -> Unit,
     enabled: Boolean,
     tagPrefix: String,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
-            value = start,
-            onValueChange = {
-                if (start != it) {
-                    onStartChange(it)
-                    onClearSaveError()
-                }
-            },
+            value = range.start.text,
+            onValueChange = { range.start.update(it, onClearSaveError) },
             label = { Text(text = "시작 번호") },
             singleLine = true,
             enabled = enabled,
+            isError = range.start.tooLong,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier
                 .weight(1f)
                 .testTag("${tagPrefix}Start"),
         )
         OutlinedTextField(
-            value = end,
-            onValueChange = {
-                if (end != it) {
-                    onEndChange(it)
-                    onClearSaveError()
-                }
-            },
+            value = range.end.text,
+            onValueChange = { range.end.update(it, onClearSaveError) },
             label = { Text(text = "끝 번호") },
             singleLine = true,
             enabled = enabled,
+            isError = range.end.tooLong,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier
                 .weight(1f)

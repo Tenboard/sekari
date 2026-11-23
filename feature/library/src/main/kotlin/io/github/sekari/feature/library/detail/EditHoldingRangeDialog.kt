@@ -26,7 +26,6 @@ import io.github.sekari.domain.model.EditableHoldingRange
 import io.github.sekari.domain.model.LibraryHoldingRange
 import io.github.sekari.domain.model.LibraryUnitHoldings
 import io.github.sekari.domain.model.editableRanges
-import io.github.sekari.feature.library.holdingRangeError
 import io.github.sekari.feature.library.platformLabel
 
 @Composable
@@ -43,36 +42,19 @@ internal fun EditHoldingRangeDialog(
     val choices = remember(edition, recentRangeId) { edition.editChoices(recentRangeId) }
     val initial = choices.firstOrNull { it.isRecent } ?: choices.singleOrNull()
     var snapshot by rememberSaveable(edition.id) { mutableStateOf(initial?.snapshot) }
-    var start by rememberSaveable(edition.id) {
-        mutableStateOf(
-            initial
-                ?.range
-                ?.numbers
-                ?.first
-                ?.toString()
-                .orEmpty(),
-        )
-    }
-    var end by rememberSaveable(edition.id) {
-        mutableStateOf(
-            initial
-                ?.range
-                ?.numbers
-                ?.last
-                ?.toString()
-                .orEmpty(),
-        )
-    }
+    val rangeInput = rememberDetailRangeInput(
+        key = edition.id,
+        initial = initial?.range?.numbers,
+    )
     val selected = choices.firstOrNull { it.snapshot.contentEquals(snapshot) }
     val selectionChanged = snapshot != null && selected == null
-    val inputError = holdingRangeError(start, end)
-    val range = if (inputError == null && start.isNotBlank() && end.isNotBlank()) start.trim().toLong()..end.trim().toLong() else null
+    val range = rangeInput.numbers
 
     DetailAddDialog(
         title = "보유 범위 수정",
         saving = saving,
         canSave = selected != null && range != null && range != selected.range.numbers,
-        error = if (selectionChanged && !saving) "보유 범위가 변경됐어요. 수정할 범위를 다시 선택해 주세요." else inputError ?: saveError,
+        error = if (selectionChanged && !saving) "보유 범위가 변경됐어요. 수정할 범위를 다시 선택해 주세요." else rangeInput.error ?: saveError,
         onSubmit = { if (selected != null && range != null) onSave(selected.linkId, selected.range.originals, range) },
         onDismiss = onDismiss,
         confirmLabel = "저장",
@@ -92,10 +74,14 @@ internal fun EditHoldingRangeDialog(
                             onClick = {
                                 if (!checked) {
                                     snapshot = choice.snapshot
-                                    start = choice.range.numbers.first
-                                        .toString()
-                                    end = choice.range.numbers.last
-                                        .toString()
+                                    rangeInput.start.reset(
+                                        choice.range.numbers.first
+                                            .toString(),
+                                    )
+                                    rangeInput.end.reset(
+                                        choice.range.numbers.last
+                                            .toString(),
+                                    )
                                     onClearSaveError()
                                 }
                             },
@@ -130,10 +116,7 @@ internal fun EditHoldingRangeDialog(
         }
         if (snapshot != null) {
             DetailRangeFields(
-                start = start,
-                end = end,
-                onStartChange = { start = it },
-                onEndChange = { end = it },
+                range = rangeInput,
                 onClearSaveError = onClearSaveError,
                 enabled = enabled && !selectionChanged,
                 tagPrefix = "editRange",

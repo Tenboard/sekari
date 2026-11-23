@@ -107,10 +107,16 @@ internal fun LibraryShell(
             if (!fullScreen) {
                 NavigationBar {
                     HomeTab.entries.forEach { target ->
+                        val selected = tab == target
                         NavigationBarItem(
-                            selected = tab == target,
+                            selected = selected,
                             onClick = { onSelectTab(target.destination) },
-                            icon = { AppIcon(symbol = target.symbol) },
+                            icon = {
+                                AppIcon(
+                                    symbol = target.symbol,
+                                    filled = selected,
+                                )
+                            },
                             label = { Text(text = target.label) },
                             modifier = Modifier.testTag("tab-${target.name}"),
                         )

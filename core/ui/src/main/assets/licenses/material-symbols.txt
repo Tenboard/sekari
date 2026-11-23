@@ -1,9 +1,10 @@
 Material Symbols Rounded
 Copyright Google LLC
 Source: https://github.com/google/material-design-icons/tree/master/symbols/web
-Style: Rounded, weight 400, grade 0, fill 0, optical size 24.
+Style: Rounded, weight 400, grade 0, optical size 24, fill 0 by default.
 
 Included symbols: library_books, history, more_horiz, more_vert, add, arrow_back, search, close, settings, chevron_right, book.
+The selected library tab also includes the fill 1 variant of library_books.
 Modifications: converted SVGs to Android VectorDrawable with a translated viewport;
 arrow_back and chevron_right auto-mirror in RTL. The app launcher uses the
 library_books glyph scaled over the existing app background.

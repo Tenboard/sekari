@@ -19,7 +19,7 @@ class HoldingRowsBoundaryTest {
         val ridiShare = "https://link.ridi.com/unassigned"
         val ridiPage = "https://ridibooks.com/books/22"
         val seriesPage = "https://series.naver.com/comic/detail.series?productNo=33"
-        val numbered = LibraryPlatformHolding(1, null, null, listOf(2L..2L))
+        val numbered = LibraryPlatformHolding(1, null, null, listOf(LibraryHoldingRange(11, 2L..2L)))
         val ridiLink = LibraryPlatformHolding(2, ridiShare, ridiPage, emptyList())
         val seriesLink = LibraryPlatformHolding(3, seriesPage, null, emptyList())
         val detail = edition.copy(
@@ -45,7 +45,13 @@ class HoldingRowsBoundaryTest {
 
     @Test
     fun overlappingAndAdjacentRangesWithTheSameSourceMergeButSkipUnownedNumbers() {
-        val ranges = listOf(9L..9L, 2L..4L, 1L..2L, 5L..6L, 2L..4L)
+        val ranges = listOf(
+            LibraryHoldingRange(11, 9L..9L),
+            LibraryHoldingRange(12, 2L..4L),
+            LibraryHoldingRange(13, 1L..2L),
+            LibraryHoldingRange(14, 5L..6L),
+            LibraryHoldingRange(15, 2L..4L),
+        )
         val detail = edition.copy(holdingsByPlatform = mapOf("RIDI" to listOf(LibraryPlatformHolding(1, null, null, ranges))))
 
         val groups = detail.holdingRows(HoldingGrouping.RANGE).toList()
@@ -69,8 +75,8 @@ class HoldingRowsBoundaryTest {
         val last = Long.MAX_VALUE
         val detail = edition.copy(
             holdingsByPlatform = mapOf(
-                "RIDI" to listOf(LibraryPlatformHolding(1, null, null, listOf(1L..last))),
-                "NAVER_SERIES" to listOf(LibraryPlatformHolding(2, null, null, listOf(last..last))),
+                "RIDI" to listOf(LibraryPlatformHolding(1, null, null, listOf(LibraryHoldingRange(11, 1L..last)))),
+                "NAVER_SERIES" to listOf(LibraryPlatformHolding(2, null, null, listOf(LibraryHoldingRange(12, last..last)))),
             ),
         )
 

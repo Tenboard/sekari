@@ -42,6 +42,15 @@ interface LibraryRepository {
         editionId: Long,
         linkId: Long,
         range: LongRange,
+    ): Long
+
+    suspend fun updateHoldingRange(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        originalRanges: Map<Long, LongRange>,
+        range: LongRange,
+        recentRangeId: Long? = null,
     )
 
     suspend fun addPlatform(
@@ -50,7 +59,7 @@ interface LibraryRepository {
         platform: Platform,
         rawInput: String,
         range: LongRange?,
-    )
+    ): Long?
 
     suspend fun save(request: SaveRequest): SaveResult
 }

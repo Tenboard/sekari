@@ -1,5 +1,6 @@
 package io.github.sekari.data.repository
 
+import android.database.sqlite.SQLiteConstraintException
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -252,6 +253,110 @@ class WorkDetailRepositoryTest {
             val before = mapOf(linkId to listOf(1L..3L), episodeLinkId to listOf(1L..12L))
             assertEquals(listOf(before, before + (linkId to listOf(1L..3L, 4L..6L))), emissions)
             assertEquals(linkId, dao.findLink(editionId, url)?.id)
+        }
+
+    @Test
+    fun correctsTheLatestRangeAloneAndThenEditsAdjacentRangesAsOne() =
+        runBlocking {
+            val work = dao.insertWork(Work(title = "범위 정정", kind = "COMIC"))
+            val edition = dao.insertEdition(Edition(workId = work, unit = EditionUnit.VOLUME))
+            val url = "https://ridibooks.com/books/42"
+            val firstId = requireNotNull(repository.addPlatform(work, EditionUnit.VOLUME, Platform.RIDI, url, 1L..3L))
+            val link = requireNotNull(dao.findLink(edition, url)).id
+            val recentId = repository.addHoldingRange(work, edition, link, 4L..8L)
+            val seriesId = requireNotNull(repository.addPlatform(work, EditionUnit.VOLUME, Platform.NAVER_SERIES, "", 1L..12L))
+            val episodeId = requireNotNull(repository.addPlatform(work, EditionUnit.EPISODE, Platform.RIDI, "", 1L..12L))
+            assertNull(repository.addPlatform(work, EditionUnit.VOLUME, Platform.KAKAO_PAGE, "https://page.kakao.com/content/42", null))
+
+            suspend fun ridiRanges() = dao.findHoldingRanges(edition, "RIDI").associate { it.id to it.startNumber..it.endNumber }
+            val originals = mapOf(firstId to 1L..3L, recentId to 4L..8L)
+            assertEquals(originals, ridiRanges())
+            repository.updateHoldingRange(work, edition, link, originals, 1L..8L)
+            assertEquals(originals, ridiRanges())
+            repository.updateHoldingRange(work, edition, link, mapOf(recentId to 4L..8L), 4L..6L, recentRangeId = recentId)
+            assertEquals(mapOf(firstId to 1L..3L, recentId to 4L..6L), ridiRanges())
+            repository.updateHoldingRange(work, edition, link, ridiRanges(), 2L..9L)
+            assertEquals(mapOf(firstId to 2L..9L), ridiRanges())
+            assertEquals(link, dao.findLink(edition, url)?.id)
+            val episode = requireNotNull(dao.findEditionId(work, EditionUnit.EPISODE))
+            val seriesRange = dao.findHoldingRanges(edition, "NAVER_SERIES").single()
+            val episodeRange = dao.findHoldingRanges(episode, "RIDI").single()
+            assertEquals(seriesId to 1L..12L, seriesRange.id to seriesRange.startNumber..seriesRange.endNumber)
+            assertEquals(episodeId to 1L..12L, episodeRange.id to episodeRange.startNumber..episodeRange.endNumber)
+        }
+
+    @Test
+    fun rejectsAGroupsOldSnapshotWhenAnotherWriterAddsAnAdjacentRange() =
+        runBlocking {
+            val work = dao.insertWork(Work(title = "묶음 갱신", kind = "COMIC"))
+            val edition = dao.insertEdition(Edition(workId = work, unit = EditionUnit.VOLUME))
+            val link = dao.insertLink(PlatformLink(editionId = edition, platform = "RIDI"))
+            val first = repository.addHoldingRange(work, edition, link, 1L..3L)
+            val second = repository.addHoldingRange(work, edition, link, 4L..8L)
+            val originals = mapOf(first to 1L..3L, second to 4L..8L)
+            val otherWriter = LibraryRepositoryImpl(database)
+            val added = otherWriter.addHoldingRange(work, edition, link, 9L..10L)
+            val updated = originals + (added to 9L..10L)
+
+            suspend fun storedRanges() = dao.findHoldingRanges(edition, "RIDI").associate { it.id to it.startNumber..it.endNumber }
+            assertEquals(updated, storedRanges())
+
+            assertInputRejected { repository.updateHoldingRange(work, edition, link, originals, 1L..6L) }
+            assertInputRejected { repository.updateHoldingRange(work, edition, link, updated, 1L..6L, recentRangeId = added) }
+            assertEquals(updated, storedRanges())
+
+            repository.updateHoldingRange(work, edition, link, originals, 1L..6L, recentRangeId = added)
+            assertEquals(mapOf(first to 1L..6L, added to 9L..10L), storedRanges())
+        }
+
+    @Test
+    fun rejectsStaleDisconnectedAndForeignRangeSelectionsAndOverlapsWithoutWriting() =
+        runBlocking {
+            val work = dao.insertWork(Work(title = "범위 검증", kind = "COMIC"))
+            val edition = dao.insertEdition(Edition(workId = work, unit = EditionUnit.VOLUME))
+            val link = dao.insertLink(PlatformLink(editionId = edition, platform = "RIDI"))
+            val otherLink = dao.insertLink(PlatformLink(editionId = edition, platform = "RIDI"))
+            val first = repository.addHoldingRange(work, edition, link, 1L..3L)
+            val recent = repository.addHoldingRange(work, edition, link, 4L..8L)
+            val distant = repository.addHoldingRange(work, edition, link, 11L..12L)
+            val other = repository.addHoldingRange(work, edition, otherLink, 9L..10L)
+            val before = repository.observeWorkDetail(work).first()
+            val invalidEdits = listOf(
+                emptyMap<Long, LongRange>() to 2L..3L,
+                mapOf(first to 1L..2L) to 2L..3L,
+                mapOf(first to 1L..3L, -1L to 4L..8L) to 2L..3L,
+                mapOf(first to 1L..3L, distant to 11L..12L) to 2L..3L,
+                mapOf(other to 9L..10L) to 13L..14L,
+                mapOf(recent to 4L..8L) to 3L..7L,
+                mapOf(recent to 4L..8L) to 7L..9L,
+                mapOf(recent to 4L..8L) to 0L..3L,
+                mapOf(recent to 4L..8L) to 8L..5L,
+            )
+            for ((originals, replacement) in invalidEdits) {
+                assertInputRejected { repository.updateHoldingRange(work, edition, link, originals, replacement, recentRangeId = recent) }
+            }
+            assertInputRejected { repository.updateHoldingRange(-1, edition, link, mapOf(first to 1L..3L), 2L..3L) }
+            assertEquals(before, repository.observeWorkDetail(work).first())
+        }
+
+    @Test
+    fun rollsBackTheWholeGroupedCorrectionWhenAnOriginalCannotBeRemoved() =
+        runBlocking {
+            val work = dao.insertWork(Work(title = "수정 롤백", kind = "COMIC"))
+            val edition = dao.insertEdition(Edition(workId = work, unit = EditionUnit.VOLUME))
+            val link = dao.insertLink(PlatformLink(editionId = edition, platform = "RIDI"))
+            val first = repository.addHoldingRange(work, edition, link, 1L..3L)
+            val recent = repository.addHoldingRange(work, edition, link, 4L..8L)
+            val originals = mapOf(first to 1L..3L, recent to 4L..8L)
+            val before = repository.observeWorkDetail(work).first()
+            database.openHelper.writableDatabase.execSQL(
+                "CREATE TRIGGER reject_range_delete BEFORE DELETE ON holding_ranges BEGIN SELECT RAISE(ABORT, 'delete failed'); END",
+            )
+
+            val failed = runCatching { repository.updateHoldingRange(work, edition, link, originals, 1L..6L) }
+
+            assertTrue(failed.exceptionOrNull() is SQLiteConstraintException)
+            assertEquals(before, repository.observeWorkDetail(work).first())
         }
 
     @Test

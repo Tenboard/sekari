@@ -79,6 +79,7 @@ import io.github.sekari.data.model.Platform
 import io.github.sekari.domain.model.HoldingGrouping
 import io.github.sekari.domain.model.HoldingRow
 import io.github.sekari.domain.model.LibraryCardSummary
+import io.github.sekari.domain.model.LibraryHoldingRange
 import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.domain.model.LibraryPlatformHolding
 import io.github.sekari.domain.model.LibraryUnitHoldings
@@ -570,7 +571,7 @@ private fun HoldingListItem(
     }
 }
 
-internal fun LibraryPlatformHolding.rangeLabel(unitLabel: String): String = ranges.rangeLabel(unitLabel)
+internal fun LibraryPlatformHolding.rangeLabel(unitLabel: String): String = numberRanges.rangeLabel(unitLabel)
 
 private fun List<LongRange>.rangeLabel(unitLabel: String): String =
     joinToString { range ->
@@ -739,7 +740,9 @@ private fun DetailScreenPreview() {
                 id = 1,
                 unit = LibraryHoldingUnit.VOLUME,
                 holdingsByPlatform = mapOf(
-                    "RIDI" to listOf(LibraryPlatformHolding(1, "https://link.ridi.com/m2btumd", null, listOf(1L..10L))),
+                    "RIDI" to listOf(
+                        LibraryPlatformHolding(1, "https://link.ridi.com/m2btumd", null, listOf(LibraryHoldingRange(1, 1L..10L))),
+                    ),
                 ),
             ),
         ),

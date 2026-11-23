@@ -105,14 +105,56 @@ internal class LibraryRepositoryImpl @Inject constructor(
         editionId: Long,
         linkId: Long,
         range: LongRange,
-    ) {
-        val holding = HoldingRange(platformLinkId = linkId, startNumber = range.first, endNumber = range.last)
+    ): Long =
         database.withTransaction {
             val platform = requireNotNull(dao.findPlatformForHoldingRange(workId, editionId, linkId)) {
                 "보유 범위를 추가할 단위와 플랫폼 항목을 다시 확인해 주세요."
             }
-            requireNoExistingOverlap(editionId, platform, listOf(range))
+            val holding = HoldingRange(platformLinkId = linkId, startNumber = range.first, endNumber = range.last)
+            requireNoOverlap(dao.findHoldingRanges(editionId, platform), listOf(range))
             dao.insertHoldingRange(holding)
+        }
+
+    override suspend fun updateHoldingRange(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        originalRanges: Map<Long, LongRange>,
+        range: LongRange,
+        recentRangeId: Long?,
+    ) {
+        database.withTransaction {
+            val platform = requireNotNull(dao.findPlatformForHoldingRange(workId, editionId, linkId)) {
+                "수정할 단위와 플랫폼 항목을 다시 확인해 주세요."
+            }
+            val (selected, others) = dao.findHoldingRanges(editionId, platform).partition { it.id in originalRanges }
+            val matchesOriginal = selected.isNotEmpty() && selected.size == originalRanges.size && selected.all {
+                it.platformLinkId == linkId && originalRanges[it.id] == it.startNumber..it.endNumber
+            }
+            require(matchesOriginal) { "선택한 보유 범위가 바뀌었어요. 다시 선택해 주세요." }
+
+            val ordered = selected.sortedWith(compareBy(HoldingRange::startNumber, HoldingRange::id))
+            val first = ordered.first()
+            val remaining = ordered.drop(1)
+            val replacement = first.copy(startNumber = range.first, endNumber = range.last)
+            var end = first.endNumber
+            for (next in remaining) {
+                require(next.startNumber - 1 <= end) { "연속된 보유 범위만 함께 수정할 수 있어요." }
+                end = maxOf(end, next.endNumber)
+            }
+            val sameGroup = if (selected.any { it.id == recentRangeId }) {
+                selected.size == 1
+            } else {
+                others.none {
+                    it.platformLinkId == linkId && it.id != recentRangeId &&
+                        it.endNumber >= first.startNumber - 1 && it.startNumber - 1 <= end
+                }
+            }
+            require(sameGroup) { "보유 범위 묶음이 바뀌었어요. 다시 선택해 주세요." }
+            if (range == first.startNumber..end) return@withTransaction
+            requireNoOverlap(others, listOf(range))
+            dao.updateHoldingRange(replacement)
+            if (remaining.isNotEmpty()) dao.deleteHoldingRanges(remaining)
         }
     }
 
@@ -122,7 +164,7 @@ internal class LibraryRepositoryImpl @Inject constructor(
         platform: Platform,
         rawInput: String,
         range: LongRange?,
-    ) {
+    ): Long? =
         database.withTransaction {
             val editionId = dao.findEditionId(workId, unit) ?: run {
                 requireNotNull(unit) { "권 또는 화를 선택해 주세요." }
@@ -132,17 +174,15 @@ internal class LibraryRepositoryImpl @Inject constructor(
             val item = NewWorkItem(platform = platform, unit = unit, rawInput = rawInput, ranges = listOfNotNull(range))
             val link = item.toPlatformLink(editionId, emptyMap())
             require(link.url == null || dao.findLink(editionId, link.url) == null) { "같은 단위에 이미 등록된 링크예요." }
-            if (range != null) requireNoExistingOverlap(editionId, platform.name, item.ranges)
-            insertHoldingRanges(dao.insertLink(link), item.ranges)
+            if (range != null) requireNoOverlap(dao.findHoldingRanges(editionId, platform.name), item.ranges)
+            val linkId = dao.insertLink(link)
+            range?.let { dao.insertHoldingRange(HoldingRange(platformLinkId = linkId, startNumber = it.first, endNumber = it.last)) }
         }
-    }
 
-    private suspend fun requireNoExistingOverlap(
-        editionId: Long,
-        platform: String,
+    private fun requireNoOverlap(
+        existing: List<HoldingRange>,
         ranges: List<LongRange>,
     ) {
-        val existing = dao.findHoldingRanges(editionId, platform)
         require(existing.none { saved -> ranges.any { it.first <= saved.endNumber && saved.startNumber <= it.last } }) {
             "같은 플랫폼의 기존 보유 범위와 겹쳐요."
         }
@@ -159,7 +199,7 @@ internal class LibraryRepositoryImpl @Inject constructor(
             val ranges = platformItems.flatMap(NewWorkItem::ranges).sortedBy(LongRange::first)
             require(ranges.zipWithNext().none { (left, right) -> left.last >= right.first }) { "같은 플랫폼에서 같은 단위의 범위가 겹쳐요." }
             if (existingEditionId != null && ranges.isNotEmpty()) {
-                requireNoExistingOverlap(existingEditionId, platform.name, ranges)
+                requireNoOverlap(dao.findHoldingRanges(existingEditionId, platform.name), ranges)
             }
         }
         val editionId = existingEditionId ?: dao.insertEdition(Edition(workId = workId, unit = unit))

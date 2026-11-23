@@ -6,11 +6,21 @@ import org.junit.Test
 class HoldingRowsTest {
     private val ridi = HoldingSource(
         "RIDI",
-        LibraryPlatformHolding(1, "https://link.ridi.com/first", "https://ridibooks.com/books/1", listOf(12L..15L, 1L..10L)),
+        LibraryPlatformHolding(
+            1,
+            "https://link.ridi.com/first",
+            "https://ridibooks.com/books/1",
+            listOf(LibraryHoldingRange(11, 12L..15L), LibraryHoldingRange(12, 1L..10L)),
+        ),
     )
     private val series = HoldingSource(
         "NAVER_SERIES",
-        LibraryPlatformHolding(2, "https://naver.me/series", "https://series.naver.com/comic/detail.series?productNo=2", listOf(11L..11L)),
+        LibraryPlatformHolding(
+            2,
+            "https://naver.me/series",
+            "https://series.naver.com/comic/detail.series?productNo=2",
+            listOf(LibraryHoldingRange(13, 11L..11L)),
+        ),
     )
     private val volumes = LibraryUnitHoldings(
         id = 10,
@@ -38,6 +48,61 @@ class HoldingRowsTest {
     }
 
     @Test
+    fun adjacentRangesOnOneLinkKeepBothOriginalIdsInTheMergedRow() {
+        val originals = listOf(LibraryHoldingRange(42, 1L..3L), LibraryHoldingRange(19, 4L..8L))
+        val holding = ridi.holding.copy(ranges = originals)
+        val detail = volumes.copy(holdingsByPlatform = mapOf(ridi.platform to listOf(holding)))
+
+        val row = detail.holdingRows(HoldingGrouping.RANGE).single()
+
+        assertEquals(listOf(1L..8L), row.ranges)
+        assertEquals(
+            originals,
+            row.sources
+                .single()
+                .holding.ranges,
+        )
+        assertEquals(8L, detail.ownedCount)
+    }
+
+    @Test
+    fun onlyTheLatestAdditionDividesTheRangeViewDuringThisVisit() {
+        val first = LibraryHoldingRange(42, 1L..3L)
+        val second = LibraryHoldingRange(19, 4L..8L)
+        val third = LibraryHoldingRange(65, 9L..10L)
+        val holding = ridi.holding.copy(ranges = listOf(second, third, first))
+        val detail = volumes.copy(holdingsByPlatform = mapOf(ridi.platform to listOf(holding)))
+
+        fun displayed(recentId: Long?) =
+            detail.holdingRows(HoldingGrouping.RANGE, recentId).map { it.ranges.single() to it.isRecent }.toList()
+
+        assertEquals(listOf(third.numbers to false, second.numbers to true, first.numbers to false), displayed(second.rangeId))
+        assertEquals(listOf(third.numbers to true, 1L..8L to false), displayed(third.rangeId))
+        assertEquals(listOf(1L..10L to false), displayed(null))
+        assertEquals(displayed(null), displayed(100))
+        for (mode in listOf(HoldingGrouping.PLATFORM, HoldingGrouping.INDIVIDUAL)) {
+            assertEquals(detail.holdingRows(mode).toList(), detail.holdingRows(mode, third.rangeId).toList())
+        }
+    }
+
+    @Test
+    fun overlappingPlatformsSplitRecentRowsWithoutLosingLinks() {
+        val recent = LibraryHoldingRange(19, 4L..8L)
+        val ridiLink = ridi.holding.copy(ranges = listOf(LibraryHoldingRange(42, 1L..3L), recent))
+        val seriesLink = series.holding.copy(ranges = listOf(LibraryHoldingRange(53, 6L..9L)))
+        val detail = volumes.copy(holdingsByPlatform = mapOf(ridi.platform to listOf(ridiLink), series.platform to listOf(seriesLink)))
+
+        val rows = detail.holdingRows(HoldingGrouping.RANGE, recent.rangeId).toList()
+
+        assertEquals(listOf(9L..9L, 6L..8L, 4L..5L, 1L..3L), rows.map { it.ranges.single() })
+        assertEquals(listOf(false, true, true, false), rows.map { it.isRecent })
+        assertEquals(
+            listOf(listOf(seriesLink), listOf(ridiLink, seriesLink), listOf(ridiLink), listOf(ridiLink)),
+            rows.map { row -> row.sources.map(HoldingSource::holding) },
+        )
+    }
+
+    @Test
     fun individualRowsShowEveryOwnedNumberOnceInDescendingOrder() {
         val rows = volumes.holdingRows(HoldingGrouping.INDIVIDUAL).toList()
         val numbers = 15L downTo 1L
@@ -48,9 +113,12 @@ class HoldingRowsTest {
 
     @Test
     fun overlappingRowsKeepExactlyTheLinksCoveringEachNumber() {
-        val ridiEpisodes = ridi.copy(holding = ridi.holding.copy(ranges = listOf(1L..5L)))
-        val seriesEpisodes = series.copy(holding = series.holding.copy(ranges = listOf(2L..6L)))
-        val otherRidi = HoldingSource("RIDI", LibraryPlatformHolding(3, "https://ridibooks.com/books/3", null, listOf(4L..7L)))
+        val ridiEpisodes = ridi.copy(holding = ridi.holding.copy(ranges = listOf(LibraryHoldingRange(21, 1L..5L))))
+        val seriesEpisodes = series.copy(holding = series.holding.copy(ranges = listOf(LibraryHoldingRange(22, 2L..6L))))
+        val otherRidi = HoldingSource(
+            "RIDI",
+            LibraryPlatformHolding(3, "https://ridibooks.com/books/3", null, listOf(LibraryHoldingRange(23, 4L..7L))),
+        )
         val episodes = volumes.copy(
             id = 20,
             unit = LibraryHoldingUnit.EPISODE,
@@ -80,7 +148,7 @@ class HoldingRowsTest {
 
     @Test
     fun theSameNumberInTwoEditionsUsesOnlyTheSelectedEditionsSource() {
-        val seriesEpisode = series.copy(holding = series.holding.copy(ranges = listOf(1L..1L)))
+        val seriesEpisode = series.copy(holding = series.holding.copy(ranges = listOf(LibraryHoldingRange(31, 1L..1L))))
         val episodes = volumes.copy(
             id = 20,
             unit = LibraryHoldingUnit.EPISODE,

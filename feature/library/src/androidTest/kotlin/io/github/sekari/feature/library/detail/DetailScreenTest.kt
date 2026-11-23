@@ -38,6 +38,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sekari.data.model.Platform
 import io.github.sekari.domain.model.HoldingGrouping
 import io.github.sekari.domain.model.LibraryCardSummary
+import io.github.sekari.domain.model.LibraryHoldingRange
 import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.domain.model.LibraryPlatformHolding
 import io.github.sekari.domain.model.LibraryUnitHoldings
@@ -83,7 +84,7 @@ class DetailScreenTest {
                     id = 8,
                     unit = LibraryHoldingUnit.EPISODE,
                     holdingsByPlatform = mapOf(
-                        "RIDI" to listOf(LibraryPlatformHolding(3, episodeUrl, null, listOf(1L..30L))),
+                        "RIDI" to listOf(LibraryPlatformHolding(3, episodeUrl, null, listOf(LibraryHoldingRange(13, 1L..30L)))),
                     ),
                 ),
                 LibraryUnitHoldings(
@@ -91,9 +92,9 @@ class DetailScreenTest {
                     unit = LibraryHoldingUnit.VOLUME,
                     holdingsByPlatform = mapOf(
                         "RIDI" to listOf(
-                            LibraryPlatformHolding(1, volumeUrl, "https://ridibooks.com/books/1", listOf(1L..10L)),
+                            LibraryPlatformHolding(1, volumeUrl, "https://ridibooks.com/books/1", listOf(LibraryHoldingRange(11, 1L..10L))),
                         ),
-                        "NAVER_SERIES" to listOf(LibraryPlatformHolding(2, null, null, listOf(1L..3L))),
+                        "NAVER_SERIES" to listOf(LibraryPlatformHolding(2, null, null, listOf(LibraryHoldingRange(12, 1L..3L)))),
                     ),
                 ),
             ),
@@ -164,16 +165,23 @@ class DetailScreenTest {
             LibraryHoldingUnit.VOLUME,
             mapOf(
                 "RIDI" to listOf(
-                    LibraryPlatformHolding(1, lowerVolumes, null, listOf(1L..10L)),
-                    LibraryPlatformHolding(2, upperVolumes, null, listOf(12L..15L)),
+                    LibraryPlatformHolding(1, lowerVolumes, null, listOf(LibraryHoldingRange(11, 1L..10L))),
+                    LibraryPlatformHolding(2, upperVolumes, null, listOf(LibraryHoldingRange(12, 12L..15L))),
                 ),
-                "NAVER_SERIES" to listOf(LibraryPlatformHolding(3, sharedVolumes, null, listOf(2L..3L, 11L..11L))),
+                "NAVER_SERIES" to listOf(
+                    LibraryPlatformHolding(
+                        3,
+                        sharedVolumes,
+                        null,
+                        listOf(LibraryHoldingRange(13, 2L..3L), LibraryHoldingRange(14, 11L..11L)),
+                    ),
+                ),
             ),
         )
         val episode = LibraryUnitHoldings(
             2,
             LibraryHoldingUnit.EPISODE,
-            mapOf("KAKAO_PAGE" to listOf(LibraryPlatformHolding(4, episodes, null, listOf(1L..2L)))),
+            mapOf("KAKAO_PAGE" to listOf(LibraryPlatformHolding(4, episodes, null, listOf(LibraryHoldingRange(15, 1L..2L))))),
         )
         val detail = LibraryWorkDetail(LibraryCardSummary(1, "같은 작품", "COMIC"), null, listOf(volume, episode))
         val opened = mutableListOf<Pair<String, String>>()
@@ -240,7 +248,12 @@ class DetailScreenTest {
 
     @Test
     fun keepsSectionSpacingAboveCloselySpacedHoldingRows() {
-        val holding = LibraryPlatformHolding(1, "https://ridibooks.com/books/7", null, listOf(1L..1L, 3L..3L))
+        val holding = LibraryPlatformHolding(
+            1,
+            "https://ridibooks.com/books/7",
+            null,
+            listOf(LibraryHoldingRange(11, 1L..1L), LibraryHoldingRange(12, 3L..3L)),
+        )
         val volume = LibraryUnitHoldings(1, LibraryHoldingUnit.VOLUME, mapOf("RIDI" to listOf(holding)))
         val detail = LibraryWorkDetail(LibraryCardSummary(1, "작품", "COMIC"), null, listOf(volume))
         compose.setContent {
@@ -269,7 +282,7 @@ class DetailScreenTest {
         val author = "한여름 글"
         val holdings = List(64) { index ->
             val number = index.toLong() * 2 + 1
-            LibraryPlatformHolding(number, null, null, listOf(number..number))
+            LibraryPlatformHolding(number, null, null, listOf(LibraryHoldingRange(number, number..number)))
         }
         val volume = LibraryUnitHoldings(
             id = 1,
@@ -352,12 +365,12 @@ class DetailScreenTest {
         val episodes = LibraryUnitHoldings(
             1,
             LibraryHoldingUnit.EPISODE,
-            mapOf("RIDI" to listOf(LibraryPlatformHolding(1, url, null, listOf(1L..150L)))),
+            mapOf("RIDI" to listOf(LibraryPlatformHolding(1, url, null, listOf(LibraryHoldingRange(11, 1L..150L))))),
         )
         val volume = LibraryUnitHoldings(
             2,
             LibraryHoldingUnit.VOLUME,
-            mapOf("RIDI" to listOf(LibraryPlatformHolding(2, null, null, listOf(1L..1L)))),
+            mapOf("RIDI" to listOf(LibraryPlatformHolding(2, null, null, listOf(LibraryHoldingRange(12, 1L..1L))))),
         )
         val detail = LibraryWorkDetail(LibraryCardSummary(1, "긴 연재", "COMIC"), null, listOf(volume, episodes))
         var openedUrl: String? = null
@@ -447,8 +460,8 @@ class DetailScreenTest {
             unit = LibraryHoldingUnit.VOLUME,
             holdingsByPlatform = mapOf(
                 "RIDI" to listOf(
-                    LibraryPlatformHolding(1, null, "https://ridibooks.com/books/1", listOf(1L..3L)),
-                    LibraryPlatformHolding(2, linkedUrl, null, listOf(7L..7L)),
+                    LibraryPlatformHolding(1, null, "https://ridibooks.com/books/1", listOf(LibraryHoldingRange(11, 1L..3L))),
+                    LibraryPlatformHolding(2, linkedUrl, null, listOf(LibraryHoldingRange(12, 7L..7L))),
                 ),
             ),
         )
@@ -484,8 +497,8 @@ class DetailScreenTest {
             unit = LibraryHoldingUnit.EPISODE,
             holdingsByPlatform = mapOf(
                 "RIDI" to listOf(
-                    LibraryPlatformHolding(11, "https://ridibooks.com/books/11", null, listOf(1L..3L)),
-                    LibraryPlatformHolding(12, null, null, listOf(5L..5L)),
+                    LibraryPlatformHolding(11, "https://ridibooks.com/books/11", null, listOf(LibraryHoldingRange(21, 1L..3L))),
+                    LibraryPlatformHolding(12, null, null, listOf(LibraryHoldingRange(22, 5L..5L))),
                 ),
             ),
         )
@@ -549,8 +562,8 @@ class DetailScreenTest {
             unit = LibraryHoldingUnit.VOLUME,
             holdingsByPlatform = mapOf(
                 "RIDI" to listOf(
-                    LibraryPlatformHolding(10, share, first, listOf(1L..3L)),
-                    LibraryPlatformHolding(20, share, second, listOf(1L..3L)),
+                    LibraryPlatformHolding(10, share, first, listOf(LibraryHoldingRange(11, 1L..3L))),
+                    LibraryPlatformHolding(20, share, second, listOf(LibraryHoldingRange(12, 1L..3L))),
                 ),
             ),
         )

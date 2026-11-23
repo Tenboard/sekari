@@ -13,7 +13,7 @@ data class LibraryUnitHoldings(
 ) {
     val ownedCount: Long = holdingsByPlatform.values
         .flatten()
-        .flatMap(LibraryPlatformHolding::ranges)
+        .flatMap(LibraryPlatformHolding::numberRanges)
         .countDistinctOwnedNumbers()
 }
 
@@ -28,8 +28,42 @@ data class LibraryPlatformHolding(
     val linkId: Long,
     val originalUrl: String?,
     val finalUrl: String?,
-    val ranges: List<LongRange>,
+    val ranges: List<LibraryHoldingRange>,
+) {
+    val numberRanges: List<LongRange> get() = ranges.map(LibraryHoldingRange::numbers)
+}
+
+data class LibraryHoldingRange(
+    val rangeId: Long,
+    val numbers: LongRange,
 )
+
+data class EditableHoldingRange(
+    val numbers: LongRange,
+    val originals: List<LibraryHoldingRange>,
+)
+
+fun LibraryPlatformHolding.editableRanges(recentRangeId: Long?): List<EditableHoldingRange> {
+    val sorted = ranges.sortedBy { it.numbers.first }
+    val groups = mutableListOf<EditableHoldingRange>()
+    var start = 0
+    while (start < sorted.size) {
+        val first = sorted[start]
+        var lastNumber = first.numbers.last
+        var next = start + 1
+        if (first.rangeId != recentRangeId) {
+            while (next < sorted.size) {
+                val candidate = sorted[next]
+                if (candidate.rangeId == recentRangeId || candidate.numbers.first - 1 > lastNumber) break
+                lastNumber = maxOf(lastNumber, candidate.numbers.last)
+                next++
+            }
+        }
+        groups.add(EditableHoldingRange(first.numbers.first..lastNumber, sorted.subList(start, next)))
+        start = next
+    }
+    return groups
+}
 
 fun List<LongRange>.countDistinctOwnedNumbers(): Long {
     var count = 0L

@@ -564,14 +564,14 @@ class RegistrationMetadataIntegrationTest {
                     edition.holdingsByPlatform
                         .getValue(Platform.NAVER_SERIES.name)
                         .single()
-                        .ranges,
+                        .numberRanges,
                 )
                 assertEquals(
                     listOf(1L..3L),
                     edition.holdingsByPlatform
                         .getValue(Platform.RIDI.name)
                         .single()
-                        .ranges,
+                        .numberRanges,
                 )
                 val otherEdition = requireNotNull(observeDetail(second).first()).unitHoldings.single()
                 assertEquals(LibraryHoldingUnit.EPISODE, otherEdition.unit)
@@ -580,7 +580,7 @@ class RegistrationMetadataIntegrationTest {
                     otherEdition.holdingsByPlatform
                         .getValue(Platform.NAVER_SERIES.name)
                         .single()
-                        .ranges,
+                        .numberRanges,
                 )
                 assertEquals(3, repository.works.first().size)
             }

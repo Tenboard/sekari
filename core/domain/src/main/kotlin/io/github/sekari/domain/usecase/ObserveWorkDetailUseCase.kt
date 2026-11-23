@@ -6,6 +6,7 @@ import io.github.sekari.data.HoldingRange
 import io.github.sekari.data.PlatformLinkWithRanges
 import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.data.repository.LibraryRepository
+import io.github.sekari.domain.model.LibraryHoldingRange
 import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.domain.model.LibraryPlatformHolding
 import io.github.sekari.domain.model.LibraryUnitHoldings
@@ -46,5 +47,7 @@ private fun PlatformLinkWithRanges.toHolding() =
         linkId = id,
         originalUrl = url,
         finalUrl = finalUrl,
-        ranges = ranges.sortedBy(HoldingRange::startNumber).map { it.startNumber..it.endNumber },
+        ranges = ranges.sortedBy(HoldingRange::startNumber).map { range ->
+            LibraryHoldingRange(rangeId = range.id, numbers = range.startNumber..range.endNumber)
+        },
     )

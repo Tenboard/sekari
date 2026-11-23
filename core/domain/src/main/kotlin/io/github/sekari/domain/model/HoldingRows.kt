@@ -11,15 +11,19 @@ data class HoldingSource(
 data class HoldingRow(
     val ranges: List<LongRange>,
     val sources: List<HoldingSource>,
+    val isRecent: Boolean = false,
 )
 
-fun LibraryUnitHoldings.holdingRows(grouping: HoldingGrouping): Sequence<HoldingRow> {
+fun LibraryUnitHoldings.holdingRows(
+    grouping: HoldingGrouping,
+    recentRangeId: Long? = null,
+): Sequence<HoldingRow> {
     val numbered = when (grouping) {
         HoldingGrouping.PLATFORM -> platformRows(numbered = true)
 
-        HoldingGrouping.RANGE -> rangeRows()
+        HoldingGrouping.RANGE -> rangeRows(recentRangeId)
 
-        HoldingGrouping.INDIVIDUAL -> rangeRows().flatMap { row ->
+        HoldingGrouping.INDIVIDUAL -> rangeRows(null).flatMap { row ->
             row.ranges.single().reversed().asSequence().map { number ->
                 row.copy(ranges = listOf(number..number))
             }
@@ -35,7 +39,7 @@ private fun LibraryUnitHoldings.platformRows(numbered: Boolean): Sequence<Holdin
             if (matching.isNotEmpty()) {
                 yield(
                     HoldingRow(
-                        ranges = matching.flatMap { it.ranges }.sortedBy { it.first },
+                        ranges = matching.flatMap(LibraryPlatformHolding::numberRanges).sortedBy { it.first },
                         sources = matching.map { HoldingSource(platform, it) },
                     ),
                 )
@@ -48,18 +52,27 @@ private class HoldingBoundary {
     val leaving = mutableListOf<HoldingSource>()
 }
 
-private fun LibraryUnitHoldings.rangeRows(): Sequence<HoldingRow> =
+private fun LibraryUnitHoldings.rangeRows(recentRangeId: Long?): Sequence<HoldingRow> =
     sequence {
         val boundaries = sortedMapOf<Long, HoldingBoundary>(reverseOrder())
+        var recentNumbers: LongRange? = null
         for ((platform, holdings) in holdingsByPlatform) {
             for (holding in holdings) {
                 val source = HoldingSource(platform, holding)
-                for (range in holding.ranges.mergedRanges()) {
+                if (recentRangeId != null && recentNumbers == null) {
+                    recentNumbers = holding.ranges.find { it.rangeId == recentRangeId }?.numbers
+                }
+                for (group in holding.editableRanges(null)) {
+                    val range = group.numbers
                     // Descending boundaries avoid incrementing a range ending at Long.MAX_VALUE.
                     boundaries.getOrPut(range.last, ::HoldingBoundary).entering.add(source)
                     boundaries.getOrPut(range.first - 1, ::HoldingBoundary).leaving.add(source)
                 }
             }
+        }
+        recentNumbers?.let { recent ->
+            boundaries.getOrPut(recent.last, ::HoldingBoundary)
+            boundaries.getOrPut(recent.first - 1, ::HoldingBoundary)
         }
 
         val active = sortedMapOf<Long, HoldingSource>()
@@ -67,20 +80,8 @@ private fun LibraryUnitHoldings.rangeRows(): Sequence<HoldingRow> =
             for (source in upper.value.leaving) active.remove(source.holding.linkId)
             for (source in upper.value.entering) active[source.holding.linkId] = source
             if (active.isNotEmpty()) {
-                yield(HoldingRow(listOf((below.key + 1)..upper.key), active.values.toList()))
+                val numbers = (below.key + 1)..upper.key
+                yield(HoldingRow(listOf(numbers), active.values.toList(), isRecent = recentNumbers?.contains(upper.key) == true))
             }
         }
     }
-
-private fun List<LongRange>.mergedRanges(): List<LongRange> {
-    val merged = mutableListOf<LongRange>()
-    for (range in sortedBy { it.first }) {
-        val previous = merged.lastOrNull()
-        if (previous == null || previous.last < range.first - 1) {
-            merged.add(range)
-        } else if (previous.last < range.last) {
-            merged[merged.lastIndex] = previous.first..range.last
-        }
-    }
-    return merged
-}

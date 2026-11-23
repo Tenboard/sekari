@@ -10,13 +10,19 @@ class LibraryWorkDetailTest {
         holdingsByPlatform = emptyMap(),
     )
 
-    private fun holding(vararg ranges: LongRange) = LibraryPlatformHolding(1, null, null, ranges.toList())
+    private fun holding(
+        linkId: Long,
+        vararg ranges: LibraryHoldingRange,
+    ) = LibraryPlatformHolding(linkId, null, null, ranges.toList())
 
     @Test
     fun countsOnlyOwnedNumbersAcrossAllPlatformsAndLinks() {
         val holdings = mapOf(
-            "RIDI" to listOf(holding(12L..12L, 1L..6L), holding(5L..8L)),
-            "NAVER_SERIES" to listOf(holding(1L..3L, 8L..9L)),
+            "RIDI" to listOf(
+                holding(1, LibraryHoldingRange(11, 12L..12L), LibraryHoldingRange(12, 1L..6L)),
+                holding(2, LibraryHoldingRange(13, 5L..8L)),
+            ),
+            "NAVER_SERIES" to listOf(holding(3, LibraryHoldingRange(14, 1L..3L), LibraryHoldingRange(15, 8L..9L))),
         )
 
         assertEquals(10L, edition.copy(holdingsByPlatform = holdings).ownedCount)
@@ -25,13 +31,35 @@ class LibraryWorkDetailTest {
     @Test
     fun noRecordedRangesContributeNothing() {
         assertEquals(0L, edition.ownedCount)
-        assertEquals(0L, edition.copy(holdingsByPlatform = mapOf("RIDI" to listOf(holding()))).ownedCount)
+        assertEquals(0L, edition.copy(holdingsByPlatform = mapOf("RIDI" to listOf(holding(1)))).ownedCount)
     }
 
     @Test
     fun countsThroughTheLargestSupportedNumber() {
-        val holdings = mapOf("RIDI" to listOf(holding(Long.MAX_VALUE..Long.MAX_VALUE, 1L..Long.MAX_VALUE)))
+        val last = Long.MAX_VALUE
+        val holdings = mapOf(
+            "RIDI" to listOf(holding(1, LibraryHoldingRange(11, last..last), LibraryHoldingRange(12, 1L..last))),
+        )
 
         assertEquals(Long.MAX_VALUE, edition.copy(holdingsByPlatform = holdings).ownedCount)
+    }
+
+    @Test
+    fun editableRangesKeepOriginalsForEachContinuousRunExceptTheLatestAddition() {
+        val first = LibraryHoldingRange(42, 1L..3L)
+        val second = LibraryHoldingRange(19, 4L..8L)
+        val third = LibraryHoldingRange(65, 9L..10L)
+        val last = LibraryHoldingRange(17, Long.MAX_VALUE..Long.MAX_VALUE)
+        val link = holding(1, last, second, third, first)
+        val separate = EditableHoldingRange(last.numbers, listOf(last))
+
+        assertEquals(
+            listOf(EditableHoldingRange(1L..8L, listOf(first, second)), EditableHoldingRange(third.numbers, listOf(third)), separate),
+            link.editableRanges(third.rangeId),
+        )
+        assertEquals(
+            listOf(EditableHoldingRange(1L..10L, listOf(first, second, third)), separate),
+            link.editableRanges(null),
+        )
     }
 }

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -240,6 +241,24 @@ class WorkInfoEditSheetTest {
             assertEquals(1, submissions)
             assertEquals(1, consumedSaves)
         }
+    }
+
+    @Test
+    fun coverLabelAlignsWithBothPickerButtonTexts() {
+        showDetail { _, _, _, _ -> }
+        openEditSheet()
+        val label = compose.onNodeWithText("대표 표지")
+
+        fun assertAligned(buttonText: String) {
+            val text = compose.onNodeWithText(buttonText, useUnmergedTree = true)
+            assertEquals(label.getUnclippedBoundsInRoot().left, text.getUnclippedBoundsInRoot().left)
+        }
+
+        assertAligned("표지 선택")
+        compose.runOnIdle {
+            detail.value = detail.value.copy(summary = detail.value.summary.copy(coverFileName = "cover.jpg"))
+        }
+        assertAligned("표지 바꾸기")
     }
 
     @Test

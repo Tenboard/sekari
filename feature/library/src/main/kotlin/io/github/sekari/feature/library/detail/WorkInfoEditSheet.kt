@@ -33,7 +33,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,8 +48,6 @@ import io.github.sekari.feature.library.workTitleError
 import io.github.sekari.feature.library.workTitleLengthError
 import io.github.sekari.ui.component.BookCover
 import io.github.sekari.ui.component.CoverUriImage
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -58,9 +55,11 @@ import java.io.File
 internal fun WorkInfoEditSheet(
     detail: LibraryWorkDetail,
     savedCoverFile: (String) -> File?,
-    onSave: suspend (title: String, authorDisplay: String?, kind: String, replacementCover: Uri?) -> Result<Unit>,
+    saving: Boolean,
+    saveError: String?,
+    onSave: (title: String, authorDisplay: String?, kind: String, replacementCover: Uri?) -> Unit,
+    onClearSaveError: () -> Unit,
     onDismiss: () -> Unit,
-    onSaved: () -> Unit,
 ) = key(detail.summary.workId) {
     val originalTitle = rememberSaveable { detail.summary.title }
     val originalAuthor = rememberSaveable { detail.authorDisplay.orEmpty() }
@@ -72,8 +71,6 @@ internal fun WorkInfoEditSheet(
     var selectionAttempt by remember { mutableIntStateOf(0) }
     var coverDecoded by remember(replacementCover, selectionAttempt) { mutableStateOf<Boolean?>(null) }
     var pickerError by remember { mutableStateOf<String?>(null) }
-    var saving by remember { mutableStateOf(false) }
-    var saveError by remember(title, author, kind, replacementCover, selectionAttempt) { mutableStateOf<String?>(null) }
     val titleError = workTitleError(title)
     val authorError = workAuthorError(author)
     var rejectedTitleMessage by remember { mutableStateOf<String?>(null) }
@@ -85,13 +82,13 @@ internal fun WorkInfoEditSheet(
         authorDisplay != originalAuthor.takeIf(String::isNotBlank) ||
         kind != originalKind || replacementCover != null
     val canSave = changed && titleError == null && authorError == null && (replacementCover == null || coverDecoded == true)
-    val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && !saving) {
             if (uri.scheme == "content") {
                 pickerError = null
                 selectionAttempt++
                 replacementCover = uri
+                onClearSaveError()
             } else {
                 pickerError = "이미지를 열 수 없어요. 다른 이미지를 선택해 주세요."
             }
@@ -127,7 +124,10 @@ internal fun WorkInfoEditSheet(
                 onValueChange = { next ->
                     if (next != title) {
                         rejectedTitleMessage = workTitleLengthError(next)
-                        if (rejectedTitleMessage == null) title = next
+                        if (rejectedTitleMessage == null) {
+                            title = next
+                            onClearSaveError()
+                        }
                     }
                 },
                 modifier = Modifier
@@ -144,7 +144,10 @@ internal fun WorkInfoEditSheet(
                 onValueChange = { next ->
                     if (next != author) {
                         rejectedAuthorMessage = workAuthorError(next)
-                        if (rejectedAuthorMessage == null) author = next
+                        if (rejectedAuthorMessage == null) {
+                            author = next
+                            onClearSaveError()
+                        }
                     }
                 },
                 modifier = Modifier
@@ -165,7 +168,12 @@ internal fun WorkInfoEditSheet(
                     RegistrationKind.entries.forEach { choice ->
                         FilterChip(
                             selected = kind == choice.name,
-                            onClick = { kind = choice.name },
+                            onClick = {
+                                if (kind != choice.name) {
+                                    kind = choice.name
+                                    onClearSaveError()
+                                }
+                            },
                             label = { Text(text = choice.label) },
                             modifier = Modifier.testTag("editWorkKind-${choice.name}"),
                             enabled = !saving,
@@ -229,6 +237,7 @@ internal fun WorkInfoEditSheet(
                                 onClick = {
                                     replacementCover = null
                                     pickerError = null
+                                    onClearSaveError()
                                 },
                                 enabled = !saving,
                                 modifier = Modifier.testTag("editWorkResetCover"),
@@ -259,25 +268,7 @@ internal fun WorkInfoEditSheet(
                     enabled = !saving,
                 ) { Text(text = "취소") }
                 Button(
-                    onClick = {
-                        if (canSave && !saving) {
-                            saving = true
-                            saveError = null
-                            scope.launch {
-                                try {
-                                    onSave(title, authorDisplay, kind, replacementCover).getOrThrow()
-                                } catch (error: CancellationException) {
-                                    throw error
-                                } catch (error: Exception) {
-                                    saveError = error.message ?: "작품 정보를 저장하지 못했어요. 다시 시도해 주세요."
-                                    return@launch
-                                } finally {
-                                    saving = false
-                                }
-                                onSaved()
-                            }
-                        }
-                    },
+                    onClick = { onSave(title, authorDisplay, kind, replacementCover) },
                     enabled = canSave && !saving,
                 ) { Text(text = "저장") }
             }

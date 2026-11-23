@@ -5,6 +5,7 @@ import android.app.Instrumentation
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -27,7 +28,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.runner.intent.IntentStubberRegistry
 import io.github.sekari.domain.model.LibraryCardSummary
 import io.github.sekari.domain.model.LibraryWorkDetail
-import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -46,18 +46,31 @@ class WorkInfoEditSheetTest {
         ),
     )
 
-    private fun showDetail(onSave: suspend (String, String?, String, Uri?) -> Result<Unit>) {
-        compose.setContent {
-            DetailScreen(
-                state = DetailState.Ready(detail.value),
-                savedCoverFile = { null },
-                onClose = {},
-                onUpdateWorkInfo = onSave,
-                onAddRange = { _, _, _ -> error("Unexpected range save") },
-                onAddPlatform = { _, _, _, _ -> error("Unexpected platform save") },
-                onOpenLink = { _, _ -> error("Unexpected link open") },
-            )
-        }
+    private val saveState = mutableStateOf<DetailSaveState>(DetailSaveState.Idle)
+    private var consumedSaves = 0
+
+    @Composable
+    private fun TestDetail(onSave: (String, String?, String, Uri?) -> Unit) {
+        DetailScreen(
+            state = DetailState.Ready(detail.value),
+            savedCoverFile = { null },
+            onClose = {},
+            saveState = saveState.value,
+            onClearSaveResult = { result ->
+                if (result == saveState.value) {
+                    if (result is DetailSaveState.Saved) consumedSaves++
+                    saveState.value = DetailSaveState.Idle
+                }
+            },
+            onUpdateWorkInfo = onSave,
+            onAddRange = { _, _, _ -> error("Unexpected range save") },
+            onAddPlatform = { _, _, _, _ -> error("Unexpected platform save") },
+            onOpenLink = { _, _ -> error("Unexpected link open") },
+        )
+    }
+
+    private fun showDetail(onSave: (String, String?, String, Uri?) -> Unit) {
+        compose.setContent { TestDetail(onSave = onSave) }
     }
 
     private fun openEditSheet() {
@@ -72,9 +85,11 @@ class WorkInfoEditSheetTest {
             WorkInfoEditSheet(
                 detail = detail.value,
                 savedCoverFile = { null },
+                saving = false,
+                saveError = null,
+                onClearSaveError = {},
                 onSave = { _, _, _, _ -> error("Unexpected work update") },
                 onDismiss = {},
-                onSaved = {},
             )
         }
         val title = compose.onNodeWithTag("editWorkTitle")
@@ -148,19 +163,18 @@ class WorkInfoEditSheetTest {
 
     @Test
     fun locksDuringSaveAndRetriesFailedUpdateWithTheSameDraft() {
-        val firstSave = CompletableDeferred<Result<Unit>>()
         val submitted = mutableListOf<Triple<String, String?, String>>()
         showDetail { title, author, kind, cover ->
             assertEquals(null, cover)
             submitted += Triple(title, author, kind)
             if (submitted.size == 1) {
-                firstSave.await()
+                saveState.value = DetailSaveState.Saving(DetailEdit.WORK_INFO)
             } else {
                 detail.value = detail.value.copy(
                     summary = detail.value.summary.copy(title = title, kind = kind),
                     authorDisplay = author,
                 )
-                Result.success(Unit)
+                saveState.value = DetailSaveState.Saved(DetailEdit.WORK_INFO)
             }
         }
         openEditSheet()
@@ -182,7 +196,7 @@ class WorkInfoEditSheetTest {
         val expectedUpdate = Triple("새 제목", "새 작가", "COMIC")
         compose.runOnIdle {
             assertEquals(listOf(expectedUpdate), submitted)
-            firstSave.complete(Result.failure(IllegalStateException("테스트 저장 오류")))
+            saveState.value = DetailSaveState.Failed(DetailEdit.WORK_INFO, "테스트 저장 오류")
         }
 
         compose.onNodeWithText("테스트 저장 오류").performScrollTo().assertIsDisplayed()
@@ -196,11 +210,44 @@ class WorkInfoEditSheetTest {
     }
 
     @Test
+    fun restoredSheetLocksPendingSaveAndConsumesItsSuccessOnce() {
+        val restoration = StateRestorationTester(compose)
+        var submissions = 0
+        restoration.setContent {
+            TestDetail { title, _, _, _ ->
+                submissions++
+                saveState.value = DetailSaveState.Saving(DetailEdit.WORK_INFO)
+                detail.value = detail.value.copy(summary = detail.value.summary.copy(title = title))
+            }
+        }
+        openEditSheet()
+        val title = compose.onNodeWithTag("editWorkTitle")
+        title.performTextReplacement("수정한 제목")
+        val save = compose.onNodeWithText("저장")
+        save.performScrollTo().performClick()
+
+        restoration.emulateSavedInstanceStateRestore()
+        title.assertTextContains("수정한 제목")
+        save.performScrollTo().assertIsNotEnabled().performTouchInput { click() }
+        compose.runOnIdle {
+            assertEquals(1, submissions)
+            saveState.value = DetailSaveState.Saved(DetailEdit.WORK_INFO)
+        }
+        title.assertDoesNotExist()
+        restoration.emulateSavedInstanceStateRestore()
+        title.assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(1, submissions)
+            assertEquals(1, consumedSaves)
+        }
+    }
+
+    @Test
     fun unreadableCoverCanBeResetWithoutDiscardingTextEdits() {
         val submitted = mutableListOf<Pair<String, Uri?>>()
         showDetail { title, _, _, cover ->
             submitted += title to cover
-            Result.success(Unit)
+            saveState.value = DetailSaveState.Saved(DetailEdit.WORK_INFO)
         }
         openEditSheet()
         compose.onNodeWithTag("editWorkTitle").performTextReplacement("수정한 제목")

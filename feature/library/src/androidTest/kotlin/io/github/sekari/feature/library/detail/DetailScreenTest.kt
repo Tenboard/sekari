@@ -22,6 +22,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -58,10 +59,10 @@ class DetailScreenTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val unexpectedSeriesLookup: suspend (String) -> String? = { error("Unexpected Series content lookup") }
-    private val unexpectedWorkUpdate: suspend (String, String?, String, Uri?) -> Result<Unit> =
+    private val unexpectedWorkUpdate: (String, String?, String, Uri?) -> Unit =
         { _, _, _, _ -> error("Unexpected work update") }
-    private val unexpectedRangeSave: suspend (Long, Long, LongRange) -> String? = { _, _, _ -> error("Unexpected range save") }
-    private val unexpectedPlatformSave: suspend (LibraryHoldingUnit?, Platform, String, LongRange?) -> Result<Unit> =
+    private val unexpectedRangeSave: (Long, Long, LongRange) -> Unit = { _, _, _ -> error("Unexpected range save") }
+    private val unexpectedPlatformSave: (LibraryHoldingUnit?, Platform, String, LongRange?) -> Unit =
         { _, _, _, _ -> error("Unexpected platform save") }
 
     private fun detailText(text: String): SemanticsNodeInteraction {
@@ -181,10 +182,7 @@ class DetailScreenTest {
             DetailScreen(
                 state = DetailState.Ready(detail),
                 grouping = grouping,
-                onGroupingChange = {
-                    grouping = it
-                    true
-                },
+                onGroupingChange = { grouping = it },
                 savedCoverFile = { null },
                 onClose = {},
                 onUpdateWorkInfo = unexpectedWorkUpdate,
@@ -480,7 +478,7 @@ class DetailScreenTest {
     }
 
     @Test
-    fun addsEpisodesToTheSelectedHoldingEvenWhenItHasNoUrl() {
+    fun restoresPendingEpisodeRangeAndClosesItAfterTheSelectedHoldingIsSaved() {
         val edition = LibraryUnitHoldings(
             id = 10,
             unit = LibraryHoldingUnit.EPISODE,
@@ -494,16 +492,20 @@ class DetailScreenTest {
         val volume = LibraryUnitHoldings(9, LibraryHoldingUnit.VOLUME, emptyMap())
         val detail = LibraryWorkDetail(LibraryCardSummary(1, "작품", "COMIC"), null, listOf(volume, edition))
         val saves = mutableListOf<Triple<Long, Long, LongRange>>()
-        compose.setContent {
+        var saveState by mutableStateOf<DetailSaveState>(DetailSaveState.Idle)
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
             DetailScreen(
                 state = DetailState.Ready(detail),
+                saveState = saveState,
+                onClearSaveResult = { saveState = DetailSaveState.Idle },
                 savedCoverFile = { null },
                 onClose = {},
                 onUpdateWorkInfo = unexpectedWorkUpdate,
                 onAddPlatform = unexpectedPlatformSave,
                 onAddRange = { editionId, linkId, range ->
                     saves.add(Triple(editionId, linkId, range))
-                    null
+                    saveState = DetailSaveState.Saving(DetailEdit.RANGE)
                 },
                 onOpenLink = { _, _ -> error("Unexpected link open") },
             )
@@ -528,6 +530,11 @@ class DetailScreenTest {
             .performClick()
             .assertIsSelected()
         compose.onNodeWithText("추가").performClick()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("저장 중").assertIsNotEnabled()
+        compose.onNodeWithTag("detailRangeStart").assertIsNotEnabled()
+        compose.onNodeWithTag("detailHolding-12").assertIsSelected()
+        compose.runOnIdle { saveState = DetailSaveState.Saved(DetailEdit.RANGE) }
         compose.onNodeWithText("보유 범위 추가").assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf(Triple(10L, 12L, 6L..6L)), saves) }
     }
@@ -552,10 +559,10 @@ class DetailScreenTest {
             AddHoldingRangeDialog(
                 edition = unit,
                 unitLabel = "권",
-                onSave = { linkId, _ ->
-                    savedLinkId = linkId
-                    null
-                },
+                saving = false,
+                saveError = null,
+                onSave = { linkId, _ -> savedLinkId = linkId },
+                onClearSaveError = {},
                 onDismiss = {},
             )
         }
@@ -574,8 +581,11 @@ class DetailScreenTest {
         val detail = LibraryWorkDetail(LibraryCardSummary(1, "작품", "COMIC"), null, emptyList())
         var savedUnit: LibraryHoldingUnit? = null
         compose.setContent {
+            var saveState by remember { mutableStateOf<DetailSaveState>(DetailSaveState.Idle) }
             DetailScreen(
                 state = DetailState.Ready(detail),
+                saveState = saveState,
+                onClearSaveResult = { saveState = DetailSaveState.Idle },
                 savedCoverFile = { null },
                 onClose = {},
                 onUpdateWorkInfo = unexpectedWorkUpdate,
@@ -584,7 +594,7 @@ class DetailScreenTest {
                     assertEquals("", input)
                     assertEquals(1L..3L, range)
                     savedUnit = unit
-                    Result.success(Unit)
+                    saveState = DetailSaveState.Saved(DetailEdit.PLATFORM)
                 },
                 onAddRange = unexpectedRangeSave,
                 onOpenLink = { _, _ -> error("Unexpected link open") },
@@ -612,8 +622,11 @@ class DetailScreenTest {
         val shortUrl = "https://naver.me/5FERtD2Z"
         var savedPlatform: Platform? = null
         compose.setContent {
+            var saveState by remember { mutableStateOf<DetailSaveState>(DetailSaveState.Idle) }
             DetailScreen(
                 state = DetailState.Ready(detail),
+                saveState = saveState,
+                onClearSaveResult = { saveState = DetailSaveState.Idle },
                 savedCoverFile = { null },
                 onClose = {},
                 onUpdateWorkInfo = unexpectedWorkUpdate,
@@ -622,7 +635,7 @@ class DetailScreenTest {
                     assertEquals(shortUrl, input)
                     assertNull(range)
                     savedPlatform = platform
-                    Result.success(Unit)
+                    saveState = DetailSaveState.Saved(DetailEdit.PLATFORM)
                 },
                 onAddRange = unexpectedRangeSave,
                 onOpenLink = { _, _ -> error("Unexpected link open") },
@@ -679,7 +692,6 @@ class DetailScreenTest {
                     assertEquals(url, input)
                     assertEquals(1L..3L, range)
                     savedUnit = unit
-                    Result.success(Unit)
                 },
                 onAddRange = unexpectedRangeSave,
                 onOpenLink = { _, _ -> error("Unexpected link open") },

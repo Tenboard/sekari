@@ -17,10 +17,14 @@ import io.github.sekari.domain.usecase.ObserveWorkDetailUseCase
 import io.github.sekari.feature.library.registration.TestCoverRepository
 import io.github.sekari.settings.HoldingGroupingSettingsRepository
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -58,6 +62,8 @@ class DetailCoverSaveTest {
     private val replacementBytes = byteArrayOf(4, 5, 6)
     private val selectedUri = Uri.parse("content://fixture/selected-cover")
     private var workId = 0L
+    private var coverCopies = 0
+    private var roomUpdates = 0
     private lateinit var model: DetailViewModel
 
     @Before
@@ -81,8 +87,9 @@ class DetailCoverSaveTest {
         runBlocking {
             preview.writeBytes(byteArrayOf())
             createModel { error("복사 실패 후 저장이 호출됐습니다.") }
-            val result = save()
-            assertTrue(result.exceptionOrNull() is IllegalArgumentException)
+            save()
+            val failure = withTimeout(10_000) { model.saveState.filterIsInstance<DetailSaveState.Failed>().first() }
+            assertEquals(DetailSaveState.Failed(DetailEdit.WORK_INFO, "표지 파일이 비어 있습니다."), failure)
             assertOriginalPreserved()
         }
 
@@ -95,13 +102,14 @@ class DetailCoverSaveTest {
                 assertTrue(original.isFile)
                 throw SQLiteException("테스트 DB 쓰기 실패")
             }
-            val result = save()
-            assertTrue(result.exceptionOrNull()?.cause is SQLiteException)
+            save()
+            val failure = withTimeout(10_000) { model.saveState.filterIsInstance<DetailSaveState.Failed>().first() }
+            assertEquals(DetailSaveState.Failed(DetailEdit.WORK_INFO, "작품 정보를 저장하지 못했어요. 다시 시도해 주세요."), failure)
             assertOriginalPreserved()
         }
 
     @Test
-    fun cancellationBetweenRoomCommitAndReturnKeepsCommittedCoverAndRemovesOldFile() =
+    fun duplicateSubmissionsBeforeAndAfterSuccessCopyAndUpdateOnlyOnce() =
         runBlocking {
             val committed = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
@@ -111,21 +119,55 @@ class DetailCoverSaveTest {
                 release.await()
                 retired
             }
-            val successDelivered = CompletableDeferred<Unit>()
-            val saving = launch {
-                save().getOrThrow()
-                successDelivered.complete(Unit)
+            save()
+            try {
+                withTimeout(10_000) { committed.await() }
+                save()
+                assertEquals(DetailSaveState.Saving(DetailEdit.WORK_INFO), model.saveState.value)
+            } finally {
+                release.complete(Unit)
             }
+            val saved = withTimeout(10_000) { model.saveState.filterIsInstance<DetailSaveState.Saved>().first() }
+            save()
+            assertEquals(DetailSaveState.Saved(DetailEdit.WORK_INFO), saved)
+            assertEquals(saved, model.saveState.value)
+            assertEquals(1, coverCopies)
+            assertEquals(1, roomUpdates)
+            val remaining = savedFiles().single()
+            assertEquals(remaining.name, library.coverNames("수정 제목").single())
+            assertArrayEquals(replacementBytes, remaining.readBytes())
+            assertFalse(preview.exists())
+            withContext(Dispatchers.Main.immediate) {
+                model.clearSaveResult(DetailSaveState.Failed(DetailEdit.WORK_INFO, "이전 오류"))
+                assertEquals(saved, model.saveState.value)
+                model.clearSaveResult(saved)
+            }
+            assertEquals(DetailSaveState.Idle, model.saveState.value)
+        }
+
+    @Test
+    fun clearingViewModelBetweenRoomCommitAndReturnKeepsCommittedCoverAndRemovesOldFile() =
+        runBlocking {
+            val committed = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            createModel { write ->
+                val retired = write()
+                committed.complete(Unit)
+                release.await()
+                retired
+            }
+            val modelJob = model.viewModelScope.coroutineContext.job
+            save()
             try {
                 withTimeout(10_000) { committed.await() }
                 assertTrue(original.isFile)
                 assertTrue(preview.isFile)
-                saving.cancel()
+                modelJob.cancel()
             } finally {
                 release.complete(Unit)
-                saving.cancelAndJoin()
+                modelJob.cancelAndJoin()
             }
-            assertFalse(successDelivered.isCompleted)
+            assertFalse(model.saveState.value is DetailSaveState.Saved)
             val committedName = requireNotNull(library.coverNames("수정 제목").single())
             assertNotEquals(original.name, committedName)
             val remaining = savedFiles().single()
@@ -142,12 +184,21 @@ class DetailCoverSaveTest {
                 authorDisplay: String?,
                 kind: String,
                 replacementCoverFileName: String?,
-            ): String? = aroundWrite { library.repository.updateWorkInfo(workId, title, authorDisplay, kind, replacementCoverFileName) }
+            ): String? =
+                aroundWrite {
+                    roomUpdates++
+                    library.repository.updateWorkInfo(workId, title, authorDisplay, kind, replacementCoverFileName)
+                }
         }
         val covers = object : CoverRepository by TestCoverRepository(storage) {
             override suspend fun importCover(uri: Uri): String {
                 assertEquals(selectedUri, uri)
                 return preview.name
+            }
+
+            override suspend fun persistCover(preview: File): String {
+                coverCopies++
+                return storage.persistCover(preview)
             }
         }
         model = DetailViewModel(
@@ -160,7 +211,10 @@ class DetailCoverSaveTest {
         )
     }
 
-    private suspend fun save() = model.updateWorkInfo("수정 제목", "수정 작가", "LIGHT_NOVEL", selectedUri)
+    private suspend fun save() =
+        withContext(Dispatchers.Main.immediate) {
+            model.updateWorkInfo("수정 제목", "수정 작가", "LIGHT_NOVEL", selectedUri)
+        }
 
     private fun savedFiles() = requireNotNull(original.parentFile?.listFiles()).toList()
 

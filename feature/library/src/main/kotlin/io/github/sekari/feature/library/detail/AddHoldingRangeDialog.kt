@@ -29,7 +29,10 @@ import io.github.sekari.feature.library.platformLabel
 internal fun AddHoldingRangeDialog(
     edition: LibraryUnitHoldings,
     unitLabel: String,
-    onSave: suspend (linkId: Long, range: LongRange) -> String?,
+    saving: Boolean,
+    saveError: String?,
+    onSave: (linkId: Long, range: LongRange) -> Unit,
+    onClearSaveError: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var linkId by rememberSaveable(edition.id) {
@@ -42,19 +45,16 @@ internal fun AddHoldingRangeDialog(
     }
     var start by rememberSaveable { mutableStateOf("") }
     var end by rememberSaveable { mutableStateOf("") }
-    var saveError by rememberSaveable(linkId, start, end) { mutableStateOf<String?>(null) }
     val inputError = holdingRangeError(start, end)
     val selected = linkId?.takeIf { id -> edition.holdingsByPlatform.values.any { holdings -> holdings.any { it.linkId == id } } }
     val range = if (start.isNotBlank() && end.isNotBlank() && inputError == null) start.trim().toLong()..end.trim().toLong() else null
 
     DetailAddDialog(
         title = "보유 범위 추가",
+        saving = saving,
         canSave = selected != null && range != null,
         error = inputError ?: saveError,
-        onSubmit = {
-            saveError = onSave(checkNotNull(selected), checkNotNull(range))
-            if (saveError == null) onDismiss()
-        },
+        onSubmit = { onSave(checkNotNull(selected), checkNotNull(range)) },
         onDismiss = onDismiss,
     ) { enabled ->
         Column(modifier = Modifier.selectableGroup()) {
@@ -71,7 +71,12 @@ internal fun AddHoldingRangeDialog(
                                 selected = isSelected,
                                 enabled = enabled,
                                 role = Role.RadioButton,
-                                onClick = { linkId = holding.linkId },
+                                onClick = {
+                                    if (linkId != holding.linkId) {
+                                        linkId = holding.linkId
+                                        onClearSaveError()
+                                    }
+                                },
                             ).padding(vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -109,6 +114,7 @@ internal fun AddHoldingRangeDialog(
             end = end,
             onStartChange = { start = it },
             onEndChange = { end = it },
+            onClearSaveError = onClearSaveError,
             enabled = enabled,
             tagPrefix = "detailRange",
         )

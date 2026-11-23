@@ -49,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -97,8 +98,6 @@ private class OpeningPlatformLink(
     val row: HoldingRow,
 )
 
-private enum class DetailAddAction { RANGE, PLATFORM }
-
 private val DetailListContentPadding = 16.dp
 
 @Composable
@@ -106,17 +105,21 @@ internal fun DetailScreen(
     state: DetailState,
     savedCoverFile: (String) -> File?,
     onClose: () -> Unit,
-    onAddRange: suspend (editionId: Long, linkId: Long, range: LongRange) -> String?,
-    onAddPlatform: suspend (
+    onAddRange: (editionId: Long, linkId: Long, range: LongRange) -> Unit,
+    onAddPlatform: (
         unit: LibraryHoldingUnit?,
         platform: Platform,
         rawInput: String,
         range: LongRange?,
-    ) -> Result<Unit>,
-    onUpdateWorkInfo: suspend (title: String, authorDisplay: String?, kind: String, replacementCover: Uri?) -> Result<Unit>,
+    ) -> Unit,
+    onUpdateWorkInfo: (title: String, authorDisplay: String?, kind: String, replacementCover: Uri?) -> Unit,
     onOpenLink: suspend (platform: String, url: String) -> Boolean,
+    saveState: DetailSaveState = DetailSaveState.Idle,
+    onClearSaveResult: (DetailSaveState) -> Unit = {},
     grouping: HoldingGrouping = HoldingGrouping.RANGE,
-    onGroupingChange: suspend (HoldingGrouping) -> Boolean = { true },
+    onGroupingChange: (HoldingGrouping) -> Unit = {},
+    groupingError: String? = null,
+    onClearGroupingError: () -> Unit = {},
 ) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -135,9 +138,26 @@ internal fun DetailScreen(
     }
     val canAddRange = edition?.unit != null && edition.holdingsByPlatform.values.any { it.isNotEmpty() }
     var addingToEditionId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var addAction by rememberSaveable { mutableStateOf<DetailAddAction?>(null) }
+    var activeEdit by rememberSaveable { mutableStateOf<DetailEdit?>(null) }
     var editingWorkId by rememberSaveable { mutableStateOf<Long?>(null) }
     val workId = detail?.summary?.workId
+    LaunchedEffect(key1 = saveState) {
+        if (saveState is DetailSaveState.Saved) {
+            if (activeEdit == saveState.edit) {
+                activeEdit = null
+                if (saveState.edit == DetailEdit.WORK_INFO) {
+                    scope.launch { snackbar.showSnackbar(message = "작품 정보를 수정했어요.") }
+                }
+            }
+            onClearSaveResult(saveState)
+        }
+    }
+    LaunchedEffect(key1 = groupingError) {
+        if (groupingError != null) {
+            scope.launch { snackbar.showSnackbar(message = groupingError) }
+            onClearGroupingError()
+        }
+    }
     var page by key(workId, edition?.id, grouping) {
         rememberSaveable { mutableLongStateOf(0L) }
     }
@@ -163,17 +183,15 @@ internal fun DetailScreen(
                     addDescription = if (edition?.unit == null) "보유 범위 추가" else "$unitLabel 추가",
                     canAddRange = canAddRange,
                     hasWork = detail != null,
-                    onEditWork = { editingWorkId = workId },
                     grouping = grouping,
-                    onGroupingChange = { selection ->
-                        scope.launch {
-                            if (!onGroupingChange(selection)) snackbar.showSnackbar(message = "묶음 정렬을 저장하지 못했어요.")
+                    onGroupingChange = onGroupingChange,
+                    onEdit = { edit ->
+                        editingWorkId = workId
+                        if (edit != DetailEdit.WORK_INFO) {
+                            addingToEditionId = edition?.id
+                            selectedEditionId = addingToEditionId
                         }
-                    },
-                    onAdd = { action ->
-                        addingToEditionId = edition?.id
-                        selectedEditionId = addingToEditionId
-                        addAction = action
+                        activeEdit = edit
                     },
                 )
             },
@@ -230,33 +248,45 @@ internal fun DetailScreen(
             }
         }
     }
-    if (detail != null && editingWorkId == detail.summary.workId) {
-        WorkInfoEditSheet(
+    if (detail == null || editingWorkId != workId || activeEdit == null) return
+    val saving = saveState is DetailSaveState.Saving || saveState is DetailSaveState.Saved
+    val failure = (saveState as? DetailSaveState.Failed)?.takeIf { it.edit == activeEdit }
+    val clearError: () -> Unit = { if (failure != null) onClearSaveResult(failure) }
+    val dismissEditor = {
+        activeEdit = null
+        clearError()
+    }
+    when (activeEdit) {
+        DetailEdit.WORK_INFO -> WorkInfoEditSheet(
             detail = detail,
             savedCoverFile = savedCoverFile,
+            saving = saving,
+            saveError = failure?.message,
+            onClearSaveError = clearError,
             onSave = onUpdateWorkInfo,
-            onDismiss = { editingWorkId = null },
-            onSaved = {
-                editingWorkId = null
-                scope.launch { snackbar.showSnackbar(message = "작품 정보를 수정했어요.") }
-            },
+            onDismiss = dismissEditor,
         )
-    }
-    when (addAction) {
-        DetailAddAction.RANGE -> if (edition != null && canAddRange && edition.id == addingToEditionId) {
+
+        DetailEdit.RANGE -> if (edition != null && canAddRange && edition.id == addingToEditionId) {
             AddHoldingRangeDialog(
                 edition = edition,
                 unitLabel = unitLabel,
                 onSave = { linkId, range -> onAddRange(edition.id, linkId, range) },
-                onDismiss = { addAction = null },
+                saving = saving,
+                saveError = failure?.message,
+                onClearSaveError = clearError,
+                onDismiss = dismissEditor,
             )
         }
 
-        DetailAddAction.PLATFORM -> if (detail != null && (addingToEditionId == null || edition?.id == addingToEditionId)) {
+        DetailEdit.PLATFORM -> if (addingToEditionId == null || edition?.id == addingToEditionId) {
             AddPlatformDialog(
                 initialUnit = if (addingToEditionId == null) LibraryHoldingUnit.VOLUME else edition?.unit,
                 onSave = onAddPlatform,
-                onDismiss = { addAction = null },
+                saving = saving,
+                saveError = failure?.message,
+                onClearSaveError = clearError,
+                onDismiss = dismissEditor,
             )
         }
 
@@ -583,10 +613,9 @@ private fun DetailTopBar(
     addDescription: String,
     canAddRange: Boolean,
     hasWork: Boolean,
-    onEditWork: () -> Unit,
     grouping: HoldingGrouping,
     onGroupingChange: (HoldingGrouping) -> Unit,
-    onAdd: (DetailAddAction) -> Unit,
+    onEdit: (DetailEdit) -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var choosingGrouping by rememberSaveable { mutableStateOf(false) }
@@ -602,7 +631,7 @@ private fun DetailTopBar(
         },
         actions = {
             IconButton(
-                onClick = { onAdd(DetailAddAction.RANGE) },
+                onClick = { onEdit(DetailEdit.RANGE) },
                 enabled = canAddRange,
                 colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary),
             ) {
@@ -629,14 +658,14 @@ private fun DetailTopBar(
                         text = { Text(text = "작품 정보 수정") },
                         onClick = {
                             menuExpanded = false
-                            onEditWork()
+                            onEdit(DetailEdit.WORK_INFO)
                         },
                     )
                     DropdownMenuItem(
                         text = { Text(text = "플랫폼 추가") },
                         onClick = {
                             menuExpanded = false
-                            onAdd(DetailAddAction.PLATFORM)
+                            onEdit(DetailEdit.PLATFORM)
                         },
                     )
                     DropdownMenuItem(
@@ -720,9 +749,9 @@ private fun DetailScreenPreview() {
             state = DetailState.Ready(detail),
             savedCoverFile = { null },
             onClose = {},
-            onAddRange = { _, _, _ -> null },
-            onAddPlatform = { _, _, _, _ -> Result.success(Unit) },
-            onUpdateWorkInfo = { _, _, _, _ -> Result.success(Unit) },
+            onAddRange = { _, _, _ -> },
+            onAddPlatform = { _, _, _, _ -> },
+            onUpdateWorkInfo = { _, _, _, _ -> },
             onOpenLink = { _, _ -> true },
         )
     }

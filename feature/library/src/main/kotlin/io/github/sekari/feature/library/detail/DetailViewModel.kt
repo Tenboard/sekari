@@ -19,14 +19,18 @@ import io.github.sekari.domain.model.LibraryWorkDetail
 import io.github.sekari.domain.usecase.ObserveWorkDetailUseCase
 import io.github.sekari.settings.HoldingGroupingSettingsRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -59,27 +63,40 @@ internal class DetailViewModel @AssistedInject constructor(
             emit(HoldingGrouping.RANGE)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HoldingGrouping.RANGE)
 
-    suspend fun setGrouping(grouping: HoldingGrouping): Boolean =
-        try {
-            val caller = currentCoroutineContext()
-            caller.ensureActive()
-            // Finish the accepted preference write even when the user immediately leaves this detail.
-            withContext(NonCancellable) { groupingSettings.setGroupingName(grouping.name) }
-            caller.ensureActive()
-            true
-        } catch (_: IOException) {
-            false
+    private val _saveState = MutableStateFlow<DetailSaveState>(DetailSaveState.Idle)
+    val saveState: StateFlow<DetailSaveState> = _saveState.asStateFlow()
+
+    private val _groupingError = MutableStateFlow<String?>(null)
+    val groupingError: StateFlow<String?> = _groupingError.asStateFlow()
+
+    fun setGrouping(grouping: HoldingGrouping) {
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            currentCoroutineContext().ensureActive()
+            // Enqueue the selection in DataStore before returning, even if detail closes immediately.
+            withContext(NonCancellable) {
+                _groupingError.value = try {
+                    groupingSettings.setGroupingName(grouping.name)
+                    null
+                } catch (_: IOException) {
+                    "묶음 정렬을 저장하지 못했어요."
+                }
+            }
         }
+    }
+
+    fun clearGroupingError() {
+        _groupingError.value = null
+    }
 
     fun savedCoverFile(fileName: String): File? = covers.savedFileFor(fileName)
 
-    suspend fun updateWorkInfo(
+    fun updateWorkInfo(
         title: String,
         authorDisplay: String?,
         kind: String,
         replacementCover: Uri?,
-    ): Result<Unit> =
-        saveDetailChange("작품 정보를 저장하지 못했어요. 다시 시도해 주세요.") {
+    ) {
+        saveDetailChange(DetailEdit.WORK_INFO, "작품 정보를 저장하지 못했어요. 다시 시도해 주세요.") {
             if (replacementCover == null) {
                 library.updateWorkInfo(workId, title, authorDisplay, kind)
             } else {
@@ -88,6 +105,7 @@ internal class DetailViewModel @AssistedInject constructor(
                 }
             }
         }
+    }
 
     private suspend fun replaceCover(
         uri: Uri,
@@ -119,22 +137,23 @@ internal class DetailViewModel @AssistedInject constructor(
         }
     }
 
-    suspend fun addHoldingRange(
+    fun addHoldingRange(
         editionId: Long,
         linkId: Long,
         range: LongRange,
-    ): String? =
-        saveDetailChange("보유 범위를 저장하지 못했어요. 다시 시도해 주세요.") {
+    ) {
+        saveDetailChange(DetailEdit.RANGE, "보유 범위를 저장하지 못했어요. 다시 시도해 주세요.") {
             library.addHoldingRange(workId, editionId, linkId, range)
-        }.exceptionOrNull()?.let { it.message ?: "보유 범위를 확인해 주세요." }
+        }
+    }
 
-    suspend fun addPlatform(
+    fun addPlatform(
         unit: LibraryHoldingUnit?,
         platform: Platform,
         rawInput: String,
         range: LongRange?,
-    ): Result<Unit> =
-        saveDetailChange("플랫폼을 추가하지 못했어요. 다시 시도해 주세요.") {
+    ) {
+        saveDetailChange(DetailEdit.PLATFORM, "플랫폼을 추가하지 못했어요. 다시 시도해 주세요.") {
             val storageUnit = when (unit) {
                 LibraryHoldingUnit.VOLUME -> EditionUnit.VOLUME
                 LibraryHoldingUnit.EPISODE -> EditionUnit.EPISODE
@@ -142,20 +161,38 @@ internal class DetailViewModel @AssistedInject constructor(
             }
             library.addPlatform(workId, storageUnit, platform, rawInput, range)
         }
+    }
 
-    private suspend fun <T> saveDetailChange(
-        failureMessage: String,
-        save: suspend () -> T,
-    ): Result<T> =
-        try {
-            Result.success(save())
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (invalid: IllegalArgumentException) {
-            Result.failure(invalid)
-        } catch (error: Exception) {
-            Result.failure(IllegalStateException(failureMessage, error))
+    fun clearSaveResult(expected: DetailSaveState) {
+        if (expected is DetailSaveState.Saved || expected is DetailSaveState.Failed) {
+            _saveState.compareAndSet(expected, DetailSaveState.Idle)
         }
+    }
+
+    private fun saveDetailChange(
+        edit: DetailEdit,
+        failureMessage: String,
+        save: suspend () -> Unit,
+    ) {
+        val state = _saveState.value
+        if (state is DetailSaveState.Saving || state is DetailSaveState.Saved) return
+        if (!_saveState.compareAndSet(state, DetailSaveState.Saving(edit))) return
+        viewModelScope.launch {
+            _saveState.value = try {
+                save()
+                currentCoroutineContext().ensureActive()
+                DetailSaveState.Saved(edit)
+            } catch (cancelled: CancellationException) {
+                _saveState.value = DetailSaveState.Idle
+                throw cancelled
+            } catch (invalid: IllegalArgumentException) {
+                DetailSaveState.Failed(edit, invalid.message ?: failureMessage)
+            } catch (error: Exception) {
+                Log.w("Sekari", "Detail save failed", error)
+                DetailSaveState.Failed(edit, failureMessage)
+            }
+        }
+    }
 
     suspend fun naverSeriesContentId(url: String): String? = naverSeriesLinks.appContentId(url)
 }

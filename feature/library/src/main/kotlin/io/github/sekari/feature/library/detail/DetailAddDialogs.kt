@@ -18,7 +18,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -29,12 +28,14 @@ import io.github.sekari.data.model.Platform
 import io.github.sekari.data.share.parseShareInput
 import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.feature.library.holdingRangeError
-import kotlinx.coroutines.launch
 
 @Composable
 internal fun AddPlatformDialog(
     initialUnit: LibraryHoldingUnit?,
-    onSave: suspend (unit: LibraryHoldingUnit?, platform: Platform, rawInput: String, range: LongRange?) -> Result<Unit>,
+    saving: Boolean,
+    saveError: String?,
+    onSave: (unit: LibraryHoldingUnit?, platform: Platform, rawInput: String, range: LongRange?) -> Unit,
+    onClearSaveError: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var selectedUnit by rememberSaveable(initialUnit) { mutableStateOf(initialUnit) }
@@ -52,25 +53,26 @@ internal fun AddPlatformDialog(
     var platform by rememberSaveable(initialUnit, suggestionUrl, suggestedPlatform) { mutableStateOf(suggestedPlatform) }
     var start by rememberSaveable(initialUnit) { mutableStateOf("") }
     var end by rememberSaveable(initialUnit) { mutableStateOf("") }
-    var saveError by rememberSaveable(selectedUnit, platform, rawInput, start, end) { mutableStateOf<String?>(null) }
     val rangeError = if (selectedUnit != null) holdingRangeError(start, end) else null
     val range = if (selectedUnit != null && start.isNotBlank() && rangeError == null) start.trim().toLong()..end.trim().toLong() else null
     DetailAddDialog(
         title = "플랫폼 추가",
+        saving = saving,
         canSave = platform != Platform.UNKNOWN && rangeError == null && (rawInput.isNotBlank() || range != null),
         error = rangeError ?: saveError,
-        onSubmit = {
-            onSave(selectedUnit, platform, rawInput, range)
-                .onSuccess { onDismiss() }
-                .onFailure { saveError = it.message ?: "플랫폼을 추가하지 못했어요." }
-        },
+        onSubmit = { onSave(selectedUnit, platform, rawInput, range) },
         onDismiss = onDismiss,
     ) { enabled ->
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             units.forEach { choice ->
                 FilterChip(
                     selected = selectedUnit == choice,
-                    onClick = { selectedUnit = choice },
+                    onClick = {
+                        if (selectedUnit != choice) {
+                            selectedUnit = choice
+                            onClearSaveError()
+                        }
+                    },
                     label = { Text(text = choice?.label ?: "단위 미지정") },
                     enabled = enabled,
                     modifier = Modifier.testTag("detailEdition-${choice?.name ?: "UNSPECIFIED"}"),
@@ -80,7 +82,12 @@ internal fun AddPlatformDialog(
         if (selectedUnit != null) Text(text = "작품 링크나 보유 범위 중 하나 이상을 입력해 주세요.")
         OutlinedTextField(
             value = rawInput,
-            onValueChange = { rawInput = it },
+            onValueChange = {
+                if (rawInput != it) {
+                    rawInput = it
+                    onClearSaveError()
+                }
+            },
             label = { Text(text = "작품 링크 또는 공유 내용") },
             enabled = enabled,
             maxLines = 3,
@@ -96,7 +103,12 @@ internal fun AddPlatformDialog(
             Platform.entries.filter { it != Platform.UNKNOWN }.forEach { choice ->
                 FilterChip(
                     selected = platform == choice,
-                    onClick = { platform = choice },
+                    onClick = {
+                        if (platform != choice) {
+                            platform = choice
+                            onClearSaveError()
+                        }
+                    },
                     label = { Text(text = choice.label) },
                     enabled = enabled && (!platformFromUrl || choice == platform),
                     modifier = Modifier.testTag("detailPlatform-${choice.name}"),
@@ -119,6 +131,7 @@ internal fun AddPlatformDialog(
                 end = end,
                 onStartChange = { start = it },
                 onEndChange = { end = it },
+                onClearSaveError = onClearSaveError,
                 enabled = enabled,
                 tagPrefix = "detailPlatform",
             )
@@ -132,13 +145,19 @@ internal fun DetailRangeFields(
     end: String,
     onStartChange: (String) -> Unit,
     onEndChange: (String) -> Unit,
+    onClearSaveError: () -> Unit,
     enabled: Boolean,
     tagPrefix: String,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = start,
-            onValueChange = onStartChange,
+            onValueChange = {
+                if (start != it) {
+                    onStartChange(it)
+                    onClearSaveError()
+                }
+            },
             label = { Text(text = "시작 번호") },
             singleLine = true,
             enabled = enabled,
@@ -149,7 +168,12 @@ internal fun DetailRangeFields(
         )
         OutlinedTextField(
             value = end,
-            onValueChange = onEndChange,
+            onValueChange = {
+                if (end != it) {
+                    onEndChange(it)
+                    onClearSaveError()
+                }
+            },
             label = { Text(text = "끝 번호") },
             singleLine = true,
             enabled = enabled,
@@ -164,14 +188,13 @@ internal fun DetailRangeFields(
 @Composable
 internal fun DetailAddDialog(
     title: String,
+    saving: Boolean,
     canSave: Boolean,
     error: String?,
-    onSubmit: suspend () -> Unit,
+    onSubmit: () -> Unit,
     onDismiss: () -> Unit,
     content: @Composable (enabled: Boolean) -> Unit,
 ) {
-    var saving by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
         title = { Text(text = title) },
@@ -192,18 +215,7 @@ internal fun DetailAddDialog(
         confirmButton = {
             TextButton(
                 enabled = canSave && !saving,
-                onClick = {
-                    if (canSave && !saving) {
-                        saving = true
-                        scope.launch {
-                            try {
-                                onSubmit()
-                            } finally {
-                                saving = false
-                            }
-                        }
-                    }
-                },
+                onClick = onSubmit,
             ) { Text(text = if (saving) "저장 중" else "추가") }
         },
         dismissButton = {

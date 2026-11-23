@@ -11,8 +11,9 @@ import io.github.sekari.ui.R
 
 enum class AppSymbol(
     @DrawableRes val drawable: Int,
+    @DrawableRes val filledDrawable: Int? = null,
 ) {
-    LIBRARY(R.drawable.ms_library_books_24),
+    LIBRARY(R.drawable.ms_library_books_24, filledDrawable = R.drawable.ms_library_books_filled_24),
     HISTORY(R.drawable.ms_history_24),
     MORE(R.drawable.ms_more_horiz_24),
     MORE_VERTICAL(R.drawable.ms_more_vert_24),
@@ -31,9 +32,11 @@ fun AppIcon(
     modifier: Modifier = Modifier,
     description: String? = null,
     tint: Color = LocalContentColor.current,
+    filled: Boolean = false,
 ) {
+    val drawable = if (filled) symbol.filledDrawable ?: symbol.drawable else symbol.drawable
     Icon(
-        painter = painterResource(id = symbol.drawable),
+        painter = painterResource(id = drawable),
         contentDescription = description,
         modifier = modifier,
         tint = tint,

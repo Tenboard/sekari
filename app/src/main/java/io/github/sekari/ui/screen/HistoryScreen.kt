@@ -1,4 +1,4 @@
-package io.github.sekari.ui
+package io.github.sekari.ui.screen
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,12 +10,9 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -157,48 +154,6 @@ internal fun HistoryScreen(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-internal fun MoreScreen(
-    padding: PaddingValues,
-    onSettings: () -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).consumeWindowInsets(padding),
-        contentPadding = screenPadding(padding = padding),
-    ) {
-        item {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                AppIcon(
-                    symbol = AppSymbol.LIBRARY,
-                    modifier = Modifier.size(48.dp),
-                )
-                Text(
-                    text = "세카리",
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                Text(
-                    text = "나의 만화와 라이트노벨 서재",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        item {
-            ListItem(
-                headlineContent = { Text(text = "설정") },
-                supportingContent = { Text(text = "앱 테마") },
-                leadingContent = { AppIcon(symbol = AppSymbol.SETTINGS) },
-                trailingContent = { AppIcon(symbol = AppSymbol.NEXT) },
-                modifier = Modifier.clickable(onClick = onSettings).testTag("settingsButton"),
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-            )
         }
     }
 }

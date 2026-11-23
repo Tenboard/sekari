@@ -62,5 +62,13 @@ internal class TestRegistrationRepository(
         recentRangeId: Long?,
     ): Nothing = error("이 테스트에서 보유 범위 수정이 호출됐습니다.")
 
+    override suspend fun updatePlatformLink(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        expectedUrl: String?,
+        rawInput: String,
+    ): Nothing = error("이 테스트에서 플랫폼 링크 수정이 호출됐습니다.")
+
     override suspend fun save(request: SaveRequest): Nothing = error("이 테스트에서 저장이 호출됐습니다.")
 }

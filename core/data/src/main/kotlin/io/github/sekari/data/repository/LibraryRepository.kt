@@ -61,5 +61,13 @@ interface LibraryRepository {
         range: LongRange?,
     ): Long?
 
+    suspend fun updatePlatformLink(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        expectedUrl: String?,
+        rawInput: String,
+    )
+
     suspend fun save(request: SaveRequest): SaveResult
 }

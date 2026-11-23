@@ -189,6 +189,22 @@ interface LibraryDao {
 
     @Query(
         """
+        SELECT platform_links.* FROM platform_links
+        JOIN editions ON editions.id = platform_links.editionId
+        WHERE editions.workId = :workId AND editions.id = :editionId AND platform_links.id = :linkId
+        """,
+    )
+    suspend fun findWorkLink(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+    ): PlatformLink?
+
+    @Update
+    suspend fun updateLink(link: PlatformLink)
+
+    @Query(
+        """
         SELECT platform_links.platform FROM platform_links
         JOIN editions ON editions.id = platform_links.editionId
         WHERE editions.workId = :workId AND editions.id = :editionId AND editions.unit != '$UNSPECIFIED_UNIT'

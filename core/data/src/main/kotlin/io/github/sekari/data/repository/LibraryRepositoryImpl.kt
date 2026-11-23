@@ -11,8 +11,10 @@ import io.github.sekari.data.PlatformLink
 import io.github.sekari.data.Work
 import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.data.metadata.MetadataUrlPolicy
+import io.github.sekari.data.metadata.WorkMetadataResult
 import io.github.sekari.data.model.NewWorkItem
 import io.github.sekari.data.model.NewWorkRequest
+import io.github.sekari.data.model.ParsedShare
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.SaveRequest
 import io.github.sekari.data.model.SaveResult
@@ -179,6 +181,27 @@ internal class LibraryRepositoryImpl @Inject constructor(
             range?.let { dao.insertHoldingRange(HoldingRange(platformLinkId = linkId, startNumber = it.first, endNumber = it.last)) }
         }
 
+    override suspend fun updatePlatformLink(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        expectedUrl: String?,
+        rawInput: String,
+    ) {
+        database.withTransaction {
+            val current = requireNotNull(dao.findWorkLink(workId, editionId, linkId)) { "수정할 플랫폼 항목을 다시 선택해 주세요." }
+            require(current.url == expectedUrl) { "기존 링크가 바뀌었어요. 다시 확인해 주세요." }
+
+            val parsed = parseShareInput(rawInput)
+            val url = requireNotNull(parsed.originalUrl) { "공유 내용에 올바른 http 또는 https 링크 하나를 입력해 주세요." }
+            if (url == current.url) return@withTransaction
+
+            val replacement = parsed.toPlatformLink(editionId, Platform.valueOf(current.platform))
+            require(dao.findLink(editionId, url) == null) { "같은 단위에 이미 등록된 링크예요." }
+            dao.updateLink(replacement.copy(id = current.id))
+        }
+    }
+
     private fun requireNoOverlap(
         existing: List<HoldingRange>,
         ranges: List<LongRange>,
@@ -295,7 +318,6 @@ internal fun NewWorkItem.toPlatformLink(
     val url = parsed.originalUrl
     require(parsed.error == null) { "공유 내용에 올바른 http 또는 https 링크 하나를 입력해 주세요." }
     require(platform != Platform.UNKNOWN) { "플랫폼을 선택해 주세요." }
-    require(parsed.urlPlatform == Platform.UNKNOWN || parsed.urlPlatform == platform) { "선택한 플랫폼과 링크가 달라요." }
     require(url != null || ranges.isNotEmpty()) { "링크나 보유 범위를 입력해 주세요." }
     require(unit != null || ranges.isEmpty()) { "권 또는 화를 선택해 주세요." }
 
@@ -304,29 +326,40 @@ internal fun NewWorkItem.toPlatformLink(
             MetadataUrlPolicy.validate(result.finalUrl) == null &&
             WebUrl.parseOrNull(result.finalUrl)?.host?.let(::platformFromHost) == result.resolvedPlatform
     }
-    require(verified == null || verified.resolvedPlatform == platform) { "선택한 플랫폼과 최종 링크의 플랫폼이 달라요." }
     val resolvedPlatform = resolvedShortLinkPlatforms[url]?.takeIf { parsed.canFetchMetadata && parsed.urlPlatform == Platform.UNKNOWN }
+    return parsed.toPlatformLink(editionId, platform, verified, resolvedPlatform)
+}
+
+private fun ParsedShare.toPlatformLink(
+    editionId: Long,
+    platform: Platform,
+    verified: WorkMetadataResult? = null,
+    resolvedPlatform: Platform? = null,
+): PlatformLink {
+    require(platform == Platform.UNKNOWN || urlPlatform == Platform.UNKNOWN || urlPlatform == platform) { "선택한 플랫폼과 링크가 달라요." }
+    require(verified == null || verified.resolvedPlatform == platform) { "선택한 플랫폼과 최종 링크의 플랫폼이 달라요." }
     require(resolvedPlatform == null || resolvedPlatform == platform) { "선택한 플랫폼과 확인된 단축 링크의 플랫폼이 달라요." }
     val platformSource = when {
-        parsed.urlPlatform == platform -> ValueSource.URL
+        platform == Platform.UNKNOWN -> null
+        urlPlatform == platform -> ValueSource.URL
         verified != null || resolvedPlatform != null -> ValueSource.HTML
-        parsed.sharedPlatformHint == platform -> ValueSource.SHARED_TEXT
+        sharedPlatformHint == platform -> ValueSource.SHARED_TEXT
         else -> ValueSource.USER
     }
     return PlatformLink(
         editionId = editionId,
         platform = platform.name,
-        url = url,
-        rawInput = rawInput.takeIf { url != null },
-        titleCandidate = parsed.candidates.title?.value,
-        platformSource = platformSource.name,
+        url = originalUrl,
+        rawInput = rawText.takeIf { originalUrl != null },
+        titleCandidate = candidates.title?.value,
+        platformSource = platformSource?.name,
         externalId = verified
             ?.metadata
             ?.contentId
             ?.takeIf { it.source == ValueSource.HTML && it.value.length <= MAX_SHARE_LENGTH }
             ?.value,
-        contributors = parsed.candidates.authorDisplay?.value,
-        urlSource = url?.let { if (rawInput.trim() == it) ValueSource.USER.name else ValueSource.SHARED_TEXT.name },
+        contributors = candidates.authorDisplay?.value,
+        urlSource = originalUrl?.let { if (rawText.trim() == it) ValueSource.USER.name else ValueSource.SHARED_TEXT.name },
         finalUrl = verified?.finalUrl,
     )
 }

@@ -60,5 +60,13 @@ internal abstract class ReadOnlyLibraryRepository : LibraryRepository {
         recentRangeId: Long?,
     ): Nothing = error("Unexpected write")
 
+    override suspend fun updatePlatformLink(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        expectedUrl: String?,
+        rawInput: String,
+    ): Nothing = error("Unexpected write")
+
     override suspend fun save(request: SaveRequest): Nothing = error("Unexpected write")
 }

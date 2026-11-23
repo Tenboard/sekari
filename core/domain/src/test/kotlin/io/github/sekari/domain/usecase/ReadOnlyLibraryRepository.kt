@@ -7,6 +7,7 @@ import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.SaveRequest
+import io.github.sekari.data.model.WorkInfoEdit
 import io.github.sekari.data.repository.LibraryRepository
 import kotlinx.coroutines.flow.Flow
 
@@ -25,9 +26,7 @@ internal abstract class ReadOnlyLibraryRepository : LibraryRepository {
 
     override suspend fun updateWorkInfo(
         workId: Long,
-        title: String,
-        authorDisplay: String?,
-        kind: String,
+        edit: WorkInfoEdit,
         replacementCoverFileName: String?,
     ): Nothing = error("Unexpected write")
 

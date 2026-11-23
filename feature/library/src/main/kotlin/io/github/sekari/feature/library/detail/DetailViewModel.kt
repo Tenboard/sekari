@@ -10,6 +10,7 @@ import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.model.Platform
+import io.github.sekari.data.model.WorkInfoEdit
 import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.data.repository.NaverSeriesLinkRepository
@@ -95,17 +96,15 @@ internal class DetailViewModel @AssistedInject constructor(
     fun savedCoverFile(fileName: String): File? = covers.savedFileFor(fileName)
 
     fun updateWorkInfo(
-        title: String,
-        authorDisplay: String?,
-        kind: String,
+        edit: WorkInfoEdit,
         replacementCover: Uri?,
     ) {
         saveDetailChange(DetailEdit.WORK_INFO, "작품 정보를 저장하지 못했어요. 다시 시도해 주세요.") {
             if (replacementCover == null) {
-                library.updateWorkInfo(workId, title, authorDisplay, kind)
+                library.updateWorkInfo(workId, edit)
             } else {
                 replaceCover(replacementCover) { fileName ->
-                    library.updateWorkInfo(workId, title, authorDisplay, kind, fileName)
+                    library.updateWorkInfo(workId, edit, fileName)
                 }
             }
         }

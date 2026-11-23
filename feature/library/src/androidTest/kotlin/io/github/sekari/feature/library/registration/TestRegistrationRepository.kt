@@ -7,6 +7,7 @@ import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.SaveRequest
+import io.github.sekari.data.model.WorkInfoEdit
 import io.github.sekari.data.repository.LibraryRepository
 import kotlinx.coroutines.flow.Flow
 
@@ -27,9 +28,7 @@ internal class TestRegistrationRepository(
 
     override suspend fun updateWorkInfo(
         workId: Long,
-        title: String,
-        authorDisplay: String?,
-        kind: String,
+        edit: WorkInfoEdit,
         replacementCoverFileName: String?,
     ): Nothing = error("이 테스트에서 작품 정보 수정이 호출됐습니다.")
 

@@ -27,6 +27,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.core.net.toUri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.runner.intent.IntentStubberRegistry
+import io.github.sekari.data.model.WorkFieldEdit
+import io.github.sekari.data.model.WorkInfoEdit
 import io.github.sekari.domain.model.LibraryCardSummary
 import io.github.sekari.domain.model.LibraryWorkDetail
 import org.junit.Assert.assertEquals
@@ -51,7 +53,7 @@ class WorkInfoEditSheetTest {
     private var consumedSaves = 0
 
     @Composable
-    private fun TestDetail(onSave: (String, String?, String, Uri?) -> Unit) {
+    private fun TestDetail(onSave: (WorkInfoEdit, Uri?) -> Unit) {
         DetailScreen(
             state = DetailState.Ready(detail.value),
             savedCoverFile = { null },
@@ -70,7 +72,7 @@ class WorkInfoEditSheetTest {
         )
     }
 
-    private fun showDetail(onSave: (String, String?, String, Uri?) -> Unit) {
+    private fun showDetail(onSave: (WorkInfoEdit, Uri?) -> Unit) {
         compose.setContent { TestDetail(onSave = onSave) }
     }
 
@@ -89,7 +91,7 @@ class WorkInfoEditSheetTest {
                 saving = false,
                 saveError = null,
                 onClearSaveError = {},
-                onSave = { _, _, _, _ -> error("Unexpected work update") },
+                onSave = { _, _ -> error("Unexpected work update") },
                 onDismiss = {},
             )
         }
@@ -128,7 +130,7 @@ class WorkInfoEditSheetTest {
 
     @Test
     fun preservesDraftOnDetailUpdatesAndReopensWithLatestValuesAfterCancel() {
-        showDetail { _, _, _, _ -> error("Unexpected work update") }
+        showDetail { _, _ -> error("Unexpected work update") }
         openEditSheet()
         val title = compose.onNodeWithTag("editWorkTitle")
         val author = compose.onNodeWithTag("editWorkAuthor")
@@ -164,16 +166,19 @@ class WorkInfoEditSheetTest {
 
     @Test
     fun locksDuringSaveAndRetriesFailedUpdateWithTheSameDraft() {
-        val submitted = mutableListOf<Triple<String, String?, String>>()
-        showDetail { title, author, kind, cover ->
+        val submitted = mutableListOf<WorkInfoEdit>()
+        showDetail { edit, cover ->
             assertEquals(null, cover)
-            submitted += Triple(title, author, kind)
+            submitted += edit
             if (submitted.size == 1) {
                 saveState.value = DetailSaveState.Saving(DetailEdit.WORK_INFO)
             } else {
                 detail.value = detail.value.copy(
-                    summary = detail.value.summary.copy(title = title, kind = kind),
-                    authorDisplay = author,
+                    summary = detail.value.summary.copy(
+                        title = requireNotNull(edit.title).updated,
+                        kind = requireNotNull(edit.kind).updated,
+                    ),
+                    authorDisplay = requireNotNull(edit.authorDisplay).updated,
                 )
                 saveState.value = DetailSaveState.Saved(DetailEdit.WORK_INFO)
             }
@@ -194,7 +199,11 @@ class WorkInfoEditSheetTest {
         compose.onNodeWithTag("editWorkPickCover").assertIsNotEnabled()
         compose.onNodeWithText("취소").assertIsNotEnabled()
         save.assertIsNotEnabled().performTouchInput { click() }
-        val expectedUpdate = Triple("새 제목", "새 작가", "COMIC")
+        val expectedUpdate = WorkInfoEdit(
+            title = WorkFieldEdit("달빛", "새 제목"),
+            authorDisplay = WorkFieldEdit(null, "새 작가"),
+            kind = WorkFieldEdit("UNKNOWN", "COMIC"),
+        )
         compose.runOnIdle {
             assertEquals(listOf(expectedUpdate), submitted)
             saveState.value = DetailSaveState.Failed(DetailEdit.WORK_INFO, "테스트 저장 오류")
@@ -215,10 +224,10 @@ class WorkInfoEditSheetTest {
         val restoration = StateRestorationTester(compose)
         var submissions = 0
         restoration.setContent {
-            TestDetail { title, _, _, _ ->
+            TestDetail { edit, _ ->
                 submissions++
                 saveState.value = DetailSaveState.Saving(DetailEdit.WORK_INFO)
-                detail.value = detail.value.copy(summary = detail.value.summary.copy(title = title))
+                detail.value = detail.value.copy(summary = detail.value.summary.copy(title = requireNotNull(edit.title).updated))
             }
         }
         openEditSheet()
@@ -245,7 +254,7 @@ class WorkInfoEditSheetTest {
 
     @Test
     fun coverLabelAlignsWithBothPickerButtonTexts() {
-        showDetail { _, _, _, _ -> }
+        showDetail { _, _ -> }
         openEditSheet()
         val label = compose.onNodeWithText("대표 표지")
 
@@ -264,8 +273,8 @@ class WorkInfoEditSheetTest {
     @Test
     fun unreadableCoverCanBeResetWithoutDiscardingTextEdits() {
         val submitted = mutableListOf<Pair<String, Uri?>>()
-        showDetail { title, _, _, cover ->
-            submitted += title to cover
+        showDetail { edit, cover ->
+            submitted += requireNotNull(edit.title).updated to cover
             saveState.value = DetailSaveState.Saved(DetailEdit.WORK_INFO)
         }
         openEditSheet()

@@ -36,6 +36,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sekari.data.model.Platform
+import io.github.sekari.data.model.WorkInfoEdit
 import io.github.sekari.domain.model.HoldingGrouping
 import io.github.sekari.domain.model.LibraryCardSummary
 import io.github.sekari.domain.model.LibraryHoldingRange
@@ -60,8 +61,7 @@ class DetailScreenTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val unexpectedSeriesLookup: suspend (String) -> String? = { error("Unexpected Series content lookup") }
-    private val unexpectedWorkUpdate: (String, String?, String, Uri?) -> Unit =
-        { _, _, _, _ -> error("Unexpected work update") }
+    private val unexpectedWorkUpdate: (WorkInfoEdit, Uri?) -> Unit = { _, _ -> error("Unexpected work update") }
     private val unexpectedRangeSave: (Long, Long, LongRange) -> Unit = { _, _, _ -> error("Unexpected range save") }
     private val unexpectedPlatformSave: (LibraryHoldingUnit?, Platform, String, LongRange?) -> Unit =
         { _, _, _, _ -> error("Unexpected platform save") }

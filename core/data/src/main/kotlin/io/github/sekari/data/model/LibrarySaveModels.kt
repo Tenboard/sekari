@@ -22,6 +22,23 @@ data class NewWorkItem(
     val ranges: List<LongRange> = emptyList(),
 )
 
+data class WorkInfoEdit(
+    val title: WorkFieldEdit<String>? = null,
+    val authorDisplay: WorkFieldEdit<String?>? = null,
+    val kind: WorkFieldEdit<String>? = null,
+    val originalCoverFileName: String? = null,
+)
+
+data class WorkFieldEdit<T>(
+    val original: T,
+    val updated: T,
+)
+
+fun <T> changedWorkField(
+    original: T,
+    updated: T,
+): WorkFieldEdit<T>? = if (original == updated) null else WorkFieldEdit(original, updated)
+
 data class SaveRequest(
     val existingEditionId: Long? = null,
     val title: String,

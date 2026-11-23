@@ -8,6 +8,7 @@ import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.SaveRequest
 import io.github.sekari.data.model.SaveResult
+import io.github.sekari.data.model.WorkInfoEdit
 import kotlinx.coroutines.flow.Flow
 
 interface LibraryRepository {
@@ -26,9 +27,7 @@ interface LibraryRepository {
     /** Returns the replaced cover file name if no work references it after this edit. */
     suspend fun updateWorkInfo(
         workId: Long,
-        title: String,
-        authorDisplay: String?,
-        kind: String,
+        edit: WorkInfoEdit,
         replacementCoverFileName: String? = null,
     ): String?
 

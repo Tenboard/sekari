@@ -19,6 +19,8 @@ import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.SaveRequest
 import io.github.sekari.data.model.SaveResult
 import io.github.sekari.data.model.ValueSource
+import io.github.sekari.data.model.WorkFieldEdit
+import io.github.sekari.data.model.WorkInfoEdit
 import io.github.sekari.data.share.parseShareInput
 import io.github.sekari.data.validation.MAX_SHARE_LENGTH
 import io.github.sekari.data.validation.WebUrl
@@ -60,21 +62,23 @@ internal class LibraryRepositoryImpl @Inject constructor(
 
     override suspend fun updateWorkInfo(
         workId: Long,
-        title: String,
-        authorDisplay: String?,
-        kind: String,
+        edit: WorkInfoEdit,
         replacementCoverFileName: String?,
     ): String? =
         database.withTransaction {
-            validateWork(title, kind, authorDisplay)
             require(replacementCoverFileName == null || CoverStorage.isValidFileName(replacementCoverFileName)) { "올바르지 않은 표지 파일 이름입니다." }
             val work = requireNotNull(dao.findWork(workId)) { "수정할 작품을 찾을 수 없어요." }
+            val title = edit.title.mergeWith(work.title, "제목이")
+            val authorDisplay = edit.authorDisplay.mergeWith(work.authorDisplay, "작가 표시가")
+            val kind = edit.kind.mergeWith(work.kind, "작품 종류가")
+            validateWork(title, kind, authorDisplay)
+            val coverEdit = replacementCoverFileName?.let { WorkFieldEdit(edit.originalCoverFileName, it) }
             dao.updateWork(
                 work.copy(
-                    title = title.trim(),
-                    authorDisplay = authorDisplay?.takeIf(String::isNotBlank),
+                    title = if (edit.title == null) work.title else title.trim(),
+                    authorDisplay = if (edit.authorDisplay == null) work.authorDisplay else authorDisplay?.takeIf(String::isNotBlank),
                     kind = kind,
-                    coverFileName = replacementCoverFileName ?: work.coverFileName,
+                    coverFileName = coverEdit.mergeWith(work.coverFileName, "대표 표지가"),
                 ),
             )
             work.coverFileName?.takeIf { previous ->
@@ -298,6 +302,15 @@ internal class LibraryRepositoryImpl @Inject constructor(
             SaveResult.Saved(editionId)
         }
     }
+}
+
+private fun <T> WorkFieldEdit<T>?.mergeWith(
+    current: T,
+    subject: String,
+): T {
+    if (this == null) return current
+    require(current == original || current == updated) { "$subject 다른 곳에서 변경됐어요. 수정 창을 다시 열어 확인해 주세요." }
+    return updated
 }
 
 private fun validateWork(

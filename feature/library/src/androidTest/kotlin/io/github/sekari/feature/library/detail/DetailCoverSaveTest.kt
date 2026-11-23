@@ -9,6 +9,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.CoverStorage
 import io.github.sekari.data.di.MetadataModule
 import io.github.sekari.data.model.NewWorkRequest
+import io.github.sekari.data.model.WorkFieldEdit
+import io.github.sekari.data.model.WorkInfoEdit
 import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.InMemoryLibrary
 import io.github.sekari.data.repository.LibraryRepository
@@ -109,6 +111,22 @@ class DetailCoverSaveTest {
         }
 
     @Test
+    fun staleCoverReplacementKeepsOtherEditorsCoverAndDiscardsUncommittedChanges() =
+        runBlocking {
+            val otherCover = storage.persistCover(preview)
+            val retired = library.repository.updateWorkInfo(workId, WorkInfoEdit(originalCoverFileName = original.name), otherCover)
+            storage.deleteSavedCover(requireNotNull(retired))
+
+            createModel { write -> write() }
+            save()
+            val failure = withTimeout(10_000) { model.saveState.filterIsInstance<DetailSaveState.Failed>().first() }
+            assertEquals(DetailSaveState.Failed(DetailEdit.WORK_INFO, "대표 표지가 다른 곳에서 변경됐어요. 수정 창을 다시 열어 확인해 주세요."), failure)
+            assertEquals(listOf(otherCover), library.coverNames("이전 제목"))
+            assertEquals(listOf(otherCover), savedFiles().map(File::getName))
+            assertFalse(preview.exists())
+        }
+
+    @Test
     fun duplicateSubmissionsBeforeAndAfterSuccessCopyAndUpdateOnlyOnce() =
         runBlocking {
             val committed = CompletableDeferred<Unit>()
@@ -180,14 +198,12 @@ class DetailCoverSaveTest {
         val repository = object : LibraryRepository by library.repository {
             override suspend fun updateWorkInfo(
                 workId: Long,
-                title: String,
-                authorDisplay: String?,
-                kind: String,
+                edit: WorkInfoEdit,
                 replacementCoverFileName: String?,
             ): String? =
                 aroundWrite {
                     roomUpdates++
-                    library.repository.updateWorkInfo(workId, title, authorDisplay, kind, replacementCoverFileName)
+                    library.repository.updateWorkInfo(workId, edit, replacementCoverFileName)
                 }
         }
         val covers = object : CoverRepository by TestCoverRepository(storage) {
@@ -213,7 +229,15 @@ class DetailCoverSaveTest {
 
     private suspend fun save() =
         withContext(Dispatchers.Main.immediate) {
-            model.updateWorkInfo("수정 제목", "수정 작가", "LIGHT_NOVEL", selectedUri)
+            model.updateWorkInfo(
+                WorkInfoEdit(
+                    title = WorkFieldEdit("이전 제목", "수정 제목"),
+                    authorDisplay = WorkFieldEdit(null, "수정 작가"),
+                    kind = WorkFieldEdit("COMIC", "LIGHT_NOVEL"),
+                    originalCoverFileName = original.name,
+                ),
+                selectedUri,
+            )
         }
 
     private fun savedFiles() = requireNotNull(original.parentFile?.listFiles()).toList()

@@ -44,6 +44,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.sekari.data.model.WorkFieldEdit
+import io.github.sekari.data.model.WorkInfoEdit
+import io.github.sekari.data.model.changedWorkField
 import io.github.sekari.domain.model.LibraryWorkDetail
 import io.github.sekari.feature.library.registration.RegistrationKind
 import io.github.sekari.feature.library.workAuthorError
@@ -60,17 +63,18 @@ internal fun WorkInfoEditSheet(
     savedCoverFile: (String) -> File?,
     saving: Boolean,
     saveError: String?,
-    onSave: (title: String, authorDisplay: String?, kind: String, replacementCover: Uri?) -> Unit,
+    onSave: (edit: WorkInfoEdit, replacementCover: Uri?) -> Unit,
     onClearSaveError: () -> Unit,
     onDismiss: () -> Unit,
 ) = key(detail.summary.workId) {
     val originalTitle = rememberSaveable { detail.summary.title }
-    val originalAuthor = rememberSaveable { detail.authorDisplay.orEmpty() }
+    val originalAuthor by rememberSaveable { mutableStateOf(detail.authorDisplay) }
     val originalKind = rememberSaveable { detail.summary.kind }
     var title by rememberSaveable { mutableStateOf(originalTitle) }
-    var author by rememberSaveable { mutableStateOf(originalAuthor) }
+    var author by rememberSaveable { mutableStateOf(originalAuthor.orEmpty()) }
     var kind by rememberSaveable { mutableStateOf(originalKind) }
     var replacementCover by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var originalCoverFileName by rememberSaveable { mutableStateOf(detail.summary.coverFileName) }
     var selectionAttempt by remember { mutableIntStateOf(0) }
     var coverDecoded by remember(replacementCover, selectionAttempt) { mutableStateOf<Boolean?>(null) }
     var pickerError by remember { mutableStateOf<String?>(null) }
@@ -80,10 +84,19 @@ internal fun WorkInfoEditSheet(
     var rejectedAuthorMessage by remember { mutableStateOf<String?>(null) }
     val titleMessage = rejectedTitleMessage ?: titleError
     val authorMessage = rejectedAuthorMessage ?: authorError
-    val authorDisplay = author.takeIf(String::isNotBlank)
-    val changed = title.trim() != originalTitle.trim() ||
-        authorDisplay != originalAuthor.takeIf(String::isNotBlank) ||
-        kind != originalKind || replacementCover != null
+    val edit = WorkInfoEdit(
+        title = if (title.trim() == originalTitle.trim()) null else WorkFieldEdit(originalTitle, title.trim()),
+        authorDisplay = if (author ==
+            originalAuthor.orEmpty()
+        ) {
+            null
+        } else {
+            changedWorkField(originalAuthor, author.takeIf(String::isNotBlank))
+        },
+        kind = changedWorkField(originalKind, kind),
+        originalCoverFileName = originalCoverFileName,
+    )
+    val changed = edit.title != null || edit.authorDisplay != null || edit.kind != null || replacementCover != null
     val canSave = changed && titleError == null && authorError == null && (replacementCover == null || coverDecoded == true)
     val picker = rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && !saving) {
@@ -228,6 +241,7 @@ internal fun WorkInfoEditSheet(
                         TextButton(
                             onClick = {
                                 try {
+                                    if (replacementCover == null) originalCoverFileName = detail.summary.coverFileName
                                     picker.launch(arrayOf("image/*"))
                                 } catch (_: ActivityNotFoundException) {
                                     pickerError = "이미지를 선택할 앱이 없습니다."
@@ -274,7 +288,7 @@ internal fun WorkInfoEditSheet(
                     enabled = !saving,
                 ) { Text(text = "취소") }
                 Button(
-                    onClick = { onSave(title, authorDisplay, kind, replacementCover) },
+                    onClick = { onSave(edit, replacementCover) },
                     enabled = canSave && !saving,
                 ) { Text(text = "저장") }
             }

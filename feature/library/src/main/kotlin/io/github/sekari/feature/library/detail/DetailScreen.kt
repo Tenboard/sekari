@@ -76,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.github.sekari.data.model.Platform
+import io.github.sekari.data.model.WorkInfoEdit
 import io.github.sekari.domain.model.HoldingGrouping
 import io.github.sekari.domain.model.HoldingRow
 import io.github.sekari.domain.model.LibraryCardSummary
@@ -113,7 +114,7 @@ internal fun DetailScreen(
         rawInput: String,
         range: LongRange?,
     ) -> Unit,
-    onUpdateWorkInfo: (title: String, authorDisplay: String?, kind: String, replacementCover: Uri?) -> Unit,
+    onUpdateWorkInfo: (edit: WorkInfoEdit, replacementCover: Uri?) -> Unit,
     onOpenLink: suspend (platform: String, url: String) -> Boolean,
     recentRangeId: Long? = null,
     onUpdateHoldingRange: (
@@ -818,7 +819,7 @@ private fun DetailScreenPreview() {
             onClose = {},
             onAddRange = { _, _, _ -> },
             onAddPlatform = { _, _, _, _ -> },
-            onUpdateWorkInfo = { _, _, _, _ -> },
+            onUpdateWorkInfo = { _, _ -> },
             onOpenLink = { _, _ -> true },
         )
     }

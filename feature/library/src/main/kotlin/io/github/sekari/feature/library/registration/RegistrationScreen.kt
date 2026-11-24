@@ -207,6 +207,8 @@ internal fun RegistrationScreen(
                 scaffoldState = scaffoldState,
                 sheetPeekHeight = peekHeight,
                 sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                // The sheet's drag handler otherwise consumes taps while it is animating.
+                sheetSwipeEnabled = !sheetState.isAnimationRunning,
                 sheetDragHandle = {
                     Box(
                         modifier = Modifier

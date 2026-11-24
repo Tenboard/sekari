@@ -10,6 +10,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -32,6 +33,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
+import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -104,6 +106,29 @@ class RegistrationMetadataIntegrationTest {
         }
 
     @Test
+    fun receivingAShareWhileEditingLetsTheUserKeepOrDiscardTheManualDraft() {
+        val session = showRegistration()
+        val title = compose.onNodeWithTag("registrationTitle")
+        title.performScrollTo().performTextReplacement("작성 중인 작품")
+        compose.runOnIdle { session.incomingShare.value = true }
+
+        compose.onNodeWithText("계속 작성").assertIsDisplayed().performClick()
+        title.assertIsEnabled().assertTextContains("작성 중인 작품")
+        compose.runOnIdle {
+            assertFalse(session.incomingShare.value)
+            assertFalse(session.closeRequested.isCompleted)
+            session.incomingShare.value = true
+        }
+
+        compose.onNodeWithText("버리고 열기").assertIsDisplayed().performClick()
+        compose.waitUntil(5_000) { session.closeRequested.isCompleted }
+        compose.runOnIdle {
+            assertTrue(session.model.closed.value)
+            assertTrue(session.resolvedUrls.isEmpty())
+        }
+    }
+
+    @Test
     fun buttonResolvesSharedUrlParsesRenderedHtmlAndReusesTheSuccessfulResult() {
         val resolved = CompletableDeferred<Unit>()
         val session = showRegistration { originalUrl ->
@@ -162,6 +187,67 @@ class RegistrationMetadataIntegrationTest {
     }
 
     @Test
+    fun sharedPlatformHomeSkipsLookupAndSavesTheOriginalLinkWithAManualTitle() {
+        val home = "https://ridibooks.com/?utm_source=share#top"
+        InMemoryLibrary(instrumentation.targetContext).use { library ->
+            val session = showRegistration(sharedText = home, library = library.repository)
+            compose.onNodeWithText("플랫폼 홈 링크예요.", substring = true).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("fetchMetadata-1").assertIsNotEnabled()
+            compose.onNodeWithTag("metadataStatus").assertDoesNotExist()
+            compose.onNodeWithTag("metadataStatus-1").assertDoesNotExist()
+            compose.onNodeWithTag("link-1").assertTextContains(home)
+            compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement("직접 입력한 작품")
+            compose
+                .onNodeWithTag("registerBook")
+                .performScrollTo()
+                .assertIsEnabled()
+                .performClick()
+            compose.waitUntil(5_000) { session.model.closed.value }
+
+            val entry = runBlocking {
+                library.repository.entries
+                    .first()
+                    .single()
+            }
+            assertEquals("직접 입력한 작품", entry.work.title)
+            assertEquals(home, entry.links.single().url)
+            assertTrue(session.resolvedUrls.isEmpty())
+            assertEquals(0, session.createdCount)
+        }
+    }
+
+    @Test
+    fun pastedPlatformPagesShowGuidanceAndAShortLinkStopsAtTheHomeRedirect() {
+        val short = "https://naver.me/5FERtD2Z"
+        LocalMetadataServer().use { server ->
+            server.redirect("https://series.naver.com/")
+            val session = showRegistration(lookupMetadata = server.lookup::lookup)
+            val field = compose.onNodeWithTag("link-1")
+            val fetch = compose.onNodeWithTag("fetchMetadata-1")
+            field.performScrollTo().performTextReplacement("https://series.naver.com")
+            closeSoftKeyboard()
+            compose.onNodeWithText("플랫폼 홈 링크예요.", substring = true).performScrollTo().assertIsDisplayed()
+            fetch.assertIsNotEnabled()
+            field.performScrollTo().performTextReplacement("https://series.naver.com/search")
+            closeSoftKeyboard()
+            compose.onNodeWithText("이 링크에서는 작품 정보를 불러올 수 없어요.", substring = true).performScrollTo().assertIsDisplayed()
+            fetch.assertIsNotEnabled()
+            assertEquals(0, server.requestCount)
+
+            startFetch(short)
+            compose.waitUntil(5_000) { session.model.state.value.metadata is RegistrationMetadataState.Failed }
+            compose
+                .onNodeWithTag("metadataStatus-1")
+                .performScrollTo()
+                .assertTextContains("이 링크에서는 작품 정보를 불러올 수 없어요. 직접 입력할 수 있어요.")
+            field.assertTextContains(short)
+            compose.onNodeWithTag("registrationTitle").assertIsEnabled()
+            assertEquals(listOf(short), session.resolvedUrls)
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
     fun loadingTheSeriesShortLinkCorrectsThePlatformAndReusesCachedMetadata() {
         val original = "https://naver.me/5FERtD2Z"
         val detail = "https://m.series.naver.com/comic/detail.series?productNo=13278059"
@@ -211,6 +297,48 @@ class RegistrationMetadataIntegrationTest {
                 )
             }
             assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test
+    fun sharedRidiLinkLoadsItsTitleAndCoverOnceAndCancelLeavesRoomEmpty() {
+        val context = instrumentation.targetContext
+        val detail = "https://ridibooks.com/books/1019109406"
+        val allowResponse = CompletableDeferred<Unit>()
+        InMemoryLibrary(context).use { library ->
+            LocalMetadataServer().use { server ->
+                server.html(publicHtml("ridi-detail.html"))
+                server.image(syntheticCoverPng())
+                val session = showRegistration(
+                    sharedText = detail,
+                    library = library.repository,
+                    loadCoverPreview = server.coverLoader(context.cacheDir)::load,
+                    lookupMetadata = { url ->
+                        allowResponse.await()
+                        server.lookup.lookup(url)
+                    },
+                )
+                assertInputsLocked()
+                allowResponse.complete(Unit)
+                awaitCover("불러온 표지")
+                compose.onNodeWithTag("sharedWorkTitle").assertIsDisplayed().assertTextContains("마남 이치")
+                compose.onNodeWithTag("registrationAuthor").assertTextContains("우사자키 시로 그림, 니시 오사무 글")
+                val previewFile = (session.model.coverPreview.value as RegistrationCoverPreview.Ready).file
+                assertTrue(previewFile.isFile)
+
+                compose.onNodeWithTag("cancelSharedDraft").performClick()
+                compose.waitUntil(5_000) { session.closeRequested.isCompleted }
+                assertEquals(listOf(detail), session.resolvedUrls)
+                assertEquals(2, server.requestCount)
+                assertFalse(previewFile.exists())
+                assertTrue(
+                    runBlocking {
+                        library.repository.works
+                            .first()
+                            .isEmpty()
+                    },
+                )
+            }
         }
     }
 
@@ -1058,6 +1186,7 @@ class RegistrationMetadataIntegrationTest {
 
     private fun showRegistration(
         webViewUnavailable: Boolean = false,
+        sharedText: String? = null,
         expireDuringWebViewCreation: Boolean = false,
         metadataTimeoutMillis: Long = REGISTRATION_METADATA_TIMEOUT_MILLIS,
         loadCoverPreview: suspend (String) -> File? = { null },
@@ -1091,7 +1220,10 @@ class RegistrationMetadataIntegrationTest {
                     model = created.model,
                     snackbar = remember { SnackbarHostState() },
                     onMessage = { created.messages += it },
-                    onClose = {},
+                    onClose = { created.closeRequested.complete(Unit) },
+                    sharedText = sharedText,
+                    hasIncomingShare = created.incomingShare.value,
+                    onKeepCurrentDraft = { created.incomingShare.value = false },
                     createMetadataWebView = { context, target, timeout, onResult ->
                         check(!webViewUnavailable) { "Synthetic missing WebView provider" }
                         created.createdCount++
@@ -1128,7 +1260,9 @@ class RegistrationMetadataIntegrationTest {
                 )
             }
         }
-        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand)).performSemanticsAction(SemanticsActions.Expand)
+        if (sharedText == null) {
+            compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand)).performSemanticsAction(SemanticsActions.Expand)
+        }
         return created
     }
 
@@ -1184,6 +1318,8 @@ class RegistrationMetadataIntegrationTest {
     private class Session(
         val model: RegistrationViewModel,
     ) {
+        val incomingShare = mutableStateOf(false)
+        val closeRequested = CompletableDeferred<Unit>()
         val resolvedUrls = CopyOnWriteArrayList<String>()
         val messages = CopyOnWriteArrayList<String>()
         val requests = CopyOnWriteArrayList<String>()

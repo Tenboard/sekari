@@ -8,6 +8,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavEntry
@@ -37,11 +40,25 @@ private fun detailPopTransition() = EnterTransition.None togetherWith slideOutHo
 internal fun SekariNavHost(
     snackbar: SnackbarHostState,
     onMessage: (String) -> Unit,
+    pendingShare: SekariDestination.Registration?,
+    onShareHandled: (SekariDestination.Registration) -> Unit,
 ) {
     val activityOwner = checkNotNull(LocalViewModelStoreOwner.current)
     val backStack = rememberNavBackStack(SekariDestination.Library)
     val onBack: () -> Unit = { backStack.goBack() }
     val onAdd: () -> Unit = { backStack.openRegistration() }
+    val top = backStack.lastOrNull()
+    val latestShare by rememberUpdatedState(newValue = pendingShare)
+    LaunchedEffect(
+        key1 = pendingShare,
+        key2 = top,
+    ) {
+        if (pendingShare == null || top is SekariDestination.Detail || (top is SekariDestination.Registration && top != pendingShare)) {
+            return@LaunchedEffect
+        }
+        backStack.openSharedRegistration(pendingShare)
+        onShareHandled(pendingShare)
+    }
 
     NavDisplay(
         backStack = backStack,
@@ -60,7 +77,18 @@ internal fun SekariNavHost(
                 metadata = if (key is SekariDestination.Detail) detailTransitions else emptyMap(),
             ) { entryKey ->
                 val destination = entryKey as SekariDestination
-                val closeEntry: () -> Unit = { if (backStack.lastOrNull() == destination) onBack() }
+                val replacement = latestShare?.takeIf { it != destination && backStack.lastOrNull() == destination }
+                val closeEntry: () -> Unit = {
+                    if (backStack.lastOrNull() == destination) {
+                        val pending = latestShare?.takeUnless { it == destination }
+                        if (pending != null) {
+                            backStack.openSharedRegistration(pending)
+                            onShareHandled(pending)
+                        } else {
+                            onBack()
+                        }
+                    }
+                }
                 // Switch the title, navigation bar, and body as one entry.
                 LibraryShell(
                     destination = destination,
@@ -81,6 +109,8 @@ internal fun SekariNavHost(
                             DetailRoute(
                                 workId = destination.workId,
                                 onClose = closeEntry,
+                                hasIncomingShare = replacement != null,
+                                onKeepCurrentDraft = { replacement?.let(onShareHandled) },
                             )
                         }
 
@@ -110,6 +140,9 @@ internal fun SekariNavHost(
                                 snackbar = snackbar,
                                 onMessage = onMessage,
                                 onClose = closeEntry,
+                                sharedText = destination.sharedText,
+                                hasIncomingShare = replacement != null,
+                                onKeepCurrentDraft = { replacement?.let(onShareHandled) },
                             )
                         }
                     }

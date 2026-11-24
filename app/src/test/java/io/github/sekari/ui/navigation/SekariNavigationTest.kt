@@ -62,6 +62,31 @@ class SekariNavigationTest {
     }
 
     @Test
+    fun incomingShareOpensAboveLibraryEvenFromAnotherWorksDetail() {
+        val stack = mutableListOf<NavKey>(SekariDestination.Library)
+        stack.openWork(5)
+        val share = SekariDestination.Registration(sharedText = "https://naver.me/5FERtD2Z")
+        stack.openSharedRegistration(share)
+        assertEquals(listOf(SekariDestination.Library, share), stack)
+        stack.goBack()
+        assertEquals(listOf(SekariDestination.Library), stack)
+    }
+
+    @Test
+    fun receivingTheSameLinkAgainReplacesTheDraftWithANewEntry() {
+        val stack = mutableListOf<NavKey>(SekariDestination.Library)
+        val original = SekariDestination.Registration(sharedText = "https://link.ridi.com/m2btumd")
+        val repeatedShare = SekariDestination.Registration(sharedText = original.sharedText)
+        assertNotEquals(original.id, repeatedShare.id)
+        stack.openSharedRegistration(original)
+        stack.openSharedRegistration(repeatedShare)
+        stack.openSharedRegistration(repeatedShare)
+        assertEquals(listOf(SekariDestination.Library, repeatedShare), stack)
+        stack.goBack()
+        assertEquals(listOf(SekariDestination.Library), stack)
+    }
+
+    @Test
     fun lateScreenClicksDoNotChangeTheSelectedTab() {
         val stack = mutableListOf<NavKey>(SekariDestination.Library)
         stack.selectTab(SekariDestination.More)

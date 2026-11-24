@@ -72,6 +72,7 @@ internal fun RegistrationForm(
     coverReadyForSave: Boolean = true,
     saving: Boolean = false,
     onRegister: () -> Unit = {},
+    header: @Composable () -> Unit = {},
 ) {
     val enabled = !state.inputLocked && !saving
     val validation = state.validation
@@ -85,6 +86,7 @@ internal fun RegistrationForm(
             ).testTag("registrationForm")
             .padding(top = 8.dp, bottom = 22.dp),
     ) {
+        header()
         if (loading) {
             LoadingBanner(onAction = onAction)
         }
@@ -409,8 +411,10 @@ private fun PlatformRegistration(
                 )
                 if (link.canLookupMetadata) {
                     SupportText(message = "불러오면 이 작품의 제목·작가·표지를 링크에서 확인한 값으로 덮어써요. 이 항목의 플랫폼도 링크에 맞추고, 보유 범위는 유지해요.")
+                } else if (link.isPlatformHome) {
+                    SupportText(message = "플랫폼 홈 링크예요. 작품 상세 페이지에서 다시 공유하거나 직접 입력해 주세요.")
                 } else if (link.url != null && link.error == null) {
-                    SupportText(message = "이 링크는 자동 조회를 지원하지 않아요. 작품 정보를 직접 입력해 주세요.")
+                    SupportText(message = "이 링크에서는 작품 정보를 불러올 수 없어요. 직접 입력해 주세요.")
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(

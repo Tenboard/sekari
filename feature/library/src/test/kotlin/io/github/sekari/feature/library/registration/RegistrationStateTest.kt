@@ -369,7 +369,7 @@ class RegistrationStateTest {
         val changed =
             reduceRegistration(
                 cancelled,
-                RegistrationAction.LinkChanged(1, "https://ridibooks.com/books/new"),
+                RegistrationAction.LinkChanged(1, "https://ridibooks.com/books/42"),
             )
         val newer = reduceRegistration(changed, RegistrationAction.MetadataStarted(1, 11))
         assertEquals(
@@ -391,7 +391,7 @@ class RegistrationStateTest {
     @Test
     fun lateFailuresAlsoCheckTheRequestUrlAndPlatform() {
         val loading = reduceRegistration(linkedState(), RegistrationAction.MetadataStarted(1, 10))
-        val otherUrl = loading.copy(items = loading.items.map { it.copy(rawLink = "https://ridibooks.com/books/other") })
+        val otherUrl = loading.copy(items = loading.items.map { it.copy(rawLink = "https://ridibooks.com/books/42") })
         assertEquals(
             otherUrl,
             reduceRegistration(otherUrl, RegistrationAction.MetadataFailed(10, "이전 링크 실패")),
@@ -661,13 +661,24 @@ class RegistrationStateTest {
     }
 
     @Test
+    fun editingTextAroundASharedUrlKeepsItsSourceButClearingAndRetypingItDoesNot() {
+        val shared = RegistrationUiState(items = listOf(RegistrationItem(1, rawLink = ridiUrl, urlSource = ValueSource.SHARED_TEXT)))
+        val withCaption = reduceRegistration(shared, RegistrationAction.LinkChanged(1, "제목 정정\n$ridiUrl"))
+        assertEquals(ValueSource.SHARED_TEXT, withCaption.items.single().urlSource)
+
+        val cleared = reduceRegistration(withCaption, RegistrationAction.LinkChanged(1, ""))
+        val retyped = reduceRegistration(cleared, RegistrationAction.LinkChanged(1, ridiUrl))
+        assertEquals(ValueSource.USER, retyped.items.single().urlSource)
+    }
+
+    @Test
     fun restoringSuccessfulDraftKeepsFieldsButDropsTransientMetadataAndStatuses() {
         val loading = reduceRegistration(kakaoState(), RegistrationAction.MetadataStarted(1, 10))
         val succeeded = reduceRegistration(loading, RegistrationAction.MetadataSucceeded(10, kakaoResult()))
         val saved = succeeded.toSavedValues()
         val restored = registrationStateFromSavedValues(saved)!!
 
-        assertEquals("4", saved.first())
+        assertEquals("5", saved.first())
         assertEquals(succeeded.title, restored.title)
         assertEquals(succeeded.author, restored.author)
         assertEquals(succeeded.items.single().copy(metadataResult = null), restored.items.single())

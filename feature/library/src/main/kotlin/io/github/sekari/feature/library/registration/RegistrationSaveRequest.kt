@@ -35,5 +35,6 @@ private fun RegistrationItem.toNewWorkItem(metadataCache: Map<String, WorkMetada
         rawInput = rawLink,
         metadata = applied?.takeIf { it.resolvedPlatform == platform },
         ranges = ranges.mapNotNull(RegistrationRange::toNumberRange),
+        urlSource = urlSource,
     )
 }

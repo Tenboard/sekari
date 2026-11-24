@@ -3,6 +3,7 @@ package io.github.sekari.feature.library.registration
 import io.github.sekari.data.metadata.WorkMetadataResult
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.ShareInputError
+import io.github.sekari.data.model.ValueSource
 import io.github.sekari.data.share.parseShareInput
 import io.github.sekari.data.validation.MAX_SHARE_LENGTH
 import io.github.sekari.feature.library.holdingRangeError
@@ -45,6 +46,7 @@ internal data class RegistrationItem(
     val unit: RegistrationUnit? = null,
     val ranges: List<RegistrationRange> = emptyList(),
     val metadataResult: WorkMetadataResult? = null,
+    val urlSource: ValueSource? = null,
 ) {
     val hasInput: Boolean
         get() = platform != Platform.UNKNOWN || rawLink.isNotBlank() || unit != null || ranges.any { it.hasInput }
@@ -96,6 +98,7 @@ internal data class RegistrationLinkInfo(
     val url: String? = null,
     val detectedPlatform: Platform = Platform.UNKNOWN,
     val supported: Boolean = false,
+    val isPlatformHome: Boolean = false,
     val error: String? = null,
 ) {
     val canLookupMetadata: Boolean get() = url != null && error == null && supported
@@ -118,6 +121,7 @@ internal fun parseRegistrationLink(rawLink: String): RegistrationLinkInfo {
         url = parsed.originalUrl,
         detectedPlatform = parsed.urlPlatform,
         supported = parsed.canFetchMetadata,
+        isPlatformHome = parsed.isPlatformHome,
         error =
             when (parsed.error) {
                 ShareInputError.INPUT_TOO_LONG -> "링크 또는 공유 내용은 ${MAX_SHARE_LENGTH}자 이내로 입력해 주세요."
@@ -427,8 +431,17 @@ internal fun reduceRegistration(
 
         is RegistrationAction.LinkChanged -> {
             changeItem(action.itemId) { item ->
-                val result = item.metadataResult?.takeIf { it.originalUrl == parseRegistrationLink(action.value).url }
-                item.copy(rawLink = action.value, metadataResult = result)
+                val newUrl = parseRegistrationLink(action.value).url
+                val source = if (item.urlSource == ValueSource.SHARED_TEXT && newUrl != parseRegistrationLink(item.rawLink).url) {
+                    ValueSource.USER
+                } else {
+                    item.urlSource
+                }
+                item.copy(
+                    rawLink = action.value,
+                    metadataResult = item.metadataResult?.takeIf { it.originalUrl == newUrl },
+                    urlSource = source,
+                )
             }.copy(metadata = RegistrationMetadataState.NotRequested)
         }
 

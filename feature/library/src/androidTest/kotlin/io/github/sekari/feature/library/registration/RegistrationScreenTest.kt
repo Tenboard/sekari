@@ -24,6 +24,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -237,6 +238,51 @@ class RegistrationScreenTest {
     fun collapsedCoverAreaShowsPlatformAndOwnedVolumeCount() {
         compose.setContent { Registration(initial = populated()) }
         compose.onNodeWithText("리디 3권").assertIsDisplayed()
+    }
+
+    @Test
+    fun formTapIsHandledWhileTheSheetExpands() {
+        compose.setContent { Registration() }
+        val handle = compose.onNodeWithTag("registrationDragHandle", useUnmergedTree = true)
+        val collapsedY = handle.fetchSemanticsNode().boundsInRoot.top
+        compose.mainClock.autoAdvance = false
+
+        compose
+            .onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand))
+            .performSemanticsAction(SemanticsActions.Expand)
+        compose.mainClock.advanceTimeBy(64)
+        assertTrue(handle.fetchSemanticsNode().boundsInRoot.top < collapsedY)
+        compose.onNodeWithTag("registrationSheet").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "반쯤 열림"),
+        )
+
+        compose.onNodeWithTag("kind-COMIC").assertIsDisplayed().performTouchInput { click() }
+        compose.mainClock.autoAdvance = true
+
+        assertEquals(RegistrationKind.COMIC, current().kind)
+    }
+
+    @Test
+    fun formTapIsHandledAfterTheWindowShrinksDuringASheetDrag() {
+        var height by mutableStateOf(640.dp)
+        compose.setContent {
+            DeviceConfigurationOverride(override = DeviceConfigurationOverride.ForcedSize(DpSize(360.dp, height))) {
+                Registration()
+            }
+        }
+        val handle = compose.onNodeWithTag("registrationDragHandle", useUnmergedTree = true)
+        val collapsedY = handle.fetchSemanticsNode().boundsInRoot.top
+        handle.performTouchInput {
+            down(position = center)
+            repeat(4) { moveBy(delta = Offset(0f, -16.dp.toPx())) }
+        }
+        assertTrue(handle.fetchSemanticsNode().boundsInRoot.top < collapsedY)
+
+        compose.runOnIdle { height = 350.dp }
+        handle.performTouchInput { up() }
+        val title = compose.onNodeWithTag("registrationTitle")
+        title.assertIsDisplayed().performTouchInput { click() }
+        title.assertIsFocused()
     }
 
     @Test

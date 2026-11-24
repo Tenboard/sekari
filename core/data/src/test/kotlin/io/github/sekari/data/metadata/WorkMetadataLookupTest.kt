@@ -110,8 +110,10 @@ class WorkMetadataLookupTest {
         }
 
     @Test
-    fun naverShortLinkUsesTheFinalSeriesPageAndReturnsHtmlCandidates() =
+    fun naverShortLinkFollowsTheRecordedDetailRedirectsAndUsesTheFinalProductNumber() =
         runBlocking {
+            server.enqueue(redirect("https://m.series.naver.com/comic/detail.nhn?originalProductId=669235"))
+            server.enqueue(redirect("https://m.series.naver.com/comic/detail.series?originalProductId=669235"))
             server.enqueue(redirect(seriesDetailUrl))
             server.enqueue(html(fixture("naver-series-detail.html")))
 
@@ -127,7 +129,7 @@ class WorkMetadataLookupTest {
                 result.metadata.coverImageUrl,
             )
             assertEquals(candidate("13278059"), result.metadata.contentId)
-            assertEquals(2, server.requestCount)
+            assertEquals(4, server.requestCount)
         }
 
     @Test
@@ -193,6 +195,29 @@ class WorkMetadataLookupTest {
         }
 
     @Test
+    fun directHomeSearchAndUnrecognizedDetailPathsMakeNoRequests() =
+        runBlocking {
+            val lookup = lookup()
+            for (url in listOf(
+                "https://ridibooks.com",
+                "https://ridibooks.com/?utm_source=share#top",
+                "https://ridibooks.com/search?q=title",
+                "https://ridibooks.com/books/123/chapters",
+                "https://series.naver.com/",
+                "https://m.series.naver.com/comic/list.series",
+                "https://m.series.naver.com/comic/detail.series?productNo=1&productNo=2",
+                "https://naver.me/",
+                "https://link.ridi.com/",
+            )) {
+                assertEquals(
+                    MetadataLookupResult.Failure.Fetch(HtmlFetchResult.Failure(url, HtmlFetchFailureReason.UNSUPPORTED_URL)),
+                    lookup.lookup(url),
+                )
+            }
+            assertEquals(0, server.requestCount)
+        }
+
+    @Test
     fun unsupportedKakaoPathsKeepTheResolverFailureWithoutFetching() =
         runBlocking {
             val lookup = lookup()
@@ -223,15 +248,23 @@ class WorkMetadataLookupTest {
     fun unsupportedRedirectsStopBeforeRequestingTheirDestination() =
         runBlocking {
             val lookup = lookup()
-            for (url in listOf(seriesSharedUrl, kakaoSharedUrl)) {
+            for ((url, destination) in listOf(
+                seriesSharedUrl to "https://outside.example.test/work",
+                kakaoSharedUrl to "https://outside.example.test/work",
+                seriesSharedUrl to "https://series.naver.com/?utm_source=share",
+                ridiSharedUrl to "https://ridibooks.com/search?q=title",
+                seriesSharedUrl to "https://m.series.naver.com/comic/detail.nhn?originalProductId=wrong",
+                seriesSharedUrl to "https://m.series.naver.com/comic/detail.series?originalProductId=1&originalProductId=2",
+                kakaoSharedUrl to "https://page.kakao.com/",
+            )) {
                 val before = server.requestCount
-                server.enqueue(redirect("https://outside.example.test/work"))
+                server.enqueue(redirect(destination))
 
                 assertEquals(
                     MetadataLookupResult.Failure.Fetch(HtmlFetchResult.Failure(url, HtmlFetchFailureReason.UNSUPPORTED_URL, 302)),
                     lookup.lookup(url),
                 )
-                assertEquals(before + 1, server.requestCount)
+                assertEquals(destination, before + 1, server.requestCount)
             }
         }
 
@@ -273,33 +306,24 @@ class WorkMetadataLookupTest {
         }
 
     @Test
-    fun kakaoBlockedPagesAndDifferentContentIdsDoNotProduceWebViewTargets() =
+    fun kakaoSharedLinkKeepsTheBlockedPageReasonForARecognizedBridge() =
         runBlocking {
-            val lookup = lookup()
-            for ((destination, body, reason) in listOf(
-                Triple(fixtureBridgeUrl(), "<title>카카오계정 로그인</title>", KakaoPageResolveFailureReason.BLOCKED_PAGE),
-                Triple("https://page.kakao.com/content/999", "<html></html>", KakaoPageResolveFailureReason.UNVERIFIED_TARGET),
-            )) {
-                val before = server.requestCount
-                server.enqueue(redirect(destination))
-                server.enqueue(html(body))
-
-                assertEquals(MetadataLookupResult.Failure.Resolve(reason), lookup.lookup(kakaoSharedUrl))
-                assertEquals(before + 2, server.requestCount)
-            }
+            server.enqueue(redirect(fixtureBridgeUrl()))
+            server.enqueue(html("<title>카카오계정 로그인</title>"))
+            assertEquals(MetadataLookupResult.Failure.Resolve(KakaoPageResolveFailureReason.BLOCKED_PAGE), lookup().lookup(kakaoSharedUrl))
+            assertEquals(2, server.requestCount)
         }
 
     @Test
-    fun naverRedirectToKakaoDoesNotReplaceTheOriginalUrlOrStartAnotherLookup() =
+    fun naverRedirectToKakaoStopsBeforeFetchingTheDestinationOrStartingAWebView() =
         runBlocking {
             server.enqueue(redirect(kakaoDetailUrl))
-            server.enqueue(html(fixture("kakao-content-shell.html")))
 
             assertEquals(
-                MetadataLookupResult.Failure.Parse(MetadataParseFailureReason.INVALID_PAGE),
+                MetadataLookupResult.Failure.Fetch(HtmlFetchResult.Failure(seriesSharedUrl, HtmlFetchFailureReason.UNSUPPORTED_URL, 302)),
                 lookup().lookup(seriesSharedUrl),
             )
-            assertEquals(2, server.requestCount)
+            assertEquals(1, server.requestCount)
         }
 
     @Test

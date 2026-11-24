@@ -113,9 +113,11 @@ class ShareInputParserTest {
     }
 
     @Test
-    fun exactSupportedHostsAllowLookupWithoutClaimingThatTheyAreWorkPages() {
+    fun platformHomeLinksKeepTheirOriginalUrlForManualRegistration() {
         val cases = mapOf(
+            "https://ridibooks.com" to Platform.RIDI,
             "https://ridibooks.com/" to Platform.RIDI,
+            "https://ridibooks.com/?utm_source=share#top" to Platform.RIDI,
             "https://www.ridibooks.com/" to Platform.RIDI,
             "https://series.naver.com/" to Platform.NAVER_SERIES,
             "https://m.series.naver.com/" to Platform.NAVER_SERIES,
@@ -127,7 +129,29 @@ class ShareInputParserTest {
             assertEquals(url, parsed.originalUrl)
             assertEquals(WorkMetadata(), parsed.candidates)
             assertNull(parsed.error)
-            assertTrue(parsed.canFetchMetadata)
+            assertTrue(url, parsed.isPlatformHome)
+            assertFalse(url, parsed.canFetchMetadata)
+        }
+    }
+
+    @Test
+    fun unsupportedPathsKeepSharedCandidatesAndStayAvailableForManualInput() {
+        for (url in listOf(
+            "https://ridibooks.com/search?q=title",
+            "https://series.naver.com/comic/detail.series?categoryNo=2",
+            "https://page.kakao.com/content/123/chapters",
+            "https://link.ridi.com/",
+            "https://naver.me/",
+            "https://example.com/",
+        )) {
+            val raw = "공유 제목\n$url"
+            val parsed = parseShareInput(raw)
+            assertEquals(raw, parsed.rawText)
+            assertEquals(url, parsed.originalUrl)
+            assertEquals("공유 제목", parsed.candidates.title?.value)
+            assertNull(parsed.error)
+            assertFalse(url, parsed.isPlatformHome)
+            assertFalse(url, parsed.canFetchMetadata)
         }
     }
 
@@ -284,20 +308,20 @@ class ShareInputParserTest {
 
     @Test
     fun kakaoQueryParametersStayUntouchedWithoutProducingContentIdCandidates() {
-        val queries = listOf(
-            "utm_source=sh_more&series_id=52742170",
-            "series_id=abc",
-            "series_id=52742170&series_id=12345",
-            "series%5Fid=%35%32%37%34%32%31%37%30&token=a%2Fb+Z",
+        val queries = mapOf(
+            "utm_source=sh_more&series_id=52742170" to true,
+            "series_id=abc" to false,
+            "series_id=52742170&series_id=12345" to false,
+            "series%5Fid=%35%32%37%34%32%31%37%30&token=a%2Fb+Z" to true,
         )
-        for (query in queries) {
+        for ((query, canFetch) in queries) {
             val url = "https://link-page.kakao.com/open/content?$query#keep%2FPart"
             val parsed = parseShareInput(url)
             assertEquals(url, parsed.rawText)
             assertEquals(url, parsed.originalUrl)
             assertNull(query, parsed.candidates.contentId)
             assertNull(parsed.error)
-            assertTrue(parsed.canFetchMetadata)
+            assertEquals(query, canFetch, parsed.canFetchMetadata)
         }
     }
 

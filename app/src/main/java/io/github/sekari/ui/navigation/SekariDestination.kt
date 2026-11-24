@@ -24,8 +24,12 @@ internal sealed interface SekariDestination : NavKey {
 
     @Serializable
     data class Registration(
-        val id: String,
-    ) : SekariDestination
+        val id: String = UUID.randomUUID().toString(),
+        val sharedText: String? = null,
+    ) : SekariDestination {
+        // Navigation 3 uses this for saved entry keys. Keep the shared text out of those keys.
+        override fun toString(): String = "Registration(id=$id)"
+    }
 }
 
 internal fun MutableList<NavKey>.selectTab(destination: SekariDestination) {
@@ -51,6 +55,12 @@ internal fun MutableList<NavKey>.goBack() {
 internal fun MutableList<NavKey>.openRegistration() {
     if (lastOrNull() == SekariDestination.Library) {
         // A new entry must not reuse a closing registration's ViewModel.
-        add(SekariDestination.Registration(UUID.randomUUID().toString()))
+        add(SekariDestination.Registration())
     }
+}
+
+internal fun MutableList<NavKey>.openSharedRegistration(share: SekariDestination.Registration) {
+    if (lastOrNull() == share) return
+    selectTab(SekariDestination.Library)
+    add(share)
 }

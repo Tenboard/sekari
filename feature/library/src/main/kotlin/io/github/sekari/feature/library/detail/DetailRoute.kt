@@ -23,6 +23,8 @@ private val seriesAppPackages = listOf("com.nhn.android.nbooks", "com.nhn.androi
 @Composable
 fun DetailRoute(
     workId: Long,
+    hasIncomingShare: Boolean = false,
+    onKeepCurrentDraft: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     val model = hiltViewModel<DetailViewModel, DetailViewModel.Factory>(creationCallback = { it.create(workId) })
@@ -36,6 +38,8 @@ fun DetailRoute(
         state = state,
         savedCoverFile = model::savedCoverFile,
         onClose = onClose,
+        hasIncomingShare = hasIncomingShare,
+        onKeepCurrentDraft = onKeepCurrentDraft,
         onAddRange = model::addHoldingRange,
         onUpdateHoldingRange = model::updateHoldingRange,
         recentRangeId = recentRangeId,

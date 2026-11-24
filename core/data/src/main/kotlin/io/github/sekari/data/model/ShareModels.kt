@@ -23,4 +23,5 @@ data class ParsedShare(
     val candidates: WorkMetadata = WorkMetadata(),
     val canFetchMetadata: Boolean = false,
     val error: ShareInputError? = null,
+    val isPlatformHome: Boolean = false,
 )

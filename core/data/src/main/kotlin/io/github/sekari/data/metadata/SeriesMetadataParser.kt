@@ -114,15 +114,7 @@ class SeriesMetadataParser @Inject constructor() {
         return textCandidate(authors.joinToString(", "))
     }
 
-    private fun seriesContentId(url: String): String? {
-        val uri = WebUrl.parseOrNull(url) ?: return null
-        if (MetadataUrlPolicy.validate(url) != null || platformFromHost(uri.host) != Platform.NAVER_SERIES ||
-            uri.rawPath != "/comic/detail.series"
-        ) {
-            return null
-        }
-        return uri.singleQueryParameter("productNo")?.takeIf { it.isNotEmpty() && it.all { char -> char in '0'..'9' } }
-    }
+    private fun seriesContentId(url: String): String? = MetadataUrlPolicy.parseAllowedUri(url)?.seriesContentId()
 
     private fun metaValues(
         document: Document,

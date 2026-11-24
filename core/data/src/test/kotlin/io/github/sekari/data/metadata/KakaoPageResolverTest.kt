@@ -9,6 +9,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.QueueDispatcher
 import mockwebserver3.SocketEffect
 import okhttp3.Call
 import okhttp3.EventListener
@@ -42,6 +43,7 @@ class KakaoPageResolverTest {
 
     @Before
     fun startServer() {
+        server.dispatcher = QueueDispatcher().apply { setFailFast(MockResponse.Builder().code(500).build()) }
         server.useHttps(serverCertificates.sslSocketFactory())
         server.protocols = listOf(Protocol.HTTP_1_1)
         server.start(InetAddress.getByAddress("localhost", byteArrayOf(127, 0, 0, 1)), 0)
@@ -128,7 +130,7 @@ class KakaoPageResolverTest {
         }
 
     @Test
-    fun bridgeTargetsMustBeUniqueSameWorkHttpsDetailUrls() =
+    fun malformedOrDifferentWorkRedirectTargetsAreRejectedBeforeFetchingThem() =
         runBlocking {
             val badPages = listOf(
                 "https://page.kakao.com/content/99999999",
@@ -155,11 +157,15 @@ class KakaoPageResolverTest {
             for (destination in badDestinations) {
                 val before = server.requestCount
                 server.enqueue(redirect(destination))
-                server.enqueue(html())
 
-                failure(resolver.resolve(sharedUrl), KakaoPageResolveFailureReason.UNVERIFIED_TARGET)
+                val rejected = failure(resolver.resolve(sharedUrl), KakaoPageResolveFailureReason.FETCH_FAILED)
 
-                assertEquals("Unexpected follow-up request for $destination", before + 2, server.requestCount)
+                assertEquals(
+                    destination,
+                    HtmlFetchResult.Failure(sharedUrl, HtmlFetchFailureReason.UNSUPPORTED_URL, 302),
+                    rejected.fetchFailure,
+                )
+                assertEquals("Unexpected follow-up request for $destination", before + 1, server.requestCount)
             }
         }
 

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -69,6 +70,51 @@ class DetailScreenTest {
     private fun detailText(text: String): SemanticsNodeInteraction {
         compose.onNodeWithTag("detailList").performScrollToNode(hasText(text))
         return compose.onNodeWithText(text)
+    }
+
+    @Test
+    fun incomingShareKeepsWorkEditsAndWaitsForTheirSave() {
+        val detail = LibraryWorkDetail(LibraryCardSummary(1, "기존 작품", "COMIC"), null, emptyList())
+        var incoming by mutableStateOf(false)
+        var saveState by mutableStateOf<DetailSaveState>(DetailSaveState.Idle)
+        var opened = 0
+        compose.setContent {
+            DetailScreen(
+                state = DetailState.Ready(detail),
+                savedCoverFile = { null },
+                onClose = {
+                    opened++
+                    incoming = false
+                },
+                onUpdateWorkInfo = { _, _ -> saveState = DetailSaveState.Saving(DetailEdit.WORK_INFO) },
+                onAddPlatform = unexpectedPlatformSave,
+                onAddRange = unexpectedRangeSave,
+                onOpenLink = { _, _ -> error("Unexpected link open") },
+                saveState = saveState,
+                onClearSaveResult = { saveState = DetailSaveState.Idle },
+                hasIncomingShare = incoming,
+                onKeepCurrentDraft = { incoming = false },
+            )
+        }
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("작품 정보 수정").performClick()
+        compose.onNodeWithTag("editWorkTitle").performTextReplacement("수정 중인 제목")
+        compose.runOnIdle { incoming = true }
+        compose.onNodeWithText("계속 작성").performClick()
+        compose.onNodeWithTag("editWorkTitle").assertTextContains("수정 중인 제목")
+
+        compose.onNodeWithText("저장").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(DetailSaveState.Saving(DetailEdit.WORK_INFO), saveState)
+            incoming = true
+        }
+        compose.onNodeWithText("버리고 열기").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(0, opened)
+            saveState = DetailSaveState.Saved(DetailEdit.WORK_INFO)
+        }
+        compose.waitUntil(5_000) { opened == 1 }
+        compose.onNodeWithTag("editWorkTitle").assertDoesNotExist()
     }
 
     @Test

@@ -209,6 +209,17 @@ class RegistrationResultTest {
         detailText("작품 · 단행본").assertIsDisplayed()
         detailText("총 3권 보유").assertIsDisplayed()
         detailText("1~3권").assertIsDisplayed()
+        assertOpensUrl(detailText(replacement), replacement)
+        detailText("연재").performClick()
+        detailText("총 12화 보유").assertIsDisplayed()
+        detailText("1~12화").assertIsDisplayed()
+        detailText(episodeUrl).assertIsDisplayed()
+    }
+
+    private fun assertOpensUrl(
+        item: SemanticsNodeInteraction,
+        expectedUrl: String,
+    ) {
         val openedUrl = AtomicReference<String?>()
         IntentStubberRegistry.load { intent ->
             if (intent.action == Intent.ACTION_VIEW) {
@@ -219,16 +230,12 @@ class RegistrationResultTest {
             }
         }
         try {
-            detailText(replacement).performClick()
+            item.performClick()
             compose.waitUntil(5_000) { openedUrl.get() != null }
-            assertEquals(replacement, openedUrl.get())
+            assertEquals(expectedUrl, openedUrl.get())
         } finally {
             IntentStubberRegistry.reset()
         }
-        detailText("연재").performClick()
-        detailText("총 12화 보유").assertIsDisplayed()
-        detailText("1~12화").assertIsDisplayed()
-        detailText(episodeUrl).assertIsDisplayed()
     }
 
     @Test
@@ -313,6 +320,35 @@ class RegistrationResultTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("6권").fetchSemanticsNodes().isNotEmpty() }
         detailText("6권").assertIsDisplayed()
         compose.onNodeWithText("1~6권").assertDoesNotExist()
+    }
+
+    @Test
+    fun platformGroupingMergesAdjacentRangesOnReentryAndOpensTheOriginalLink() {
+        registerWork(includeEpisode = false)
+        val card = compose.onNodeWithContentDescription(title, substring = true)
+        card.performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("권 추가").performClick()
+        compose.onNodeWithTag("detailRangeStart").performTextReplacement("4")
+        compose.onNodeWithTag("detailRangeEnd").performTextReplacement("8")
+        compose.onNodeWithText("추가").assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 8권 보유").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("묶음 정렬").performClick()
+        compose.onNodeWithText("플랫폼별 묶음").performClick()
+
+        pressBack()
+        card.assertIsDisplayed().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 8권 보유").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("묶음 정렬").performClick()
+        compose.onNodeWithText("플랫폼별 묶음").assertIsSelected()
+        compose.onNodeWithText("닫기").performClick()
+        detailText("총 8권 보유").assertIsDisplayed()
+        detailText("리디").assertIsDisplayed()
+        detailText(volumeUrl).assertIsDisplayed()
+        assertEquals(listOf(1L..3L, 4L..8L), savedVolumeRanges(workIdFor(title), volumeUrl).values.toList())
+        assertOpensUrl(detailText("1~8권"), "ridi://ContentsHome/1019109406/share")
     }
 
     @Test

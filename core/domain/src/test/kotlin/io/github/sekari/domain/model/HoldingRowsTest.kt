@@ -48,20 +48,16 @@ class HoldingRowsTest {
     }
 
     @Test
-    fun adjacentRangesOnOneLinkKeepBothOriginalIdsInTheMergedRow() {
+    fun rangeAndPlatformViewsMergeAdjacentRangesOnOneLinkAndKeepEightOwnedVolumes() {
         val originals = listOf(LibraryHoldingRange(42, 1L..3L), LibraryHoldingRange(19, 4L..8L))
         val holding = ridi.holding.copy(ranges = originals)
         val detail = volumes.copy(holdingsByPlatform = mapOf(ridi.platform to listOf(holding)))
 
-        val row = detail.holdingRows(HoldingGrouping.RANGE).single()
-
-        assertEquals(listOf(1L..8L), row.ranges)
-        assertEquals(
-            originals,
-            row.sources
-                .single()
-                .holding.ranges,
-        )
+        for (grouping in listOf(HoldingGrouping.RANGE, HoldingGrouping.PLATFORM)) {
+            val row = detail.holdingRows(grouping).single()
+            assertEquals(listOf(1L..8L), row.ranges)
+            assertEquals(listOf(HoldingSource(ridi.platform, holding)), row.sources)
+        }
         assertEquals(8L, detail.ownedCount)
     }
 
@@ -135,6 +131,7 @@ class HoldingRowsTest {
             1L..1L to listOf(ridiEpisodes),
         )
         val ridiPlatformRow = episodes.holdingRows(HoldingGrouping.PLATFORM).single { it.sources.first().platform == ridi.platform }
+        assertEquals(listOf(1L..5L, 4L..7L), ridiPlatformRow.ranges)
         assertEquals(listOf(ridiEpisodes, otherRidi), ridiPlatformRow.sources)
         val ranges = episodes.holdingRows(HoldingGrouping.RANGE)
         val numbers = episodes.holdingRows(HoldingGrouping.INDIVIDUAL)

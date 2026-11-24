@@ -79,12 +79,14 @@ class RegistrationSaveRequestTest {
             listOf("1", "기존 제목", "내 작가", "UNKNOWN", "false", "true", "2", "false", "1", "1", "RIDI", url, "", "0"),
             listOf("2", "기존 제목", "내 작가", "UNKNOWN", "1", "true", "2", "false", "1", "1", "RIDI", url, "", "0"),
             listOf("3", "기존 제목", "내 작가", "UNKNOWN", "1", "true", "2", "0", "1", "1", "RS", url, "", "0"),
+            listOf("4", "기존 제목", "내 작가", "UNKNOWN", "1", "2", "0", "1", "1", "RS", url, "", "0"),
         )) {
             val restored = requireNotNull(registrationStateFromSavedValues(draft))
             assertEquals("기존 제목", restored.title)
             assertEquals("내 작가", restored.author)
             assertEquals(Platform.RIDI, restored.items.single().platform)
-            if (draft.first() == "3") {
+            assertNull(restored.items.single().urlSource)
+            if (draft.first() in listOf("3", "4")) {
                 assertEquals(Platform.NAVER_SERIES, restored.resolvedShortLinkPlatforms[url])
                 assertThrows(IllegalArgumentException::class.java) { restored.toNewWorkRequest() }
             } else {

@@ -1,6 +1,7 @@
 package io.github.sekari.feature.library.registration
 
 import io.github.sekari.data.model.Platform
+import io.github.sekari.data.model.ValueSource
 
 // Leave room in saved instance state for navigation and the rest of the activity.
 private const val MAX_DRAFT_ESTIMATED_BYTES = 128 * 1024
@@ -27,7 +28,7 @@ internal fun registrationDraftFitsSavedState(values: List<String>): Boolean {
 
 internal fun RegistrationUiState.toSavedValues(): ArrayList<String> =
     arrayListOf<String>().apply {
-        addAll(listOf("4", title, author, kind.name))
+        addAll(listOf("5", title, author, kind.name))
         add(if (titleEdited) "1" else "0")
         add(nextId.toString())
         add(if (metadata is RegistrationMetadataState.Loading || metadata == RegistrationMetadataState.Cancelled) "1" else "0")
@@ -39,7 +40,13 @@ internal fun RegistrationUiState.toSavedValues(): ArrayList<String> =
                 null
             }
             val platforms = "${item.platform.draftCode}${resolved?.draftCode ?: Platform.UNKNOWN.draftCode}"
-            addAll(listOf(item.id.toString(), platforms, item.rawLink, item.unit?.name.orEmpty(), item.ranges.size.toString()))
+            val source = when (item.urlSource) {
+                null -> ""
+                ValueSource.SHARED_TEXT -> "S"
+                ValueSource.USER -> "U"
+                else -> error("등록 링크의 입력 출처를 확인해 주세요.")
+            }
+            addAll(listOf(item.id.toString(), platforms + source, item.rawLink, item.unit?.name.orEmpty(), item.ranges.size.toString()))
             for (range in item.ranges) addAll(listOf(range.id.toString(), range.start, range.end))
         }
     }
@@ -51,7 +58,7 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
     fun read(): String = values[index++]
     return try {
         val version = read().toInt()
-        require(version in 1..4)
+        require(version in 1..5)
         val title = read()
         val author = read()
         val kind = RegistrationKind.valueOf(read())
@@ -76,7 +83,7 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
                 val platforms = read()
                 val rawLink = read()
                 val platform = if (version >= 3) {
-                    require(platforms.length == 2)
+                    require(platforms.length == 2 || (version >= 5 && platforms.length == 3))
                     val resolved = platformFromDraftCode(platforms[1])
                     if (resolved != Platform.UNKNOWN) {
                         val link = parseRegistrationLink(rawLink)
@@ -91,7 +98,14 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
                 val unit = read().takeIf { it.isNotEmpty() }?.let(RegistrationUnit::valueOf)
                 val rangeCount = read().toInt().also { require(it >= 0 && it <= (values.size - index) / 3) }
                 val ranges = List(rangeCount) { RegistrationRange(readId(), read(), read()) }
-                RegistrationItem(id, platform, rawLink, unit, ranges)
+                val sourceCode = if (version >= 5) platforms.getOrNull(2) else null
+                val urlSource = when (sourceCode) {
+                    null -> null
+                    'S' -> ValueSource.SHARED_TEXT
+                    'U' -> ValueSource.USER
+                    else -> throw IllegalArgumentException("알 수 없는 등록 링크의 입력 출처입니다.")
+                }
+                RegistrationItem(id, platform, rawLink, unit, ranges, urlSource = urlSource)
             }
         require(index == values.size && nextId > 0 && nextId < Long.MAX_VALUE - 2)
 
@@ -101,7 +115,7 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
             require(version >= 2 && items.any { it.id == id })
         }
 
-        val titleEdited = if (version == 4) {
+        val titleEdited = if (version >= 4) {
             require(titleOrigin == "0" || titleOrigin == "1")
             titleOrigin == "1"
         } else {

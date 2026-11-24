@@ -2,6 +2,7 @@ package io.github.sekari
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
@@ -82,6 +83,53 @@ class RegistrationResultTest {
     private fun detailText(text: String): SemanticsNodeInteraction {
         compose.onNodeWithTag("detailList").performScrollToNode(hasText(text))
         return compose.onNodeWithText(text)
+    }
+
+    @Test
+    fun aNewShareReplacesOnlyThePreviewAndBackKeepsTheSavedBookAndItsRange() {
+        registerWork(includeEpisode = false)
+        val card = compose.onNodeWithContentDescription(title, substring = true)
+        card.performClick()
+        detailText(volumeUrl).assertIsDisplayed()
+
+        fun share(raw: String) {
+            compose.activityRule.scenario.onActivity { activity ->
+                activity.startActivity(
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        setPackage(activity.packageName)
+                        putExtra(Intent.EXTRA_TEXT, raw)
+                    },
+                )
+            }
+        }
+
+        // Unsupported hosts exercise manual entry without contacting a real platform.
+        val first = "https://example.org/books/first"
+        val second = "https://example.org/books/second"
+        try {
+            share(first)
+            compose.onNodeWithTag("link-1").performScrollTo().assertTextContains(first)
+            compose.onNodeWithTag("registrationAuthor").performScrollTo().performTextReplacement("이전 공유의 작가")
+            share(second)
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasTestTag("link-1") and hasText(second)).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("link-1").performScrollTo().assertTextContains(second)
+            compose.onAllNodesWithText("이전 공유의 작가").assertCountEquals(0)
+            compose.onNodeWithTag("cancelSharedDraft").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("tab-LIBRARY").fetchSemanticsNodes().isNotEmpty() }
+        } finally {
+            // ActivityScenario tracks the launcher intent when closing its activity.
+            val launcher = Intent.makeMainActivity(ComponentName(context, MainActivity::class.java))
+            context.startActivity(launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        }
+        card.assertIsDisplayed().performClick()
+        detailText("총 3권 보유").assertIsDisplayed()
+        detailText("1~3권").assertIsDisplayed()
+        detailText(volumeUrl).assertIsDisplayed()
+        compose.onNodeWithText(second).assertDoesNotExist()
     }
 
     @Test

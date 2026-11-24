@@ -19,6 +19,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.sekari.feature.library.IncomingShareDialog
 import io.github.sekari.feature.library.registration.metadata.RegistrationMetadataWebViewFactory
 import io.github.sekari.feature.library.registration.metadata.RegistrationMetadataWebViewHost
 import io.github.sekari.feature.library.registration.metadata.createRegistrationMetadataWebView
@@ -27,6 +28,9 @@ import io.github.sekari.feature.library.registration.metadata.createRegistration
 fun RegistrationRoute(
     snackbar: SnackbarHostState,
     onMessage: (String) -> Unit,
+    sharedText: String? = null,
+    hasIncomingShare: Boolean = false,
+    onKeepCurrentDraft: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     val model: RegistrationViewModel = hiltViewModel()
@@ -34,6 +38,9 @@ fun RegistrationRoute(
         model = model,
         snackbar = snackbar,
         onMessage = onMessage,
+        sharedText = sharedText,
+        hasIncomingShare = hasIncomingShare,
+        onKeepCurrentDraft = onKeepCurrentDraft,
         onClose = onClose,
     )
 }
@@ -45,6 +52,9 @@ internal fun RegistrationContent(
     onMessage: (String) -> Unit,
     onClose: () -> Unit,
     createMetadataWebView: RegistrationMetadataWebViewFactory = ::createRegistrationMetadataWebView,
+    sharedText: String? = null,
+    hasIncomingShare: Boolean = false,
+    onKeepCurrentDraft: () -> Unit = {},
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val coverFile by model.coverFile.collectAsStateWithLifecycle()
@@ -58,6 +68,17 @@ internal fun RegistrationContent(
     val workChoice by model.workChoice.collectAsStateWithLifecycle()
     val metadataRequest by model.metadataWebViewRequest.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val hasManualInput = sharedText == null && (state.hasInput || coverFile != null || coverLoading)
+    val canReplaceDraft = hasIncomingShare && !hasManualInput && !saving && !closing
+    LaunchedEffect(key1 = canReplaceDraft) {
+        if (canReplaceDraft) model.closeRegistration()
+    }
+    LaunchedEffect(
+        key1 = model,
+        key2 = sharedText,
+    ) {
+        if (sharedText != null && !hasIncomingShare) model.startSharedDraft(sharedText)
+    }
     DisposableEffect(
         key1 = lifecycleOwner,
         key2 = model,
@@ -107,6 +128,7 @@ internal fun RegistrationContent(
                 coverLoading = coverLoading || closing,
                 coverReadyForSave = coverReadyForSave,
                 saving = saving,
+                onCloseSharedDraft = if (sharedText != null) model::closeRegistration else null,
                 onRegister = model::registerNewWork,
                 snackbar = snackbar,
                 onPickCover = {
@@ -120,15 +142,22 @@ internal fun RegistrationContent(
             )
         }
     }
-    workChoice?.let { choice ->
-        RegistrationWorkChoiceDialog(
-            works = choice.works,
-            coverFiles = choice.coverFiles,
-            saving = saving,
-            canAddToExistingWork = choice.canAddToExistingWork,
-            onDismiss = model::dismissWorkChoice,
-            onSaveAsNew = model::saveAsNewWork,
-            onAdd = model::addToExistingWork,
+    if (hasIncomingShare && hasManualInput && !saving && !closing) {
+        IncomingShareDialog(
+            onDiscard = model::closeRegistration,
+            onKeep = onKeepCurrentDraft,
         )
+    } else if (!hasIncomingShare) {
+        workChoice?.let { choice ->
+            RegistrationWorkChoiceDialog(
+                works = choice.works,
+                coverFiles = choice.coverFiles,
+                saving = saving,
+                canAddToExistingWork = choice.canAddToExistingWork,
+                onDismiss = model::dismissWorkChoice,
+                onSaveAsNew = model::saveAsNewWork,
+                onAdd = model::addToExistingWork,
+            )
+        }
     }
 }

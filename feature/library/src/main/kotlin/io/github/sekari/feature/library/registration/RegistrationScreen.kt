@@ -91,8 +91,36 @@ internal fun RegistrationScreen(
     coverReadyForSave: Boolean = true,
     saving: Boolean = false,
     onRegister: () -> Unit = {},
+    onCloseSharedDraft: (() -> Unit)? = null,
     onAction: (RegistrationAction) -> Unit,
 ) {
+    val coverPicker: @Composable (Modifier) -> Unit = { coverModifier ->
+        RegistrationCoverPicker(
+            file = coverFile,
+            title = state.title,
+            preview = coverPreview,
+            inputLocked = state.inputLocked,
+            coverLoading = coverLoading,
+            enabled = !saving,
+            onPickCover = onPickCover,
+            onCoverPreviewDecoded = onCoverPreviewDecoded,
+            modifier = coverModifier,
+        )
+    }
+    if (onCloseSharedDraft != null) {
+        SharedWorkPreviewScreen(
+            state = state,
+            coverLoading = coverLoading,
+            coverReadyForSave = coverReadyForSave,
+            saving = saving,
+            snackbar = snackbar,
+            onRegister = onRegister,
+            onAction = onAction,
+            onClose = onCloseSharedDraft,
+            cover = coverPicker,
+        )
+        return
+    }
     val sheetState =
         rememberBottomSheetState(
             initialValue = SheetValue.PartiallyExpanded,
@@ -266,16 +294,8 @@ internal fun RegistrationScreen(
                     )
                 }
             }
-            RegistrationCoverPicker(
-                file = coverFile,
-                title = state.title,
-                preview = coverPreview,
-                inputLocked = state.inputLocked,
-                coverLoading = coverLoading,
-                enabled = !saving,
-                onPickCover = onPickCover,
-                onCoverPreviewDecoded = onCoverPreviewDecoded,
-                modifier = Modifier.followSheetCover(
+            coverPicker(
+                Modifier.followSheetCover(
                     largeBounds = largeCoverBounds,
                     headerBounds = headerCoverBounds,
                     collapsedOffset = coverHeight,

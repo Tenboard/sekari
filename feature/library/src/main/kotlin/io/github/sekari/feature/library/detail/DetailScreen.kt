@@ -10,7 +10,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -86,6 +84,8 @@ import io.github.sekari.domain.model.LibraryPlatformHolding
 import io.github.sekari.domain.model.LibraryUnitHoldings
 import io.github.sekari.domain.model.LibraryWorkDetail
 import io.github.sekari.domain.model.holdingRows
+import io.github.sekari.feature.library.IncomingShareDialog
+import io.github.sekari.feature.library.WorkDetailHeader
 import io.github.sekari.feature.library.kindLabel
 import io.github.sekari.feature.library.platformLabel
 import io.github.sekari.ui.component.BookCover
@@ -130,6 +130,8 @@ internal fun DetailScreen(
     onGroupingChange: (HoldingGrouping) -> Unit = {},
     groupingError: String? = null,
     onClearGroupingError: () -> Unit = {},
+    hasIncomingShare: Boolean = false,
+    onKeepCurrentDraft: () -> Unit = {},
 ) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -262,8 +264,13 @@ internal fun DetailScreen(
             }
         }
     }
-    if (detail == null || editingWorkId != workId || activeEdit == null) return
     val saving = saveState is DetailSaveState.Saving || saveState is DetailSaveState.Saved
+    if (detail == null || editingWorkId != workId || activeEdit == null) {
+        if (hasIncomingShare && !saving && (activeEdit == null || state != DetailState.Loading)) {
+            LaunchedEffect(key1 = Unit) { onClose() }
+        }
+        return
+    }
     val failure = (saveState as? DetailSaveState.Failed)?.takeIf { it.edit == activeEdit }
     val clearError: () -> Unit = { if (failure != null) onClearSaveResult(failure) }
     val dismissEditor = {
@@ -330,6 +337,12 @@ internal fun DetailScreen(
         }
 
         null -> Unit
+    }
+    if (hasIncomingShare && !saving) {
+        IncomingShareDialog(
+            onDiscard = onClose,
+            onKeep = onKeepCurrentDraft,
+        )
     }
 }
 
@@ -427,38 +440,30 @@ private fun DetailHeader(
 ) {
     val summary = detail.summary
     val count = edition?.ownedCount ?: 0
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val coverWidth = (maxWidth * 0.28f).coerceAtMost(112.dp)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
+    WorkDetailHeader(
+        cover = { modifier ->
             BookCover(
                 file = summary.coverFileName?.let(savedCoverFile),
                 title = summary.title,
-                modifier = Modifier.width(coverWidth),
+                modifier = modifier,
             )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                title()
-                Text(
-                    text = detail.authorDisplay?.takeIf(String::isNotBlank) ?: "작가 미입력",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    text = listOfNotNull(kindLabel(summary.kind), edition?.unit?.label).joinToString(" · "),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = if (count > 0) "총 $count$unitLabel 보유" else "보유 범위 미입력",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-        }
+        },
+    ) {
+        title()
+        Text(
+            text = detail.authorDisplay?.takeIf(String::isNotBlank) ?: "작가 미입력",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            text = listOfNotNull(kindLabel(summary.kind), edition?.unit?.label).joinToString(" · "),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = if (count > 0) "총 $count$unitLabel 보유" else "보유 범위 미입력",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
     }
 }
 

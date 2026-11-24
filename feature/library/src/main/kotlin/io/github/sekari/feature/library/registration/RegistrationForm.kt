@@ -72,6 +72,7 @@ internal fun RegistrationForm(
     coverReadyForSave: Boolean = true,
     saving: Boolean = false,
     onRegister: () -> Unit = {},
+    header: @Composable () -> Unit = {},
 ) {
     val enabled = !state.inputLocked && !saving
     val validation = state.validation
@@ -85,6 +86,7 @@ internal fun RegistrationForm(
             ).testTag("registrationForm")
             .padding(top = 8.dp, bottom = 22.dp),
     ) {
+        header()
         if (loading) {
             LoadingBanner(onAction = onAction)
         }

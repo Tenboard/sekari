@@ -38,8 +38,10 @@ internal enum class HomeTab(
 }
 
 @Composable
-fun LibraryApp(
+internal fun LibraryApp(
     appModel: AppViewModel,
+    pendingShare: SekariDestination.Registration?,
+    onShareHandled: (SekariDestination.Registration) -> Unit,
     onTheme: @Composable (Boolean) -> Unit,
 ) {
     val mode by appModel.theme.collectAsStateWithLifecycle()
@@ -62,6 +64,8 @@ fun LibraryApp(
         SekariNavHost(
             snackbar = snackbar,
             onMessage = appModel::notify,
+            pendingShare = pendingShare,
+            onShareHandled = onShareHandled,
         )
     }
 }

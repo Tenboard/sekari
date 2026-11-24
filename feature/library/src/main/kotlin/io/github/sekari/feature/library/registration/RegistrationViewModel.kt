@@ -13,12 +13,15 @@ import io.github.sekari.data.metadata.MetadataLookupResult
 import io.github.sekari.data.metadata.WorkMetadataResult
 import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
+import io.github.sekari.data.model.ValueSource
 import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.LibraryRepository
+import io.github.sekari.data.share.parseShareInput
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewFailureReason
 import io.github.sekari.feature.library.registration.metadata.KakaoWebViewResult
 import io.github.sekari.feature.library.registration.metadata.RegistrationWebViewRequest
 import io.github.sekari.feature.library.registration.metadata.metadataFailureMessage
+import io.github.sekari.feature.library.workTitleLengthError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -114,6 +117,32 @@ internal class RegistrationViewModel @Inject constructor(
                 clearCover()
             }
         }
+    }
+
+    fun startSharedDraft(rawText: String) {
+        if (_closing.value || saved.get<Boolean>("sharedDraftStarted") == true) return
+        val share = parseShareInput(rawText)
+        val draft = RegistrationUiState()
+        val item = draft.items.single()
+        val metadata = when {
+            share.canFetchMetadata -> RegistrationMetadataState.NotRequested
+            share.originalUrl == null -> RegistrationMetadataState.Failed(item.id, "공유 내용에서 작품 링크 하나를 확인해 주세요.")
+            else -> RegistrationMetadataState.Failed(item.id, "이 링크는 자동 조회를 지원하지 않아요.")
+        }
+        val initial = draft.copy(
+            title = share.candidates.title
+                ?.value
+                ?.takeIf { workTitleLengthError(it) == null }
+                .orEmpty(),
+            author = share.candidates.authorDisplay
+                ?.value
+                .orEmpty(),
+            items = listOf(item.copy(rawLink = rawText, platform = share.urlPlatform, urlSource = ValueSource.SHARED_TEXT)),
+            metadata = metadata,
+        )
+        if (!publishState(initial)) return
+        saved["sharedDraftStarted"] = true
+        if (share.canFetchMetadata) fetchMetadata(item.id)
     }
 
     fun selectCover(uri: Uri) {

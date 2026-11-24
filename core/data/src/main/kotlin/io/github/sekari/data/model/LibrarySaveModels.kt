@@ -20,6 +20,7 @@ data class NewWorkItem(
     val rawInput: String = "",
     val metadata: WorkMetadataResult? = null,
     val ranges: List<LongRange> = emptyList(),
+    val urlSource: ValueSource? = null,
 )
 
 data class WorkInfoEdit(

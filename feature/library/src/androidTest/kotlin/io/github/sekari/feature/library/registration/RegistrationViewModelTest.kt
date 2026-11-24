@@ -67,6 +67,186 @@ class RegistrationViewModelTest {
         }
 
     @Test
+    fun sharedDraftLoadsOnceAndKeepsUserEditsWhenRestored() =
+        runBlocking {
+            val rawText = "${target.originalUrl} [카카오페이지] 공유 제목 | 공유 작가"
+            val saved = SavedStateHandle()
+            val lookupUrls = mutableListOf<String>()
+            val lookup: suspend (String) -> MetadataLookupResult = { url ->
+                lookupUrls.add(url)
+                MetadataLookupResult.RequiresWebView(target)
+            }
+            val model = createModel(saved, lookupMetadata = lookup)
+            withContext(Dispatchers.Main) {
+                model.startSharedDraft(rawText)
+                model.startSharedDraft(rawText)
+                assertTrue(model.state.value.inputLocked)
+                assertEquals("공유 제목", model.state.value.title)
+                assertEquals("공유 작가", model.state.value.author)
+            }
+            val request = model.awaitWebViewRequest()
+            withContext(Dispatchers.Main) { model.onMetadataWebViewResult(request.requestId, success()) }
+            val loaded = model.awaitSucceeded()
+            assertEquals(rawText, loaded.items.single().rawLink)
+            assertEquals("HTML 작품", loaded.title)
+            assertEquals("HTML 작가", loaded.author)
+
+            val snapshot = withContext(Dispatchers.Main) {
+                model.onAction(RegistrationAction.TitleChanged("직접 수정한 제목"))
+                SavedStateHandle(saved.keys().associateWith { key -> saved.get<Any>(key) })
+            }
+            val restored = createModel(snapshot, lookupMetadata = lookup)
+            withContext(Dispatchers.Main) { restored.startSharedDraft(rawText) }
+            assertEquals("직접 수정한 제목", restored.state.value.title)
+            assertEquals(
+                rawText,
+                restored.state.value.items
+                    .single()
+                    .rawLink,
+            )
+            assertNull(restored.metadataWebViewRequest.value)
+            assertEquals(listOf(target.originalUrl), lookupUrls)
+        }
+
+    @Test
+    fun replacementShareHasOnlyItsOwnMetadataEvenWhenThePreviousWebViewRespondsLate() =
+        runBlocking {
+            val first = createModel()
+            withContext(Dispatchers.Main) {
+                first.startSharedDraft("${target.originalUrl} [카카오페이지] 이전 작품 | 이전 작가")
+            }
+            val previousRequest = first.awaitWebViewRequest()
+            withContext(Dispatchers.Main) { store.clear() }
+            val url = "https://naver.me/5FERtD2Z"
+            val result = WorkMetadataResult(
+                originalUrl = url,
+                finalUrl = "https://series.naver.com/comic/detail.series?productNo=13278059",
+                resolvedPlatform = Platform.NAVER_SERIES,
+                metadata = WorkMetadata(title = MetadataCandidate("새 작품", ValueSource.HTML)),
+            )
+            InMemoryLibrary(instrumentation.targetContext).use { library ->
+                val second = createModel(
+                    lookupMetadata = { MetadataLookupResult.Success(result) },
+                    library = library.repository,
+                )
+                withContext(Dispatchers.Main) { second.startSharedDraft(url) }
+                second.awaitSucceeded()
+                withContext(Dispatchers.Main) { first.onMetadataWebViewResult(previousRequest.requestId, success()) }
+                val draft = second.state.value
+                assertEquals("새 작품", draft.title)
+                assertEquals("", draft.author)
+                assertEquals(Platform.NAVER_SERIES, draft.items.single().platform)
+                assertEquals(url, draft.items.single().rawLink)
+                assertNull(second.coverFile.value)
+                withContext(Dispatchers.Main) { second.closeRegistration() }
+                withTimeout(5_000) { second.closed.first { it } }
+                assertTrue(
+                    library.repository.works
+                        .first()
+                        .isEmpty(),
+                )
+            }
+        }
+
+    @Test
+    fun failedSharedShortLinkRequiresExplicitPlatformSelectionBeforeSaving() =
+        runBlocking {
+            val url = "https://naver.me/5FERtD2Z"
+            val rawText = "공유 제목\n출처 : 시리즈\n$url"
+            InMemoryLibrary(instrumentation.targetContext).use { library ->
+                val model = createModel(
+                    lookupMetadata = { original ->
+                        MetadataLookupResult.Failure.Fetch(HtmlFetchResult.Failure(original, HtmlFetchFailureReason.UNSUPPORTED_URL))
+                    },
+                    library = library.repository,
+                )
+                withContext(Dispatchers.Main) { model.startSharedDraft(rawText) }
+                val failed = withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+                val item = failed.items.single()
+                assertEquals("공유 제목", failed.title)
+                assertEquals(Platform.UNKNOWN, item.platform)
+                assertFalse(failed.validation.isValid)
+                withContext(Dispatchers.Main) { model.registerNewWork() }
+                withTimeout(5_000) { model.saving.first { !it } }
+                assertTrue(
+                    library.repository.works
+                        .first()
+                        .isEmpty(),
+                )
+
+                withContext(Dispatchers.Main) {
+                    model.onAction(RegistrationAction.PlatformChanged(item.id, Platform.RIDI))
+                    model.registerNewWork()
+                }
+                withTimeout(5_000) { model.closed.first { it } }
+                val entry = library.repository.entries
+                    .first()
+                    .single()
+                val stored = entry.links.single()
+                assertEquals(Platform.RIDI.name, stored.platform)
+                assertEquals(url, stored.url)
+            }
+        }
+
+    @Test
+    fun cancellingSharedShortLinkLeavesPlatformUnselectedUntilSuccessfulRetry() =
+        runBlocking {
+            val url = "https://naver.me/5FERtD2Z"
+            val rawText = "공유 제목\n출처 : 시리즈\n$url"
+            val response = CompletableDeferred<MetadataLookupResult>()
+            val model = createModel(lookupMetadata = { response.await() })
+            withContext(Dispatchers.Main) {
+                model.startSharedDraft(rawText)
+                assertTrue(model.state.value.inputLocked)
+                val item = model.state.value.items
+                    .single()
+                assertEquals(Platform.UNKNOWN, item.platform)
+                model.onAction(RegistrationAction.CancelMetadata)
+                assertEquals(RegistrationMetadataState.Cancelled, model.state.value.metadata)
+                assertThrows(IllegalArgumentException::class.java) { model.createNewWorkRequest() }
+            }
+
+            val confirmed = WorkMetadataResult(
+                originalUrl = url,
+                finalUrl = "https://series.naver.com/comic/detail.series?productNo=13278059",
+                resolvedPlatform = Platform.NAVER_SERIES,
+                metadata = WorkMetadata(title = MetadataCandidate("확인한 제목", ValueSource.HTML)),
+            )
+            response.complete(MetadataLookupResult.Success(confirmed))
+            withContext(Dispatchers.Main) { model.onAction(RegistrationAction.FetchMetadata(1)) }
+            val loaded = model.awaitSucceeded()
+            assertEquals(Platform.NAVER_SERIES, loaded.items.single().platform)
+            assertEquals("확인한 제목", loaded.title)
+            val request = withContext(Dispatchers.Main) { model.createNewWorkRequest() }
+            assertEquals(confirmed, request.items.single().metadata)
+        }
+
+    @Test
+    fun unsupportedSharePreservesTheLinkForManualEntryWithoutFetching() =
+        runBlocking {
+            var lookupCount = 0
+            val model = createModel(lookupMetadata = {
+                lookupCount++
+                MetadataLookupResult.RequiresWebView(target)
+            })
+            val url = "https://example.org/books/123"
+            withContext(Dispatchers.Main) {
+                model.startSharedDraft(url)
+                model.onAction(RegistrationAction.TitleChanged("수동 제목"))
+            }
+            assertEquals(0, lookupCount)
+            assertEquals("수동 제목", model.state.value.title)
+            assertEquals(
+                url,
+                model.state.value.items
+                    .single()
+                    .rawLink,
+            )
+            assertTrue(model.state.value.metadata is RegistrationMetadataState.Failed)
+            assertFalse(model.state.value.inputLocked)
+        }
+
+    @Test
     fun changedInputIsPublishedAndRestoredFromSavedState() =
         runBlocking {
             val saved = SavedStateHandle()
@@ -821,6 +1001,82 @@ class RegistrationViewModelTest {
                 while (file.exists() || linkFile.exists()) delay(10)
             }
         }
+
+    @Test
+    fun restoredSingleUrlShareAndManuallyEnteredCopyKeepSeparateSourcesInRoom() =
+        runBlocking {
+            val url = "https://example.org/books/volume"
+            val saved = SavedStateHandle()
+            val model = createModel(saved)
+            withContext(Dispatchers.Main) {
+                model.startSharedDraft(url)
+                model.onAction(RegistrationAction.TitleChanged("공유한 작품"))
+                model.onAction(RegistrationAction.PlatformChanged(1, Platform.RIDI))
+                model.onAction(RegistrationAction.UnitChanged(1, RegistrationUnit.VOLUME))
+                model.onAction(RegistrationAction.AddItem)
+                val secondId = model.state.value.items
+                    .last()
+                    .id
+                model.onAction(RegistrationAction.LinkChanged(secondId, url))
+                model.onAction(RegistrationAction.PlatformChanged(secondId, Platform.RIDI))
+                model.onAction(RegistrationAction.UnitChanged(secondId, RegistrationUnit.EPISODE))
+            }
+            InMemoryLibrary(instrumentation.targetContext).use { library ->
+                saveRestoredShare(saved, url, library.repository)
+                val entries = library.repository.entries
+                    .first()
+                    .associateBy { it.edition.unit }
+                val shared = entries.getValue(EditionUnit.VOLUME).links.single()
+                val typed = entries.getValue(EditionUnit.EPISODE).links.single()
+                assertEquals(url, shared.url)
+                assertEquals("SHARED_TEXT", shared.urlSource)
+                assertEquals(url, typed.url)
+                assertEquals("USER", typed.urlSource)
+            }
+        }
+
+    @Test
+    fun restoredShareWithAUserReplacedUrlKeepsUserSourceEvenWithSurroundingText() =
+        runBlocking {
+            val original = "https://example.org/books/original"
+            val replacement = "https://example.org/books/replacement"
+            val rawInput = "직접 입력한 설명\n$replacement"
+            val saved = SavedStateHandle()
+            val model = createModel(saved)
+            withContext(Dispatchers.Main) {
+                model.startSharedDraft(original)
+                model.onAction(RegistrationAction.TitleChanged("수정한 작품"))
+                model.onAction(RegistrationAction.PlatformChanged(1, Platform.RIDI))
+                model.onAction(RegistrationAction.LinkChanged(1, rawInput))
+            }
+            InMemoryLibrary(instrumentation.targetContext).use { library ->
+                saveRestoredShare(saved, original, library.repository)
+                val link = library.repository.entries
+                    .first()
+                    .single()
+                    .links
+                    .single()
+                assertEquals(replacement, link.url)
+                assertEquals(rawInput, link.rawInput)
+                assertEquals("USER", link.urlSource)
+            }
+        }
+
+    private suspend fun saveRestoredShare(
+        saved: SavedStateHandle,
+        sharedText: String,
+        library: LibraryRepository,
+    ) {
+        val snapshot = withContext(Dispatchers.Main) {
+            SavedStateHandle(saved.keys().associateWith { key -> saved.get<Any>(key) })
+        }
+        val restored = createModel(snapshot, library = library)
+        withContext(Dispatchers.Main) {
+            restored.startSharedDraft(sharedText)
+            restored.registerNewWork()
+        }
+        withTimeout(5_000) { restored.closed.first { it } }
+    }
 
     private fun createCoverFile(extension: String): File {
         val file = requireNotNull(covers.fileFor("${UUID.randomUUID()}.$extension"))

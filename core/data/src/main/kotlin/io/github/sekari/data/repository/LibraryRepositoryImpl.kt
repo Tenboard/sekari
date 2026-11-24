@@ -340,7 +340,7 @@ internal fun NewWorkItem.toPlatformLink(
             WebUrl.parseOrNull(result.finalUrl)?.host?.let(::platformFromHost) == result.resolvedPlatform
     }
     val resolvedPlatform = resolvedShortLinkPlatforms[url]?.takeIf { parsed.canFetchMetadata && parsed.urlPlatform == Platform.UNKNOWN }
-    return parsed.toPlatformLink(editionId, platform, verified, resolvedPlatform)
+    return parsed.toPlatformLink(editionId, platform, verified, resolvedPlatform, urlSource)
 }
 
 private fun ParsedShare.toPlatformLink(
@@ -348,6 +348,7 @@ private fun ParsedShare.toPlatformLink(
     platform: Platform,
     verified: WorkMetadataResult? = null,
     resolvedPlatform: Platform? = null,
+    urlSource: ValueSource? = null,
 ): PlatformLink {
     require(platform == Platform.UNKNOWN || urlPlatform == Platform.UNKNOWN || urlPlatform == platform) { "선택한 플랫폼과 링크가 달라요." }
     require(verified == null || verified.resolvedPlatform == platform) { "선택한 플랫폼과 최종 링크의 플랫폼이 달라요." }
@@ -372,7 +373,12 @@ private fun ParsedShare.toPlatformLink(
             ?.takeIf { it.source == ValueSource.HTML && it.value.length <= MAX_SHARE_LENGTH }
             ?.value,
         contributors = candidates.authorDisplay?.value,
-        urlSource = originalUrl?.let { if (rawText.trim() == it) ValueSource.USER.name else ValueSource.SHARED_TEXT.name },
+        urlSource = when {
+            originalUrl == null -> null
+            urlSource != null -> urlSource.name
+            rawText.trim() == originalUrl -> ValueSource.USER.name
+            else -> ValueSource.SHARED_TEXT.name
+        },
         finalUrl = verified?.finalUrl,
     )
 }

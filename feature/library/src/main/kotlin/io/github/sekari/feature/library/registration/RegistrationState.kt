@@ -98,6 +98,7 @@ internal data class RegistrationLinkInfo(
     val url: String? = null,
     val detectedPlatform: Platform = Platform.UNKNOWN,
     val supported: Boolean = false,
+    val isPlatformHome: Boolean = false,
     val error: String? = null,
 ) {
     val canLookupMetadata: Boolean get() = url != null && error == null && supported
@@ -120,6 +121,7 @@ internal fun parseRegistrationLink(rawLink: String): RegistrationLinkInfo {
         url = parsed.originalUrl,
         detectedPlatform = parsed.urlPlatform,
         supported = parsed.canFetchMetadata,
+        isPlatformHome = parsed.isPlatformHome,
         error =
             when (parsed.error) {
                 ShareInputError.INPUT_TOO_LONG -> "링크 또는 공유 내용은 ${MAX_SHARE_LENGTH}자 이내로 입력해 주세요."

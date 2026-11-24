@@ -33,6 +33,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
+import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -183,6 +184,67 @@ class RegistrationMetadataIntegrationTest {
             assertEquals(1, session.callbackCount)
         }
         assertEquals(1, session.requests.count { it == TARGET_URL })
+    }
+
+    @Test
+    fun sharedPlatformHomeSkipsLookupAndSavesTheOriginalLinkWithAManualTitle() {
+        val home = "https://ridibooks.com/?utm_source=share#top"
+        InMemoryLibrary(instrumentation.targetContext).use { library ->
+            val session = showRegistration(sharedText = home, library = library.repository)
+            compose.onNodeWithText("플랫폼 홈 링크예요.", substring = true).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("fetchMetadata-1").assertIsNotEnabled()
+            compose.onNodeWithTag("metadataStatus").assertDoesNotExist()
+            compose.onNodeWithTag("metadataStatus-1").assertDoesNotExist()
+            compose.onNodeWithTag("link-1").assertTextContains(home)
+            compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement("직접 입력한 작품")
+            compose
+                .onNodeWithTag("registerBook")
+                .performScrollTo()
+                .assertIsEnabled()
+                .performClick()
+            compose.waitUntil(5_000) { session.model.closed.value }
+
+            val entry = runBlocking {
+                library.repository.entries
+                    .first()
+                    .single()
+            }
+            assertEquals("직접 입력한 작품", entry.work.title)
+            assertEquals(home, entry.links.single().url)
+            assertTrue(session.resolvedUrls.isEmpty())
+            assertEquals(0, session.createdCount)
+        }
+    }
+
+    @Test
+    fun pastedPlatformPagesShowGuidanceAndAShortLinkStopsAtTheHomeRedirect() {
+        val short = "https://naver.me/5FERtD2Z"
+        LocalMetadataServer().use { server ->
+            server.redirect("https://series.naver.com/")
+            val session = showRegistration(lookupMetadata = server.lookup::lookup)
+            val field = compose.onNodeWithTag("link-1")
+            val fetch = compose.onNodeWithTag("fetchMetadata-1")
+            field.performScrollTo().performTextReplacement("https://series.naver.com")
+            closeSoftKeyboard()
+            compose.onNodeWithText("플랫폼 홈 링크예요.", substring = true).performScrollTo().assertIsDisplayed()
+            fetch.assertIsNotEnabled()
+            field.performScrollTo().performTextReplacement("https://series.naver.com/search")
+            closeSoftKeyboard()
+            compose.onNodeWithText("이 링크에서는 작품 정보를 불러올 수 없어요.", substring = true).performScrollTo().assertIsDisplayed()
+            fetch.assertIsNotEnabled()
+            assertEquals(0, server.requestCount)
+
+            startFetch(short)
+            compose.waitUntil(5_000) { session.model.state.value.metadata is RegistrationMetadataState.Failed }
+            compose
+                .onNodeWithTag("metadataStatus-1")
+                .performScrollTo()
+                .assertTextContains("이 링크에서는 작품 정보를 불러올 수 없어요. 직접 입력할 수 있어요.")
+            field.assertTextContains(short)
+            compose.onNodeWithTag("registrationTitle").assertIsEnabled()
+            assertEquals(listOf(short), session.resolvedUrls)
+            assertEquals(1, server.requestCount)
+        }
     }
 
     @Test

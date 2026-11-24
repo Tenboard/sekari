@@ -369,7 +369,7 @@ class RegistrationStateTest {
         val changed =
             reduceRegistration(
                 cancelled,
-                RegistrationAction.LinkChanged(1, "https://ridibooks.com/books/new"),
+                RegistrationAction.LinkChanged(1, "https://ridibooks.com/books/42"),
             )
         val newer = reduceRegistration(changed, RegistrationAction.MetadataStarted(1, 11))
         assertEquals(
@@ -391,7 +391,7 @@ class RegistrationStateTest {
     @Test
     fun lateFailuresAlsoCheckTheRequestUrlAndPlatform() {
         val loading = reduceRegistration(linkedState(), RegistrationAction.MetadataStarted(1, 10))
-        val otherUrl = loading.copy(items = loading.items.map { it.copy(rawLink = "https://ridibooks.com/books/other") })
+        val otherUrl = loading.copy(items = loading.items.map { it.copy(rawLink = "https://ridibooks.com/books/42") })
         assertEquals(
             otherUrl,
             reduceRegistration(otherUrl, RegistrationAction.MetadataFailed(10, "이전 링크 실패")),

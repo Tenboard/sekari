@@ -3,6 +3,8 @@ package io.github.sekari.data.share
 import io.github.sekari.data.metadata.MetadataCandidate
 import io.github.sekari.data.metadata.MetadataUrlPolicy
 import io.github.sekari.data.metadata.WorkMetadata
+import io.github.sekari.data.metadata.isPlatformHome
+import io.github.sekari.data.metadata.isWorkMetadataLink
 import io.github.sekari.data.model.ParsedShare
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.ShareInputError
@@ -34,6 +36,7 @@ fun parseShareInput(rawText: String): ParsedShare {
     val uri = WebUrl.parseOrNull(originalUrl) ?: return ParsedShare(rawText, error = ShareInputError.INVALID_URL)
 
     val urlPlatform = platformFromHost(uri.host)
+    val allowedHostAndPort = MetadataUrlPolicy.validate(uri) == null
     val textWithoutUrl = urlPattern.replace(rawText, "")
     val sharedCandidates = parseSharedTextCandidates(textWithoutUrl, urlPlatform)
 
@@ -43,7 +46,8 @@ fun parseShareInput(rawText: String): ParsedShare {
         urlPlatform = urlPlatform,
         sharedPlatformHint = platformHintFromText(textWithoutUrl),
         candidates = sharedCandidates,
-        canFetchMetadata = MetadataUrlPolicy.validate(originalUrl) == null,
+        canFetchMetadata = allowedHostAndPort && uri.isWorkMetadataLink(),
+        isPlatformHome = allowedHostAndPort && uri.isPlatformHome(),
     )
 }
 

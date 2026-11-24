@@ -9,6 +9,7 @@ import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.ValueSource
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -104,6 +105,22 @@ class RegistrationSaveRequestTest {
             assertEquals("작품 B", replaced.title)
             assertEquals("작가 B", replaced.authorDisplay)
         }
+    }
+
+    @Test
+    fun restoringAnOlderShortLinkKeepsItsConfirmedPlatformWithoutFetchingAgain() {
+        val url = "https://naver.me/legacy/work"
+        val values = listOf("4", "기존 제목", "기존 작가", "COMIC", "0", "2", "0", "1", "1", "SS", url, "", "0")
+        val restored = requireNotNull(registrationStateFromSavedValues(values))
+
+        assertFalse(parseRegistrationLink(url).canLookupMetadata)
+        val request = restored.toNewWorkRequest()
+        assertEquals("기존 제목", request.title)
+        assertEquals("기존 작가", request.authorDisplay)
+        assertEquals(url, request.items.single().rawInput)
+        assertEquals(Platform.NAVER_SERIES, request.resolvedShortLinkPlatforms[url])
+        val mismatched = reduceRegistration(restored, RegistrationAction.PlatformChanged(1, Platform.RIDI))
+        assertThrows(IllegalArgumentException::class.java) { mismatched.toNewWorkRequest() }
     }
 
     @Test

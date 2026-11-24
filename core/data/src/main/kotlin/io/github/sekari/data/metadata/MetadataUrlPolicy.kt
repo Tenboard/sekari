@@ -14,7 +14,9 @@ object MetadataUrlPolicy {
 
     internal fun parseAllowedUri(url: String): URI? = WebUrl.parseOrNull(url)?.takeIf { validate(it) == null }
 
-    private fun validate(uri: URI): HtmlFetchFailureReason? {
+    fun isNaverShortLinkHost(url: String): Boolean = parseAllowedUri(url)?.host.equals("naver.me", ignoreCase = true)
+
+    internal fun validate(uri: URI): HtmlFetchFailureReason? {
         if (platformFromHost(uri.host) == Platform.UNKNOWN && !uri.host.equals("naver.me", ignoreCase = true)) {
             return HtmlFetchFailureReason.UNSUPPORTED_URL
         }

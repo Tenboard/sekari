@@ -17,9 +17,14 @@ class KakaoPageResolver @Inject constructor(
         val contentId = kakaoSharedContentId(originalUrl)
             ?: return KakaoPageResolveResult.Failure(KakaoPageResolveFailureReason.UNSUPPORTED_LINK)
 
-        val fetched = when (val result = fetcher.fetch(originalUrl)) {
-            is HtmlFetchResult.Success -> result
-            is HtmlFetchResult.Failure -> return KakaoPageResolveResult.Failure(KakaoPageResolveFailureReason.FETCH_FAILED, result)
+        val response = fetcher.fetch(originalUrl) { target ->
+            val url = target.toString()
+            kakaoSharedContentId(url) == contentId || kakaoDetailContentId(url) == contentId ||
+                kakaoBridgeTarget(url)?.let(::kakaoDetailContentId) == contentId
+        }
+        val fetched = when (response) {
+            is HtmlFetchResult.Success -> response
+            is HtmlFetchResult.Failure -> return KakaoPageResolveResult.Failure(KakaoPageResolveFailureReason.FETCH_FAILED, response)
         }
         currentCoroutineContext().ensureActive()
         val document = when (val parsed = parser.parse(fetched)) {

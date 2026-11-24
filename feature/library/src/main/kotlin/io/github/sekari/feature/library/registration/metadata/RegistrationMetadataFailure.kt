@@ -22,8 +22,9 @@ internal fun MetadataLookupResult.Failure.metadataFailureMessage(): String =
                 HtmlFetchFailureReason.REDIRECT_FAILED,
                 HtmlFetchFailureReason.TOO_MANY_REDIRECTS,
                 HtmlFetchFailureReason.INVALID_URL,
-                HtmlFetchFailureReason.UNSUPPORTED_URL,
                 -> "작품 주소로 이동하지 못했어요. 링크를 확인해 주세요."
+
+                HtmlFetchFailureReason.UNSUPPORTED_URL -> "이 링크에서는 작품 정보를 불러올 수 없어요."
 
                 HtmlFetchFailureReason.RESPONSE_TOO_LARGE -> "페이지가 너무 커서 작품 정보를 확인하지 못했어요."
 

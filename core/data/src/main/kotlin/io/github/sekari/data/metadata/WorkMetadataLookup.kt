@@ -16,16 +16,25 @@ class WorkMetadataLookup @Inject constructor(
 ) : WorkMetadataRepository {
     override suspend fun lookup(originalUrl: String): MetadataLookupResult {
         currentCoroutineContext().ensureActive()
-        MetadataUrlPolicy.validate(originalUrl)?.let { reason ->
+        val original = WebUrl.parseOrNull(originalUrl)
+            ?: return MetadataLookupResult.Failure.Fetch(HtmlFetchResult.Failure(originalUrl, HtmlFetchFailureReason.INVALID_URL))
+        MetadataUrlPolicy.validate(original)?.let { reason ->
             return MetadataLookupResult.Failure.Fetch(HtmlFetchResult.Failure(originalUrl, reason))
         }
-        if (platformFromUrl(originalUrl) == Platform.KAKAO_PAGE) {
+        if (platformFromHost(original.host) == Platform.KAKAO_PAGE) {
             return resolveKakao(originalUrl)
         }
+        if (!original.isStaticWorkLink()) {
+            return MetadataLookupResult.Failure.Fetch(HtmlFetchResult.Failure(originalUrl, HtmlFetchFailureReason.UNSUPPORTED_URL))
+        }
 
-        val fetched = when (val result = fetcher.fetch(originalUrl)) {
-            is HtmlFetchResult.Success -> result
-            is HtmlFetchResult.Failure -> return MetadataLookupResult.Failure.Fetch(result)
+        val response = fetcher.fetch(originalUrl) { target ->
+            val uri = target.toUri()
+            uri.isStaticWorkLink() || uri.isSeriesWorkRedirect()
+        }
+        val fetched = when (response) {
+            is HtmlFetchResult.Success -> response
+            is HtmlFetchResult.Failure -> return MetadataLookupResult.Failure.Fetch(response)
         }
         currentCoroutineContext().ensureActive()
         val parsed = when (platformFromUrl(fetched.finalUrl)) {

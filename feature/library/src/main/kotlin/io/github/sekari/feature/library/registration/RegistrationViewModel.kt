@@ -124,11 +124,6 @@ internal class RegistrationViewModel @Inject constructor(
         val share = parseShareInput(rawText)
         val draft = RegistrationUiState()
         val item = draft.items.single()
-        val metadata = when {
-            share.canFetchMetadata -> RegistrationMetadataState.NotRequested
-            share.originalUrl == null -> RegistrationMetadataState.Failed(item.id, "공유 내용에서 작품 링크 하나를 확인해 주세요.")
-            else -> RegistrationMetadataState.Failed(item.id, "이 링크는 자동 조회를 지원하지 않아요.")
-        }
         val initial = draft.copy(
             title = share.candidates.title
                 ?.value
@@ -138,7 +133,11 @@ internal class RegistrationViewModel @Inject constructor(
                 ?.value
                 .orEmpty(),
             items = listOf(item.copy(rawLink = rawText, platform = share.urlPlatform, urlSource = ValueSource.SHARED_TEXT)),
-            metadata = metadata,
+            metadata = if (share.originalUrl == null) {
+                RegistrationMetadataState.Failed(item.id, "공유 내용에서 작품 링크 하나를 확인해 주세요.")
+            } else {
+                RegistrationMetadataState.NotRequested
+            },
         )
         if (!publishState(initial)) return
         saved["sharedDraftStarted"] = true

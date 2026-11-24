@@ -10,6 +10,15 @@ import org.junit.Test
 
 class NewWorkPlatformLinkTest {
     @Test
+    fun priorPlatformEvidenceSurvivesForAShortLinkOutsideCurrentLookupPaths() {
+        val url = "https://naver.me/legacy/work"
+        val evidence = mapOf(url to Platform.NAVER_SERIES)
+        val item = NewWorkItem(platform = Platform.NAVER_SERIES, rawInput = url)
+        assertEquals(ValueSource.HTML.name, item.toPlatformLink(1, evidence).platformSource)
+        assertThrows(IllegalArgumentException::class.java) { item.copy(platform = Platform.RIDI).toPlatformLink(1, evidence) }
+    }
+
+    @Test
     fun aVerifiedShortUrlKeepsItsPlatformSourceWithoutAnOriginalMetadataResult() {
         val url = "https://naver.me/work?source=1"
         val evidence = mapOf(url to Platform.NAVER_SERIES)

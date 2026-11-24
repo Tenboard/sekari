@@ -339,7 +339,7 @@ internal fun NewWorkItem.toPlatformLink(
             MetadataUrlPolicy.validate(result.finalUrl) == null &&
             WebUrl.parseOrNull(result.finalUrl)?.host?.let(::platformFromHost) == result.resolvedPlatform
     }
-    val resolvedPlatform = resolvedShortLinkPlatforms[url]?.takeIf { parsed.canFetchMetadata && parsed.urlPlatform == Platform.UNKNOWN }
+    val resolvedPlatform = resolvedShortLinkPlatforms[url]?.takeIf { url != null && MetadataUrlPolicy.isNaverShortLinkHost(url) }
     return parsed.toPlatformLink(editionId, platform, verified, resolvedPlatform, urlSource)
 }
 

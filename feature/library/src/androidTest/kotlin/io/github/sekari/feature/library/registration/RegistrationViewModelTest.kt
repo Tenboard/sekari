@@ -242,7 +242,7 @@ class RegistrationViewModelTest {
                     .single()
                     .rawLink,
             )
-            assertTrue(model.state.value.metadata is RegistrationMetadataState.Failed)
+            assertEquals(RegistrationMetadataState.NotRequested, model.state.value.metadata)
             assertFalse(model.state.value.inputLocked)
         }
 

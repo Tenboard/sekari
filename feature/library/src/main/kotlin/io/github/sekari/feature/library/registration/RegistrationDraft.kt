@@ -1,5 +1,6 @@
 package io.github.sekari.feature.library.registration
 
+import io.github.sekari.data.metadata.MetadataUrlPolicy
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.ValueSource
 
@@ -86,9 +87,9 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
                     require(platforms.length == 2 || (version >= 5 && platforms.length == 3))
                     val resolved = platformFromDraftCode(platforms[1])
                     if (resolved != Platform.UNKNOWN) {
-                        val link = parseRegistrationLink(rawLink)
-                        require(link.detectedPlatform == Platform.UNKNOWN && link.canLookupMetadata)
-                        val previous = resolvedPlatforms.put(requireNotNull(link.url), resolved)
+                        val url = requireNotNull(parseRegistrationLink(rawLink).url)
+                        require(MetadataUrlPolicy.isNaverShortLinkHost(url))
+                        val previous = resolvedPlatforms.put(url, resolved)
                         require(previous == null || previous == resolved)
                     }
                     platformFromDraftCode(platforms[0])

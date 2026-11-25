@@ -92,7 +92,12 @@ internal fun SekariNavHost(
                 // Switch the title, navigation bar, and body as one entry.
                 LibraryShell(
                     destination = destination,
-                    onSelectTab = { tab -> if (backStack.lastOrNull() == destination) backStack.selectTab(tab) },
+                    onSelectTab = { tab ->
+                        if (backStack.lastOrNull() == destination && tab != destination) {
+                            backStack.selectTab(tab)
+                            snackbar.currentSnackbarData?.dismiss()
+                        }
+                    },
                     onBack = closeEntry,
                     snackbar = snackbar,
                 ) { padding ->
@@ -101,7 +106,10 @@ internal fun SekariNavHost(
                             LibraryRoute(
                                 padding = padding,
                                 onAdd = onAdd,
-                                onOpenWork = backStack::openWork,
+                                onOpenWork = { workId ->
+                                    backStack.openWork(workId)
+                                    snackbar.currentSnackbarData?.dismiss()
+                                },
                             )
                         }
 

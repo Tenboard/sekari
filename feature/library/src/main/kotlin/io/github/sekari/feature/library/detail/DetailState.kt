@@ -1,12 +1,14 @@
 package io.github.sekari.feature.library.detail
 
 import io.github.sekari.domain.model.LibraryWorkDetail
+import io.github.sekari.settings.PlatformPrioritySettings
 
 internal sealed interface DetailState {
     data object Loading : DetailState
 
     data class Ready(
         val detail: LibraryWorkDetail,
+        val platformPriority: PlatformPrioritySettings = PlatformPrioritySettings(),
     ) : DetailState
 
     data object Missing : DetailState

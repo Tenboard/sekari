@@ -224,6 +224,7 @@ class DetailCoverSaveTest {
             covers = covers,
             naverSeriesLinks = NaverSeriesLinkRepository(MetadataModule.provideHtmlFetcher()),
             groupingSettings = HoldingGroupingSettingsRepository(context),
+            prioritySettings = TestPlatformPrioritySettingsRepository(),
         )
     }
 

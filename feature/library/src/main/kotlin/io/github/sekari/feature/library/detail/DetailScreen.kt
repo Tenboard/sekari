@@ -83,11 +83,14 @@ import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.domain.model.LibraryPlatformHolding
 import io.github.sekari.domain.model.LibraryUnitHoldings
 import io.github.sekari.domain.model.LibraryWorkDetail
+import io.github.sekari.domain.model.PlatformLinkOption
 import io.github.sekari.domain.model.holdingRows
+import io.github.sekari.domain.model.platformLinkOptions
 import io.github.sekari.feature.library.IncomingShareDialog
 import io.github.sekari.feature.library.WorkDetailHeader
 import io.github.sekari.feature.library.kindLabel
 import io.github.sekari.feature.library.platformLabel
+import io.github.sekari.settings.PlatformPrioritySettings
 import io.github.sekari.ui.component.BookCover
 import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
@@ -223,6 +226,7 @@ internal fun DetailScreen(
                 when (state) {
                     is DetailState.Ready -> WorkDetailContent(
                         detail = state.detail,
+                        platformPriority = state.platformPriority,
                         edition = edition,
                         unitHoldings = unitHoldings,
                         unitLabel = unitLabel,
@@ -350,6 +354,7 @@ internal fun DetailScreen(
 @Composable
 private fun WorkDetailContent(
     detail: LibraryWorkDetail,
+    platformPriority: PlatformPrioritySettings,
     edition: LibraryUnitHoldings?,
     unitHoldings: List<LibraryUnitHoldings>,
     unitLabel: String,
@@ -420,6 +425,7 @@ private fun WorkDetailContent(
             ) { row ->
                 HoldingListItem(
                     row = row,
+                    platformPriority = platformPriority,
                     unitLabel = unitLabel,
                     grouping = grouping,
                     isOpening = row == openingRow,
@@ -541,15 +547,10 @@ private fun SharedTransitionScope.SharedWorkTitle(
     }
 }
 
-private data class PlatformLinkOption(
-    val id: Long,
-    val platform: String,
-    val url: String,
-)
-
 @Composable
 private fun HoldingListItem(
     row: HoldingRow,
+    platformPriority: PlatformPrioritySettings,
     unitLabel: String,
     grouping: HoldingGrouping,
     isOpening: Boolean,
@@ -559,11 +560,8 @@ private fun HoldingListItem(
         .map { it.platform }
         .distinct()
         .joinToString(" · ", transform = ::platformLabel)
-    val links = row.sources
-        .mapNotNull { (platform, holding) ->
-            holding.originalUrl?.takeIf(String::isNotBlank)?.let { url -> PlatformLinkOption(holding.linkId, platform, url) }
-        }.distinctBy { it.platform to it.url }
-    var choosingLink by rememberSaveable { mutableStateOf(false) }
+    val links = row.platformLinkOptions(platformPriority)
+    var choosingLink by rememberSaveable(links) { mutableStateOf(false) }
     val singleLink = links.singleOrNull()
     val action = if (links.isEmpty()) {
         Modifier

@@ -53,6 +53,7 @@ class WorkInfoConcurrentEditTest {
             covers = TestCoverRepository(CoverStorage(context)),
             naverSeriesLinks = NaverSeriesLinkRepository(MetadataModule.provideHtmlFetcher()),
             groupingSettings = HoldingGroupingSettingsRepository(context),
+            prioritySettings = TestPlatformPrioritySettingsRepository(),
         )
     }
     private val activeSession = mutableIntStateOf(0)

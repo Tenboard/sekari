@@ -1,0 +1,124 @@
+package io.github.sekari
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.espresso.Espresso.pressBack
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class SettingsNavigationTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun priorityDetailSharesTheSummaryAndRetainsItsOrderAcrossBackAndRecreation() {
+        compose.onNodeWithTag("tab-MORE").performClick()
+        compose.onNodeWithText("설정").performClick()
+        compose.onNodeWithTag("tab-MORE").assertDoesNotExist()
+        compose.onNodeWithText("미사용").performClick()
+        compose.onNodeWithTag("tab-MORE").assertDoesNotExist()
+        compose.onNodeWithTag("tab-HISTORY").assertDoesNotExist()
+        compose.onNodeWithTag("tab-LIBRARY").assertDoesNotExist()
+        compose
+            .onNodeWithTag("platformPriorityEnabled")
+            .assertIsOff()
+            .performClick()
+            .assertIsOn()
+        val first = compose.onNodeWithTag("platformPriorityHandle-RIDI", useUnmergedTree = true)
+        val last = compose.onNodeWithTag("platformPriorityHandle-KAKAO_PAGE", useUnmergedTree = true)
+        val distance = first
+            .fetchSemanticsNode()
+            .boundsInRoot.center.y - last
+            .fetchSemanticsNode()
+            .boundsInRoot.center.y
+        last.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, distance / 2))
+            moveBy(Offset(0f, distance / 2))
+            up()
+        }
+        compose.onNodeWithTag("platformPriority-KAKAO_PAGE").assertTextContains("1순위")
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithTag("tab-MORE").assertDoesNotExist()
+        compose.onNodeWithTag("platformPriorityEnabled").assertIsOn()
+        compose.onNodeWithTag("platformPriority-KAKAO_PAGE").assertTextContains("1순위")
+        compose.onNodeWithContentDescription("설정으로 돌아가기").performClick()
+        compose.onNodeWithTag("tab-MORE").assertDoesNotExist()
+        compose.onNodeWithTag("platformPriorityEnabled").assertDoesNotExist()
+        compose.onNodeWithText("사용").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("platformPriorityEnabled").assertIsOn()
+        compose.onNodeWithTag("platformPriority-KAKAO_PAGE").assertTextContains("1순위")
+        compose.onNodeWithTag("platformPriorityEnabled").performClick().assertIsOff()
+        pressBack()
+        compose.onNodeWithText("미사용").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("platformPriorityEnabled").assertIsOff()
+        compose.onNodeWithTag("platformPriority-KAKAO_PAGE").assertTextContains("1순위")
+        pressBack()
+        compose.onNodeWithTag("tab-MORE").assertDoesNotExist()
+        compose.onNodeWithContentDescription("더보기로 돌아가기").performClick()
+        compose.onNodeWithTag("tab-MORE").assertIsSelected()
+        compose.onNodeWithTag("tab-HISTORY").performClick().assertIsSelected()
+        compose.onNodeWithTag("platformPriorityEnabled").assertDoesNotExist()
+    }
+
+    @Test
+    fun settingsAndPrioritySlideInFromTheRightAndSlideOutOnBack() {
+        compose.onNodeWithTag("tab-MORE").performClick()
+        val settingsEntering = headerMotion("더보기로 돌아가기") {
+            compose.onNodeWithTag("settingsButton").performClick()
+        }
+        assertTrue("설정 목록이 오른쪽에서 들어와야 합니다. Δx=$settingsEntering", settingsEntering < 0f)
+        compose.onNodeWithTag("tab-MORE").assertDoesNotExist()
+
+        val detailEntering = headerMotion("설정으로 돌아가기") {
+            compose.onNodeWithText("미사용").performClick()
+        }
+        assertTrue("설정 상세가 오른쪽에서 들어와야 합니다. Δx=$detailEntering", detailEntering < 0f)
+        compose.onNodeWithTag("tab-MORE").assertDoesNotExist()
+
+        val detailExiting = headerMotion("설정으로 돌아가기") {
+            compose.onNodeWithContentDescription("설정으로 돌아가기").performClick()
+        }
+        assertTrue("설정 상세가 오른쪽으로 나가야 합니다. Δx=$detailExiting", detailExiting > 0f)
+        compose.onNodeWithTag("tab-MORE").assertDoesNotExist()
+
+        val settingsExiting = headerMotion("더보기로 돌아가기") {
+            compose.onNodeWithContentDescription("더보기로 돌아가기").performClick()
+        }
+        assertTrue("설정 목록이 오른쪽으로 나가야 합니다. Δx=$settingsExiting", settingsExiting > 0f)
+        compose.onNodeWithTag("settingsButton").assertIsDisplayed()
+        compose.onNodeWithTag("tab-MORE").assertIsSelected()
+    }
+
+    private fun headerMotion(
+        backLabel: String,
+        navigate: () -> Unit,
+    ): Float {
+        val header = compose.onNodeWithContentDescription(backLabel)
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        try {
+            navigate()
+            compose.mainClock.advanceTimeBy(80)
+            val firstX = header.fetchSemanticsNode().positionInRoot.x
+            compose.mainClock.advanceTimeBy(80)
+            return header.fetchSemanticsNode().positionInRoot.x - firstX
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+}

@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import io.github.sekari.feature.settings.navigation.SettingsDestination
 import io.github.sekari.ui.component.screenPadding
 import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
@@ -33,7 +34,7 @@ internal fun MoreScreen(
                 trailingContent = { AppIcon(symbol = AppSymbol.NEXT) },
                 supportingContent = { Text(text = "앱 테마") },
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                content = { Text(text = "설정") },
+                content = { Text(text = SettingsDestination.Home.title) },
             )
         }
     }

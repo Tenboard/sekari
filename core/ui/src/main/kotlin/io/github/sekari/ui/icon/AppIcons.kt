@@ -24,6 +24,7 @@ enum class AppSymbol(
     SETTINGS(R.drawable.ms_settings_24),
     NEXT(R.drawable.ms_chevron_right_24),
     BOOK(R.drawable.ms_book_24),
+    DRAG_HANDLE(R.drawable.ms_drag_handle_24),
 }
 
 @Composable

@@ -1,11 +1,43 @@
 package io.github.sekari.ui.navigation
 
 import androidx.navigation3.runtime.NavKey
+import io.github.sekari.feature.settings.navigation.SettingsDestination
+import io.github.sekari.feature.settings.navigation.navigateSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class SekariNavigationTest {
+    @Test
+    fun prioritySettingsOnlyOpensOnceAboveSettingsAndBackReturnsToItsParent() {
+        val stack = mutableListOf<NavKey>(SekariDestination.Library)
+        stack.navigateSettings(SettingsDestination.Home, SettingsDestination.PlatformPriority)
+        assertEquals(listOf(SekariDestination.Library), stack)
+        stack.selectTab(SekariDestination.More)
+        stack.openSettings()
+        stack.navigateSettings(SettingsDestination.Home, SettingsDestination.PlatformPriority)
+        stack.navigateSettings(SettingsDestination.Home, SettingsDestination.PlatformPriority)
+        assertEquals(
+            listOf(SekariDestination.Library, SekariDestination.More, SettingsDestination.Home, SettingsDestination.PlatformPriority),
+            stack,
+        )
+        stack.goBack()
+        assertEquals(SettingsDestination.Home, stack.last())
+        stack.goBack()
+        assertEquals(SekariDestination.More, stack.last())
+    }
+
+    @Test
+    fun changingTabsDropsPriorityDetailAndIgnoresLateSettingsClicks() {
+        val stack = mutableListOf<NavKey>(SekariDestination.Library)
+        stack.selectTab(SekariDestination.More)
+        stack.openSettings()
+        stack.navigateSettings(SettingsDestination.Home, SettingsDestination.PlatformPriority)
+        stack.selectTab(SekariDestination.History)
+        stack.navigateSettings(SettingsDestination.Home, SettingsDestination.PlatformPriority)
+        assertEquals(listOf(SekariDestination.Library, SekariDestination.History), stack)
+    }
+
     @Test
     fun switchingTabsKeepsLibraryAndDropsSettings() {
         val stack = mutableListOf<NavKey>(SekariDestination.Library)
@@ -66,6 +98,19 @@ class SekariNavigationTest {
         val stack = mutableListOf<NavKey>(SekariDestination.Library)
         stack.openWork(5)
         val share = SekariDestination.Registration(sharedText = "https://naver.me/5FERtD2Z")
+        stack.openSharedRegistration(share)
+        assertEquals(listOf(SekariDestination.Library, share), stack)
+        stack.goBack()
+        assertEquals(listOf(SekariDestination.Library), stack)
+    }
+
+    @Test
+    fun incomingShareClosesFeatureSettingsAndReturnsToTheLibrary() {
+        val stack = mutableListOf<NavKey>(SekariDestination.Library)
+        stack.selectTab(SekariDestination.More)
+        stack.openSettings()
+        stack.navigateSettings(SettingsDestination.Home, SettingsDestination.PlatformPriority)
+        val share = SekariDestination.Registration(sharedText = "https://example.org/work/1")
         stack.openSharedRegistration(share)
         assertEquals(listOf(SekariDestination.Library, share), stack)
         stack.goBack()

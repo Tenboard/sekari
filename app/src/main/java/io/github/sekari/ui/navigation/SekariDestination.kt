@@ -1,6 +1,7 @@
 package io.github.sekari.ui.navigation
 
 import androidx.navigation3.runtime.NavKey
+import io.github.sekari.feature.settings.navigation.SettingsDestination
 import kotlinx.serialization.Serializable
 import java.util.UUID
 
@@ -13,9 +14,6 @@ internal sealed interface SekariDestination : NavKey {
 
     @Serializable
     data object More : SekariDestination
-
-    @Serializable
-    data object Settings : SekariDestination
 
     @Serializable
     data class Detail(
@@ -41,7 +39,7 @@ internal fun MutableList<NavKey>.selectTab(destination: SekariDestination) {
 }
 
 internal fun MutableList<NavKey>.openSettings() {
-    if (lastOrNull() == SekariDestination.More) add(SekariDestination.Settings)
+    if (lastOrNull() == SekariDestination.More) add(SettingsDestination.Home)
 }
 
 internal fun MutableList<NavKey>.openWork(workId: Long) {

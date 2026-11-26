@@ -7,7 +7,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -16,12 +18,18 @@ import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -202,6 +210,35 @@ class PlatformPrioritySettingTest {
                 node.config.getOrNull(SemanticsActions.CustomActions).isNullOrEmpty()
             },
         )
+    }
+
+    @Test
+    fun accessibleRowsReadPlatformBeforeRankAndExposeOneSwitchWithLargeTouchTargets() {
+        enabled = true
+        showSetting()
+        compose.onAllNodes(isToggleable()).assertCountEquals(1)
+        val toggle = compose.onNodeWithTag("platformPriorityEnabled")
+        toggle.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).assertIsOn()
+        val toggleBounds = toggle.getUnclippedBoundsInRoot()
+        assertTrue(toggleBounds.bottom - toggleBounds.top >= 48.dp)
+        initialOrder.forEachIndexed { index, platform ->
+            row(platform).assertTextEquals(platform.label, "${index + 1}순위")
+            compose.onAllNodesWithText(platform.label).assertCountEquals(1)
+            val rowBounds = row(platform).getUnclippedBoundsInRoot()
+            assertTrue(rowBounds.bottom - rowBounds.top >= 48.dp)
+            val handle = handle(platform).assertHasNoClickAction()
+            val bounds = handle.getUnclippedBoundsInRoot()
+            assertTrue(bounds.right - bounds.left >= 48.dp && bounds.bottom - bounds.top >= 48.dp)
+            assertTrue(
+                handle
+                    .fetchSemanticsNode()
+                    .config
+                    .getOrNull(SemanticsProperties.ContentDescription)
+                    .isNullOrEmpty(),
+            )
+        }
+        toggle.performClick().assertIsOff()
+        initialOrder.forEach { row(it).assertIsNotEnabled() }
     }
 
     @Test

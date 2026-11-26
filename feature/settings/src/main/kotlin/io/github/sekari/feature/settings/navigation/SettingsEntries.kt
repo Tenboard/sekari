@@ -47,6 +47,7 @@ fun EntryProviderScope<NavKey>.settingsEntries(
             PlatformPriorityRoute(
                 padding = padding,
                 activityOwner = activityOwner,
+                onMessage = onMessage,
             )
         }
     }

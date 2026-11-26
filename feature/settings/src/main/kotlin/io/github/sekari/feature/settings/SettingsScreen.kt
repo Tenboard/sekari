@@ -17,8 +17,6 @@ import io.github.sekari.feature.settings.component.SettingItem
 import io.github.sekari.feature.settings.component.ThemeSettingItem
 import io.github.sekari.settings.ThemeMode
 import io.github.sekari.ui.component.screenPadding
-import io.github.sekari.ui.icon.AppIcon
-import io.github.sekari.ui.icon.AppSymbol
 import io.github.sekari.ui.theme.SekariTheme
 
 @Composable
@@ -26,7 +24,7 @@ internal fun SettingsScreen(
     mode: ThemeMode,
     padding: PaddingValues,
     onTheme: (ThemeMode) -> Unit,
-    priorityEnabled: Boolean,
+    priority: PlatformPriorityUiState,
     onOpenPlatformPriority: () -> Unit,
 ) {
     LazyColumn(
@@ -45,13 +43,17 @@ internal fun SettingsScreen(
         item {
             SettingItem(
                 title = "플랫폼 바로가기",
-                description = if (priorityEnabled) "사용" else "미사용",
+                description = when {
+                    priority.isLoading -> "불러오는 중"
+                    priority.loadError != null -> "불러오기 실패"
+                    priority.settings.enabled -> "사용"
+                    else -> "미사용"
+                },
                 modifier = Modifier
                     .clickable(
                         onClickLabel = "플랫폼 바로가기 설정 열기",
                         onClick = onOpenPlatformPriority,
                     ),
-                trailingContent = { AppIcon(symbol = AppSymbol.NEXT) },
             )
         }
     }
@@ -68,7 +70,7 @@ private fun SettingsScreenPreview() {
                 mode = ThemeMode.SYSTEM,
                 padding = PaddingValues(),
                 onTheme = {},
-                priorityEnabled = false,
+                priority = PlatformPriorityUiState(isLoading = false),
                 onOpenPlatformPriority = {},
             )
         }

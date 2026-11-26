@@ -9,11 +9,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import io.github.sekari.data.model.Platform
 import io.github.sekari.feature.settings.component.PlatformPrioritySetting
+import io.github.sekari.settings.PlatformPrioritySettings
+import io.github.sekari.ui.component.ErrorState
+import io.github.sekari.ui.component.LoadingState
 import io.github.sekari.ui.component.screenPadding
 import io.github.sekari.ui.theme.SekariTheme
 
@@ -23,6 +28,7 @@ internal fun PlatformPriorityScreen(
     padding: PaddingValues,
     onEnabledChange: (Boolean) -> Unit,
     onOrderChange: (List<Platform>) -> Unit,
+    onRetry: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier
@@ -32,12 +38,25 @@ internal fun PlatformPriorityScreen(
         contentPadding = screenPadding(padding = padding),
     ) {
         item {
-            PlatformPrioritySetting(
-                enabled = state.enabled,
-                platforms = state.platforms,
-                onEnabledChange = onEnabledChange,
-                onOrderChange = onOrderChange,
-            )
+            when {
+                state.isLoading -> {
+                    LoadingState(label = "플랫폼 설정 불러오는 중")
+                }
+
+                state.loadError != null -> {
+                    ErrorState(message = state.loadError)
+                    TextButton(onClick = onRetry) { Text(text = "다시 시도") }
+                }
+
+                else -> {
+                    PlatformPrioritySetting(
+                        enabled = state.settings.enabled,
+                        platforms = state.settings.platforms,
+                        onEnabledChange = onEnabledChange,
+                        onOrderChange = onOrderChange,
+                    )
+                }
+            }
         }
     }
 }
@@ -50,10 +69,11 @@ private fun PlatformPriorityScreenPreview() {
     SekariTheme(darkTheme = isSystemInDarkTheme()) {
         Surface {
             PlatformPriorityScreen(
-                state = PlatformPriorityUiState(enabled = true),
+                state = PlatformPriorityUiState(settings = PlatformPrioritySettings(enabled = true), isLoading = false),
                 padding = PaddingValues(),
                 onEnabledChange = {},
                 onOrderChange = {},
+                onRetry = {},
             )
         }
     }

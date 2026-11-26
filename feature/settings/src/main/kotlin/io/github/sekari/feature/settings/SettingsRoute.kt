@@ -18,19 +18,27 @@ internal fun SettingsRoute(
     // Keep pending settings writes alive when this navigation entry is removed.
     val model: SettingsViewModel = viewModel(viewModelStoreOwner = activityOwner)
     val mode by model.theme.collectAsStateWithLifecycle()
-    val message by model.message.collectAsStateWithLifecycle()
     val priority by model.platformPriority.collectAsStateWithLifecycle()
-    LaunchedEffect(key1 = message) {
-        message?.let {
-            onMessage(it)
-            model.clearMessage()
-        }
-    }
+    SettingsMessageEffect(
+        model = model,
+        onMessage = onMessage,
+    )
     SettingsScreen(
         mode = mode,
         padding = padding,
         onTheme = model::setTheme,
-        priorityEnabled = priority.enabled,
+        priority = priority,
         onOpenPlatformPriority = onOpenPlatformPriority,
     )
+}
+
+@Composable
+internal fun SettingsMessageEffect(
+    model: SettingsViewModel,
+    onMessage: (String) -> Unit,
+) {
+    val message by model.message.collectAsStateWithLifecycle()
+    LaunchedEffect(key1 = message) {
+        model.consumeMessage()?.let(onMessage)
+    }
 }

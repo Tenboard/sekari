@@ -109,7 +109,30 @@ private fun PlatformPriorityList(
                             translationY = offset
                             shadowElevation = if (isDragging) 4.dp.toPx() else 0f
                         }.alpha(if (enabled) 1f else 0.38f)
-                        .semantics(mergeDescendants = true) {
+                        .pointerInput(enabled, platforms) {
+                            if (!enabled) return@pointerInput
+                            detectVerticalDragGestures(
+                                onDragStart = { drag = PlatformDrag(platform) },
+                                onVerticalDrag = { change, amount ->
+                                    change.consume()
+                                    drag?.let { current ->
+                                        val above = platforms.take(index).sumOf { heights[it] ?: 0 }
+                                        val below = platforms.drop(index + 1).sumOf { heights[it] ?: 0 }
+                                        drag = current.copy(
+                                            offset = (current.offset + amount).coerceIn(-above.toFloat(), below.toFloat()),
+                                        )
+                                    }
+                                },
+                                onDragEnd = {
+                                    val target = drag?.targetIndex(platforms, heights)
+                                    drag = null
+                                    if (target != null && target != index) {
+                                        updateOrder(platforms.move(index, target))
+                                    }
+                                },
+                                onDragCancel = { drag = null },
+                            )
+                        }.semantics(mergeDescendants = true) {
                             if (enabled) {
                                 customActions = buildList {
                                     if (index > 0) {
@@ -137,31 +160,7 @@ private fun PlatformPriorityList(
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
-                                .testTag("platformPriorityHandle-${platform.name}")
-                                .pointerInput(enabled, platforms) {
-                                    if (!enabled) return@pointerInput
-                                    detectVerticalDragGestures(
-                                        onDragStart = { drag = PlatformDrag(platform) },
-                                        onVerticalDrag = { change, amount ->
-                                            change.consume()
-                                            drag?.let { current ->
-                                                val above = platforms.take(index).sumOf { heights[it] ?: 0 }
-                                                val below = platforms.drop(index + 1).sumOf { heights[it] ?: 0 }
-                                                drag = current.copy(
-                                                    offset = (current.offset + amount).coerceIn(-above.toFloat(), below.toFloat()),
-                                                )
-                                            }
-                                        },
-                                        onDragEnd = {
-                                            val target = drag?.targetIndex(platforms, heights)
-                                            drag = null
-                                            if (target != null && target != index) {
-                                                updateOrder(platforms.move(index, target))
-                                            }
-                                        },
-                                        onDragCancel = { drag = null },
-                                    )
-                                },
+                                .testTag("platformPriorityHandle-${platform.name}"),
                             contentAlignment = Alignment.Center,
                         ) {
                             AppIcon(symbol = AppSymbol.DRAG_HANDLE)

@@ -21,6 +21,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.time.Duration.Companion.seconds
 
 @RunWith(AndroidJUnit4::class)
 class SettingsNavigationTest {
@@ -84,6 +85,45 @@ class SettingsNavigationTest {
         compose.onNodeWithTag("tab-MORE").assertIsSelected()
         compose.onNodeWithTag("tab-HISTORY").performClick().assertIsSelected()
         compose.onNodeWithTag("platformPriorityEnabled").assertDoesNotExist()
+    }
+
+    @Test
+    fun aReleasedDropSurvivesImmediateBackAndReopeningTheDetail() {
+        compose.onNodeWithTag("tab-MORE").performClick()
+        compose.onNodeWithText("설정").performClick()
+        compose.onNodeWithText("플랫폼 바로가기").performClick()
+        waitForPriority()
+        val toggle = compose.onNodeWithTag("platformPriorityEnabled")
+        if (toggle.fetchSemanticsNode().config[SemanticsProperties.ToggleableState] == ToggleableState.Off) toggle.performClick()
+        val positions = listOf("RIDI", "NAVER_SERIES", "KAKAO_PAGE").associateWith { name ->
+            compose
+                .onNodeWithTag("platformPriorityHandle-$name", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot.center
+        }
+        val moved = positions.maxBy { it.value.y }.key
+        compose.mainClock.autoAdvance = false
+        try {
+            val source = compose.onNodeWithTag("platformPriorityHandle-$moved", useUnmergedTree = true)
+            val distance = positions.values.minOf { it.y } - positions.getValue(moved).y
+            source.performTouchInput {
+                down(center)
+                moveBy(Offset(0f, distance / 2))
+                moveBy(Offset(0f, distance / 2))
+                up()
+            }
+            compose.mainClock.advanceTimeByFrame()
+            pressBack()
+            compose.mainClock.advanceTimeBy(1.seconds.inWholeMilliseconds)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.onNodeWithTag("platformPriorityEnabled").assertDoesNotExist()
+        compose.onNodeWithText("플랫폼 바로가기").performClick()
+        waitForPriority()
+        compose.onNodeWithTag("platformPriority-$moved").assertTextContains("1순위")
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithTag("platformPriority-$moved").assertTextContains("1순위")
     }
 
     @Test

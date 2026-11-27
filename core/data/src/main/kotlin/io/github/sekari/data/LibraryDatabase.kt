@@ -149,6 +149,26 @@ interface LibraryDao {
         kind: String,
     ): List<WorkDetailRecord>
 
+    @Transaction
+    @Query("SELECT * FROM works WHERE title = :title ORDER BY id DESC")
+    suspend fun findWorksByTitle(title: String): List<WorkDetailRecord>
+
+    @Transaction
+    @Query(
+        """
+        SELECT * FROM works WHERE id IN (
+            SELECT editions.workId FROM editions
+            JOIN platform_links ON platform_links.editionId = editions.id
+            WHERE platform_links.platform = :platform
+            AND (platform_links.url IN (:urls) OR platform_links.finalUrl IN (:urls))
+        ) ORDER BY id DESC
+        """,
+    )
+    suspend fun findWorksByLinks(
+        platform: String,
+        urls: List<String>,
+    ): List<WorkDetailRecord>
+
     @Query("SELECT * FROM works WHERE id = :id")
     suspend fun findWork(id: Long): Work?
 

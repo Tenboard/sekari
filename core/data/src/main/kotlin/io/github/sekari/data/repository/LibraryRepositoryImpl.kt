@@ -42,6 +42,22 @@ internal class LibraryRepositoryImpl @Inject constructor(
         kind: String,
     ): List<WorkDetailRecord> = dao.findMatchingWorks(title.trim(), kind)
 
+    override suspend fun findWorkCandidates(
+        title: String,
+        platform: Platform,
+        originalUrl: String?,
+        verifiedFinalUrl: String?,
+    ): List<WorkDetailRecord> =
+        database.withTransaction {
+            val urls = listOfNotNull(originalUrl, verifiedFinalUrl).filter(String::isNotBlank).distinct()
+            if (platform != Platform.UNKNOWN && urls.isNotEmpty()) {
+                val matches = dao.findWorksByLinks(platform.name, urls)
+                if (matches.isNotEmpty()) return@withTransaction matches
+            }
+            val trimmedTitle = title.trim()
+            if (trimmedTitle.isEmpty()) emptyList() else dao.findWorksByTitle(trimmedTitle)
+        }
+
     override suspend fun saveNewWork(request: NewWorkRequest): Long =
         database.withTransaction {
             validateWork(request.title, request.kind, request.authorDisplay)

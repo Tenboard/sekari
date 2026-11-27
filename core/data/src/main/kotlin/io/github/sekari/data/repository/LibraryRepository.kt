@@ -22,6 +22,14 @@ interface LibraryRepository {
         kind: String,
     ): List<WorkDetailRecord>
 
+    /** Matches exact platform URLs before title; [verifiedFinalUrl] must come from a verified lookup. */
+    suspend fun findWorkCandidates(
+        title: String,
+        platform: Platform = Platform.UNKNOWN,
+        originalUrl: String? = null,
+        verifiedFinalUrl: String? = null,
+    ): List<WorkDetailRecord>
+
     suspend fun saveNewWork(request: NewWorkRequest): Long
 
     /** Returns the replaced cover file name if no work references it after this edit. */

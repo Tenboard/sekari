@@ -15,7 +15,11 @@ import io.github.sekari.data.metadata.WorkMetadataResult
 import io.github.sekari.data.model.NewWorkItem
 import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
+import io.github.sekari.data.model.SaveRequest
+import io.github.sekari.data.model.SaveResult
 import io.github.sekari.data.model.ValueSource
+import io.github.sekari.data.model.WorkFieldEdit
+import io.github.sekari.data.model.WorkInfoEdit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -42,6 +46,49 @@ class NewWorkRepositoryTest {
     }
 
     @Test
+    fun rejectsUnspecifiedNewWorksWhileLegacyWorksRemainEditable() =
+        runBlocking {
+            val title = "기존 미지정 작품"
+            val workId = database.dao().insertWork(Work(title = title, kind = "UNKNOWN"))
+            val editionId = database.dao().insertEdition(Edition(workId = workId, unit = EditionUnit.VOLUME))
+            val before = repository.works.first()
+            try {
+                repository.saveNewWork(NewWorkRequest(title = "새 미지정 작품", kind = "UNKNOWN"))
+                fail("미지정 새 작품이 저장됐습니다.")
+            } catch (error: IllegalArgumentException) {
+                assertEquals("작품 종류를 선택해 주세요.", error.message)
+            }
+            val request = SaveRequest(
+                title = "새 미지정 작품",
+                kind = "UNKNOWN",
+                url = "https://ridibooks.com/books/123",
+                platform = Platform.RIDI.name,
+                rawInput = "https://ridibooks.com/books/123",
+            )
+            try {
+                repository.save(request)
+                fail("미지정 새 작품이 저장됐습니다.")
+            } catch (error: IllegalArgumentException) {
+                assertEquals("작품 종류를 선택해 주세요.", error.message)
+            }
+            assertEquals(before, repository.works.first())
+
+            assertEquals(SaveResult.Saved(editionId), repository.save(request.copy(existingEditionId = editionId)))
+            repository.addToWork(
+                workId,
+                NewWorkRequest(
+                    title,
+                    "UNKNOWN",
+                    items = listOf(NewWorkItem(Platform.NAVER_SERIES, EditionUnit.EPISODE, ranges = listOf(1L..3L))),
+                ),
+            )
+            repository.updateWorkInfo(workId, WorkInfoEdit(authorDisplay = WorkFieldEdit(null, "수정 작가")))
+            val updated = requireNotNull(repository.observeWorkDetail(workId).first())
+            assertEquals(Work(workId, title, "UNKNOWN", "수정 작가"), updated.work)
+            assertEquals(2, updated.editions.size)
+        }
+
+    @Test
     fun savesEditionsPlatformLinksAndOriginalRangesTogether() =
         runBlocking {
             val url = "https://link.ridi.com/example?src=share#detail"
@@ -59,7 +106,7 @@ class NewWorkRepositoryTest {
             val id = repository.saveNewWork(
                 NewWorkRequest(
                     title = "사용자가 정한 제목",
-                    kind = "UNKNOWN",
+                    kind = "COMIC",
                     authorDisplay = "작가 표시",
                     items = listOf(
                         NewWorkItem(
@@ -88,7 +135,7 @@ class NewWorkRepositoryTest {
 
             val entries = repository.entries.first()
             assertEquals(3, entries.size)
-            val work = Work(id, "사용자가 정한 제목", "UNKNOWN", "작가 표시")
+            val work = Work(id, "사용자가 정한 제목", "COMIC", "작가 표시")
             assertEquals(listOf(work), entries.map { it.work }.distinct())
             assertEquals(listOf(work), repository.works.first())
             val detail = requireNotNull(repository.observeWorkDetail(id).first())
@@ -148,7 +195,7 @@ class NewWorkRepositoryTest {
             )
             val verified = NewWorkItem(platform = Platform.NAVER_SERIES, rawInput = shortUrl, metadata = metadata)
             val wrongSelection = verified.copy(platform = Platform.RIDI)
-            assertInvalid(NewWorkRequest(title = "플랫폼 불일치", kind = "UNKNOWN", items = listOf(wrongSelection)))
+            assertInvalid(NewWorkRequest(title = "플랫폼 불일치", kind = "COMIC", items = listOf(wrongSelection)))
             val stale = verified.copy(rawInput = "https://naver.me/edited")
             val otherUrl = "https://naver.me/other"
             val wrongPlatform = verified.copy(
@@ -158,7 +205,7 @@ class NewWorkRepositoryTest {
             val manualUrl = "https://example.org/my-book?from=library#volume"
             val manual = verified.copy(rawInput = manualUrl, metadata = metadata.copy(originalUrl = manualUrl))
             val inputs = listOf(verified, stale, wrongPlatform, manual)
-            repository.saveNewWork(NewWorkRequest(title = "입력 링크", kind = "UNKNOWN", items = inputs))
+            repository.saveNewWork(NewWorkRequest(title = "입력 링크", kind = "COMIC", items = inputs))
 
             val links = repository.entries
                 .first()
@@ -181,7 +228,7 @@ class NewWorkRepositoryTest {
     @Test
     fun titleOnlyCreatesIndependentWorksWithNoInventedEdition() =
         runBlocking {
-            val request = NewWorkRequest(title = "같은 제목", kind = "UNKNOWN")
+            val request = NewWorkRequest(title = "같은 제목", kind = "COMIC")
             val coverFileName = "bb1dd9ef-9c12-4c1e-bf1d-e61e305d71cb.png"
             assertInvalid(request.copy(coverFileName = "../$coverFileName"))
             val first = repository.saveNewWork(request.copy(coverFileName = coverFileName))

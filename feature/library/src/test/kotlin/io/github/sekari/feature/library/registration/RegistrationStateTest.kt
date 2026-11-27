@@ -123,7 +123,10 @@ class RegistrationStateTest {
         assertFalse(blank.hasInput)
         assertNotNull(blank.validation.titleError)
         assertTrue(blank.validation.items.isEmpty())
-        val titled = reduceRegistration(blank, RegistrationAction.TitleChanged("수동 작품"))
+        val untyped = reduceRegistration(blank, RegistrationAction.TitleChanged("수동 작품"))
+        assertFalse(untyped.validation.isValid)
+        assertEquals("작품 종류를 선택해 주세요.", untyped.validation.kindError)
+        val titled = reduceRegistration(untyped, RegistrationAction.KindChanged(RegistrationKind.COMIC))
         assertTrue(titled.validation.isValid)
         val extraBlank = reduceRegistration(titled, RegistrationAction.AddItem)
         assertTrue(extraBlank.validation.isValid)
@@ -167,7 +170,7 @@ class RegistrationStateTest {
     fun duplicateOriginalLinksAreFlaggedOnBothItemsWithinTheSameEdition() {
         val first = RegistrationItem(1, Platform.RIDI, "$ridiUrl?from=share")
         val second = first.copy(id = 2, rawLink = "공유 제목\n${first.rawLink}")
-        val state = RegistrationUiState(title = "작품", items = listOf(first, second))
+        val state = RegistrationUiState(title = "작품", kind = RegistrationKind.COMIC, items = listOf(first, second))
 
         val errors = state.validation.items
         assertNotNull(errors.getValue(first.id).groupError)
@@ -225,7 +228,7 @@ class RegistrationStateTest {
     fun overlappingOwnershipIsRejectedOnlyWithinTheSamePlatformAndUnit() {
         val first = rangeState("1", "3").items.single()
         val second = first.copy(id = 3, ranges = listOf(RegistrationRange(4, "3", "6")))
-        val overlap = RegistrationUiState(title = "작품", items = listOf(first, second), nextId = 5)
+        val overlap = RegistrationUiState(title = "작품", kind = RegistrationKind.COMIC, items = listOf(first, second), nextId = 5)
         assertNotNull(
             overlap.validation.items
                 .getValue(1)
@@ -496,6 +499,7 @@ class RegistrationStateTest {
         val padding = "x".repeat(13_000)
         val draft = RegistrationUiState(
             title = "직접 입력한 제목",
+            kind = RegistrationKind.COMIC,
             items = listOf(RegistrationItem(1, Platform.RIDI, naverUrl)) + (2L..5L).map { id ->
                 RegistrationItem(id, Platform.RIDI, "https://ridibooks.com/books/$id?padding=$padding")
             },
@@ -816,6 +820,7 @@ class RegistrationStateTest {
     private fun linkedState() =
         RegistrationUiState(
             title = "수동 작품",
+            kind = RegistrationKind.COMIC,
             items =
                 listOf(
                     RegistrationItem(
@@ -832,6 +837,7 @@ class RegistrationStateTest {
         end: String,
     ) = RegistrationUiState(
         title = "수동 작품",
+        kind = RegistrationKind.COMIC,
         items =
             listOf(
                 RegistrationItem(

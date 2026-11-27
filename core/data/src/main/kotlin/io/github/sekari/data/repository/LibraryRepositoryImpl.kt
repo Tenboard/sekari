@@ -60,7 +60,7 @@ internal class LibraryRepositoryImpl @Inject constructor(
 
     override suspend fun saveNewWork(request: NewWorkRequest): Long =
         database.withTransaction {
-            validateWork(request.title, request.kind, request.authorDisplay)
+            validateNewWork(request.title, request.kind, request.authorDisplay)
             require(request.coverFileName == null || CoverStorage.isValidFileName(request.coverFileName)) { "올바르지 않은 표지 파일 이름입니다." }
             val workId = dao.insertWork(
                 Work(
@@ -287,7 +287,7 @@ internal class LibraryRepositoryImpl @Inject constructor(
         request.platformSource?.let { ValueSource.valueOf(it) }
         ValueSource.valueOf(request.urlSource)
         if (request.existingEditionId == null) {
-            validateWork(request.title, request.kind)
+            validateNewWork(request.title, request.kind)
         }
         return database.withTransaction {
             val editionId =
@@ -327,6 +327,15 @@ private fun <T> WorkFieldEdit<T>?.mergeWith(
     if (this == null) return current
     require(current == original || current == updated) { "$subject 다른 곳에서 변경됐어요. 수정 창을 다시 열어 확인해 주세요." }
     return updated
+}
+
+private fun validateNewWork(
+    title: String,
+    kind: String,
+    authorDisplay: String? = null,
+) {
+    validateWork(title, kind, authorDisplay)
+    require(kind != "UNKNOWN") { "작품 종류를 선택해 주세요." }
 }
 
 private fun validateWork(

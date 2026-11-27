@@ -113,7 +113,7 @@ internal fun RegistrationForm(
                 SupportText(message = "역할을 추측하지 않고 확인된 표기를 사용해요.")
             }
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                FieldLabel(label = "작품 종류")
+                FieldLabel(label = "작품 종류 · 필수")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     RegistrationKind.entries.forEach { kind ->
                         ChoiceButton(
@@ -127,6 +127,7 @@ internal fun RegistrationForm(
                         )
                     }
                 }
+                validation.kindError?.let { InputError(message = it) }
             }
         }
         Text(

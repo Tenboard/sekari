@@ -20,7 +20,7 @@ class RegistrationSaveRequestTest {
 
     @Test
     fun changingOnlyTheSharedTextKeepsTheSameVerifiedLinkForSaving() {
-        val first = RegistrationUiState().loadLink(1, 10, bookA)
+        val first = RegistrationUiState(kind = RegistrationKind.COMIC).loadLink(1, 10, bookA)
         val raw = "공유한 작품\n${bookA.originalUrl}"
         val changed = reduceRegistration(first, RegistrationAction.LinkChanged(1, raw))
         val saved = changed.toNewWorkRequest()
@@ -33,7 +33,7 @@ class RegistrationSaveRequestTest {
 
     @Test
     fun theLastFetchedRowsFieldsAreSavedAndOtherRowsKeepTheirLinks() {
-        val first = RegistrationUiState().loadLink(1, 10, bookA)
+        val first = RegistrationUiState(kind = RegistrationKind.COMIC).loadLink(1, 10, bookA)
         val added = reduceRegistration(first, RegistrationAction.AddItem)
         val otherId = added.items.last().id
         val both = added.loadLink(otherId, 11, bookB)
@@ -53,7 +53,7 @@ class RegistrationSaveRequestTest {
 
     @Test
     fun commonValuesStayUntilAnotherLookupSucceedsAndMissingFieldsArePreserved() {
-        val first = RegistrationUiState().loadLink(1, 10, bookA)
+        val first = RegistrationUiState(kind = RegistrationKind.COMIC).loadLink(1, 10, bookA)
         val changed = reduceRegistration(first, RegistrationAction.LinkChanged(1, bookB.originalUrl))
         assertNull(changed.items.single().metadataResult)
         assertEquals("작품 A", changed.title)
@@ -83,17 +83,20 @@ class RegistrationSaveRequestTest {
             listOf("4", "기존 제목", "내 작가", "UNKNOWN", "1", "2", "0", "1", "1", "RS", url, "", "0"),
         )) {
             val restored = requireNotNull(registrationStateFromSavedValues(draft))
+            assertEquals(RegistrationKind.UNKNOWN, restored.kind)
+            assertThrows(IllegalArgumentException::class.java) { restored.toNewWorkRequest() }
+            val classified = reduceRegistration(restored, RegistrationAction.KindChanged(RegistrationKind.COMIC))
             assertEquals("기존 제목", restored.title)
             assertEquals("내 작가", restored.author)
             assertEquals(Platform.RIDI, restored.items.single().platform)
             assertNull(restored.items.single().urlSource)
             if (draft.first() in listOf("3", "4")) {
                 assertEquals(Platform.NAVER_SERIES, restored.resolvedShortLinkPlatforms[url])
-                assertThrows(IllegalArgumentException::class.java) { restored.toNewWorkRequest() }
+                assertThrows(IllegalArgumentException::class.java) { classified.toNewWorkRequest() }
             } else {
                 assertEquals(
                     Platform.RIDI,
-                    restored
+                    classified
                         .toNewWorkRequest()
                         .items
                         .single()
@@ -101,7 +104,7 @@ class RegistrationSaveRequestTest {
                 )
             }
 
-            val replaced = restored.loadLink(1, 11, bookB).toNewWorkRequest()
+            val replaced = classified.loadLink(1, 11, bookB).toNewWorkRequest()
             assertEquals("작품 B", replaced.title)
             assertEquals("작가 B", replaced.authorDisplay)
         }
@@ -124,10 +127,21 @@ class RegistrationSaveRequestTest {
     }
 
     @Test
-    fun titleAloneIgnoresBlankPlatformRowsAndDoesNotRequireMetadata() {
-        val state = RegistrationUiState(title = "직접 입력", metadata = RegistrationMetadataState.Failed(1, "조회 실패"))
+    fun aTitleWithUnspecifiedKindCannotBecomeANewWorkRequest() {
+        val initial = RegistrationUiState(title = "종류를 고르지 않은 작품")
+        assertFalse(initial.validation.isValid)
+        assertThrows(IllegalArgumentException::class.java) { initial.toNewWorkRequest() }
 
-        assertEquals(NewWorkRequest(title = "직접 입력", kind = "UNKNOWN"), state.toNewWorkRequest())
+        val classified = reduceRegistration(initial, RegistrationAction.KindChanged(RegistrationKind.COMIC))
+        assertEquals("COMIC", classified.toNewWorkRequest().kind)
+    }
+
+    @Test
+    fun titleAloneIgnoresBlankPlatformRowsAndDoesNotRequireMetadata() {
+        val state =
+            RegistrationUiState(title = "직접 입력", kind = RegistrationKind.COMIC, metadata = RegistrationMetadataState.Failed(1, "조회 실패"))
+
+        assertEquals(NewWorkRequest(title = "직접 입력", kind = "COMIC"), state.toNewWorkRequest())
     }
 
     @Test
@@ -189,7 +203,7 @@ class RegistrationSaveRequestTest {
             metadata = WorkMetadata(),
         )
         val item = RegistrationItem(id = 1, platform = Platform.RIDI, rawLink = original)
-        val state = RegistrationUiState(title = "수동 제목", items = listOf(item))
+        val state = RegistrationUiState(title = "수동 제목", kind = RegistrationKind.COMIC, items = listOf(item))
         val cache = mapOf(original to metadata)
 
         assertNull(
@@ -218,6 +232,7 @@ class RegistrationSaveRequestTest {
     fun restoredResolutionValidatesEveryRowWithThatUrlAndDoesNotApplyToAReplacementUrl() {
         val original = "https://naver.me/book?source=1"
         val draft = RegistrationUiState(
+            kind = RegistrationKind.COMIC,
             title = "작품",
             items = listOf(
                 RegistrationItem(1, Platform.NAVER_SERIES, original, RegistrationUnit.VOLUME),
@@ -255,14 +270,14 @@ class RegistrationSaveRequestTest {
             unit = RegistrationUnit.VOLUME,
             ranges = listOf(RegistrationRange(2, "1", "3"), RegistrationRange(3, "5", "")),
         )
-        val state = RegistrationUiState(title = "작품", items = listOf(holdings))
+        val state = RegistrationUiState(title = "작품", kind = RegistrationKind.COMIC, items = listOf(holdings))
 
         assertThrows(IllegalArgumentException::class.java) { state.toNewWorkRequest() }
     }
 
     @Test
     fun lookupOrClosingLocksAnOtherwiseValidRequest() {
-        val state = RegistrationUiState(title = "직접 입력")
+        val state = RegistrationUiState(title = "직접 입력", kind = RegistrationKind.COMIC)
         val loading = RegistrationMetadataState.Loading(1, 1, "https://naver.me/example", Platform.NAVER_SERIES)
 
         assertThrows(IllegalStateException::class.java) { state.copy(metadata = loading).toNewWorkRequest() }

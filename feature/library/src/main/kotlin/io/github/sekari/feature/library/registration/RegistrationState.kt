@@ -1,5 +1,6 @@
 package io.github.sekari.feature.library.registration
 
+import io.github.sekari.data.Work
 import io.github.sekari.data.metadata.WorkMetadataResult
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.ShareInputError
@@ -74,6 +75,16 @@ internal sealed interface RegistrationMetadataState {
     data object Cancelled : RegistrationMetadataState
 }
 
+internal data class RegistrationWorkInfoOverride(
+    val itemId: Long,
+    val originalUrl: String,
+    val platform: Platform,
+    val previousKind: RegistrationKind,
+) {
+    fun matches(state: RegistrationUiState): Boolean =
+        state.items.any { it.id == itemId && it.platform == platform && parseRegistrationLink(it.rawLink).url == originalUrl }
+}
+
 internal data class RegistrationUiState(
     val title: String = "",
     val author: String = "",
@@ -85,6 +96,7 @@ internal data class RegistrationUiState(
     val closeRequested: Boolean = false,
     val nextId: Long = 3,
     val resolvedShortLinkPlatforms: Map<String, Platform> = emptyMap(),
+    val workInfoOverride: RegistrationWorkInfoOverride? = null,
 ) {
     val inputLocked: Boolean get() = metadata is Loading || closeRequested
     val hasInput: Boolean
@@ -146,9 +158,10 @@ internal data class RegistrationItemErrors(
 internal data class RegistrationValidation(
     val titleError: String?,
     val authorError: String?,
+    val kindError: String?,
     val items: Map<Long, RegistrationItemErrors>,
 ) {
-    val isValid: Boolean get() = titleError == null && authorError == null && items.values.none { it.hasErrors }
+    val isValid: Boolean get() = titleError == null && authorError == null && kindError == null && items.values.none { it.hasErrors }
 }
 
 private data class EnteredRange(
@@ -212,11 +225,22 @@ private fun validateRegistration(state: RegistrationUiState): RegistrationValida
     return RegistrationValidation(
         titleError = workTitleError(state.title),
         authorError = workAuthorError(state.author),
+        kindError = if (state.kind == RegistrationKind.UNKNOWN) "작품 종류를 선택해 주세요." else null,
         items = errors,
     )
 }
 
 internal sealed interface RegistrationAction {
+    data class ApplyWorkInfo(
+        val itemId: Long,
+        val originalUrl: String,
+        val work: Work,
+    ) : RegistrationAction
+
+    data class UseLinkInfo(
+        val source: RegistrationWorkInfoOverride,
+    ) : RegistrationAction
+
     data class TitleChanged(
         val value: String,
     ) : RegistrationAction
@@ -351,21 +375,29 @@ internal fun reduceRegistration(
             val author = result.metadata.authorDisplay
                 ?.value
                 ?.takeIf { it.length <= MAX_SHARE_LENGTH }
-            return state.copy(
-                title = title ?: state.title,
-                titleEdited = title == null && state.titleEdited,
-                author = author ?: state.author,
-                resolvedShortLinkPlatforms = if (link.detectedPlatform == Platform.UNKNOWN) {
-                    state.resolvedShortLinkPlatforms + (result.originalUrl to result.resolvedPlatform)
-                } else {
-                    state.resolvedShortLinkPlatforms
-                },
-                items =
-                    state.items.map {
-                        if (it.id == item.id) it.copy(platform = result.resolvedPlatform, metadataResult = result) else it
+            return state
+                .copy(
+                    title = title ?: state.title,
+                    titleEdited = title == null && state.titleEdited,
+                    author = author ?: state.author,
+                    resolvedShortLinkPlatforms = if (link.detectedPlatform == Platform.UNKNOWN) {
+                        state.resolvedShortLinkPlatforms + (result.originalUrl to result.resolvedPlatform)
+                    } else {
+                        state.resolvedShortLinkPlatforms
                     },
-                metadata = RegistrationMetadataState.Succeeded(item.id),
-            )
+                    items =
+                        state.items.map {
+                            if (it.id == item.id) it.copy(platform = result.resolvedPlatform, metadataResult = result) else it
+                        },
+                    metadata = RegistrationMetadataState.Succeeded(item.id),
+                    workInfoOverride = state.workInfoOverride?.let { source ->
+                        if (source.itemId == item.id && source.originalUrl == result.originalUrl) {
+                            source.copy(platform = result.resolvedPlatform)
+                        } else {
+                            source
+                        }
+                    },
+                ).withoutStaleWorkInfo()
         }
 
         is RegistrationAction.MetadataFailed -> {
@@ -393,9 +425,48 @@ internal fun reduceRegistration(
         itemId: Long,
         rangeId: Long,
         transform: (RegistrationRange) -> RegistrationRange,
-    ): RegistrationUiState =
-        changeItem(itemId) { item -> item.copy(ranges = item.ranges.map { if (it.id == rangeId) transform(it) else it }) }
+    ): RegistrationUiState = changeItem(itemId) { item -> item.copy(ranges = item.ranges.map { if (it.id == rangeId) transform(it) else it }) }
+
     return when (action) {
+        is RegistrationAction.ApplyWorkInfo -> {
+            if (state.showDiscardConfirmation) return state
+            val item = state.items.firstOrNull { it.id == action.itemId } ?: return state
+            if (parseRegistrationLink(item.rawLink).url != action.originalUrl) return state
+            val kind = RegistrationKind.entries.firstOrNull { it.name == action.work.kind } ?: return state
+            val previous = state.workInfoOverride?.takeIf { it.matches(state) && it.itemId == item.id }
+            state.copy(
+                title = action.work.title,
+                author = action.work.authorDisplay.orEmpty(),
+                kind = kind,
+                titleEdited = false,
+                workInfoOverride = previous ?: RegistrationWorkInfoOverride(item.id, action.originalUrl, item.platform, state.kind),
+            )
+        }
+
+        is RegistrationAction.UseLinkInfo -> {
+            if (state.showDiscardConfirmation) return state
+            val source = state.workInfoOverride ?: return state
+            if (source != action.source || !source.matches(state)) return state
+            val item = state.items.first { it.id == source.itemId }
+            val candidates = item.metadataResult
+                ?.takeIf { it.originalUrl == source.originalUrl && it.resolvedPlatform == item.platform }
+                ?.metadata
+                ?: parseShareInput(item.rawLink).candidates
+            state.copy(
+                title = candidates.title
+                    ?.value
+                    ?.takeIf { it.length <= 500 }
+                    .orEmpty(),
+                author = candidates.authorDisplay
+                    ?.value
+                    ?.takeIf { it.length <= MAX_SHARE_LENGTH }
+                    .orEmpty(),
+                kind = source.previousKind,
+                titleEdited = true,
+                workInfoOverride = null,
+            )
+        }
+
         is RegistrationAction.TitleChanged -> {
             state.copy(title = action.value, titleEdited = true)
         }
@@ -495,5 +566,8 @@ internal fun reduceRegistration(
         RegistrationAction.Reset -> {
             state.resetDraft()
         }
-    }
+    }.withoutStaleWorkInfo()
 }
+
+private fun RegistrationUiState.withoutStaleWorkInfo(): RegistrationUiState =
+    if (workInfoOverride != null && !workInfoOverride.matches(this)) copy(workInfoOverride = null) else this

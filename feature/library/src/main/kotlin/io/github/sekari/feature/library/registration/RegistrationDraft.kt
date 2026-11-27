@@ -29,7 +29,8 @@ internal fun registrationDraftFitsSavedState(values: List<String>): Boolean {
 
 internal fun RegistrationUiState.toSavedValues(): ArrayList<String> =
     arrayListOf<String>().apply {
-        addAll(listOf("5", title, author, kind.name))
+        val workInfoSource = workInfoOverride
+        addAll(listOf(if (workInfoSource == null) "5" else "6", title, author, kind.name))
         add(if (titleEdited) "1" else "0")
         add(nextId.toString())
         add(if (metadata is RegistrationMetadataState.Loading || metadata == RegistrationMetadataState.Cancelled) "1" else "0")
@@ -50,6 +51,7 @@ internal fun RegistrationUiState.toSavedValues(): ArrayList<String> =
             addAll(listOf(item.id.toString(), platforms + source, item.rawLink, item.unit?.name.orEmpty(), item.ranges.size.toString()))
             for (range in item.ranges) addAll(listOf(range.id.toString(), range.start, range.end))
         }
+        if (workInfoSource != null) addAll(listOf(workInfoSource.itemId.toString(), workInfoSource.previousKind.name))
     }
 
 internal fun registrationStateFromSavedValues(values: List<String>): RegistrationUiState? {
@@ -59,7 +61,7 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
     fun read(): String = values[index++]
     return try {
         val version = read().toInt()
-        require(version in 1..5)
+        require(version in 1..6)
         val title = read()
         val author = read()
         val kind = RegistrationKind.valueOf(read())
@@ -108,6 +110,14 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
                 }
                 RegistrationItem(id, platform, rawLink, unit, ranges, urlSource = urlSource)
             }
+        val workInfoOverride = if (version >= 6) {
+            val itemId = read().toLong()
+            val item = requireNotNull(items.firstOrNull { it.id == itemId })
+            val url = requireNotNull(parseRegistrationLink(item.rawLink).url)
+            RegistrationWorkInfoOverride(item.id, url, item.platform, RegistrationKind.valueOf(read()))
+        } else {
+            null
+        }
         require(index == values.size && nextId > 0 && nextId < Long.MAX_VALUE - 2)
 
         fun checkLegacyOrigin(origin: String) {
@@ -133,6 +143,7 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
             resolvedShortLinkPlatforms = resolvedPlatforms,
             metadata = if (cancelled) RegistrationMetadataState.Cancelled else RegistrationMetadataState.NotRequested,
             nextId = nextId,
+            workInfoOverride = workInfoOverride,
         )
     } catch (_: IllegalArgumentException) {
         null

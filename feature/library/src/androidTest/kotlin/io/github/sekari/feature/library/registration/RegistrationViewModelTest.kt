@@ -176,6 +176,7 @@ class RegistrationViewModelTest {
 
                 withContext(Dispatchers.Main) {
                     model.onAction(RegistrationAction.PlatformChanged(item.id, Platform.RIDI))
+                    model.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
                     model.registerNewWork()
                 }
                 withTimeout(5_000) { model.closed.first { it } }
@@ -217,7 +218,10 @@ class RegistrationViewModelTest {
             val loaded = model.awaitSucceeded()
             assertEquals(Platform.NAVER_SERIES, loaded.items.single().platform)
             assertEquals("확인한 제목", loaded.title)
-            val request = withContext(Dispatchers.Main) { model.createNewWorkRequest() }
+            val request = withContext(Dispatchers.Main) {
+                model.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
+                model.createNewWorkRequest()
+            }
             assertEquals(confirmed, request.items.single().metadata)
         }
 
@@ -282,6 +286,7 @@ class RegistrationViewModelTest {
                     val model = createModel(saved, lookupMetadata = server.lookup::lookup, library = library.repository)
                     instrumentation.runOnMainSync {
                         model.onAction(RegistrationAction.TitleChanged(title))
+                        model.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
                         model.onAction(RegistrationAction.PlatformChanged(1, Platform.RIDI))
                         model.onAction(RegistrationAction.UnitChanged(1, RegistrationUnit.VOLUME))
                         model.onAction(RegistrationAction.RangeStartChanged(1, 2, "4"))
@@ -853,6 +858,7 @@ class RegistrationViewModelTest {
             ) { model.coverPreview.first { it is RegistrationCoverPreview.Ready } } as RegistrationCoverPreview.Ready
             val restoredValues = withContext(Dispatchers.Main) {
                 model.onCoverPreviewDecoded(preview, success = true)
+                model.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
                 model.onAction(RegistrationAction.LinkChanged(1, "공유한 작품\n${result.originalUrl}"))
                 assertEquals("수정한 제목", model.createNewWorkRequest().title)
                 assertEquals(file.name, saved.get<String>("selectedCover"))
@@ -920,6 +926,7 @@ class RegistrationViewModelTest {
             finishDecode(broken, success = false)
             assertEquals(RegistrationCoverPreview.Failed, model.coverPreview.value)
             val name = withContext(Dispatchers.Main) {
+                model.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
                 assertEquals("표지가 손상된 작품 C", model.createNewWorkRequest().title)
                 assertEquals(accepted.name, saved.get<String>("selectedCover"))
                 requireNotNull(model.persistCurrentCover())
@@ -1073,6 +1080,7 @@ class RegistrationViewModelTest {
         val restored = createModel(snapshot, library = library)
         withContext(Dispatchers.Main) {
             restored.startSharedDraft(sharedText)
+            restored.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
             restored.registerNewWork()
         }
         withTimeout(5_000) { restored.closed.first { it } }

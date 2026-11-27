@@ -254,7 +254,7 @@ class RegistrationResultTest {
         val originalTitle = hasTestTag("detailHeaderTitle") and hasText(title)
         compose.waitUntil(5_000) { compose.onAllNodes(originalTitle).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(originalTitle).assertIsDisplayed()
-        detailText("작품 · 단행본").assertIsDisplayed()
+        detailText("만화 · 단행본").assertIsDisplayed()
         detailText("총 3권 보유").assertIsDisplayed()
         detailText("1~3권").assertIsDisplayed()
         assertOpensUrl(detailText(replacement), replacement)
@@ -491,6 +491,7 @@ class RegistrationResultTest {
         }
         compose.onNodeWithTag("addBook").performClick()
         compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+        compose.onNodeWithTag("kind-COMIC").performScrollTo().performClick()
         enterHolding(1, 2, "RIDI", "volume", volumeUrl, "3")
         if (includeEpisode) {
             compose.onNodeWithTag("addPlatform").performScrollTo().performClick()
@@ -630,6 +631,7 @@ class RegistrationResultTest {
     fun aWorkWithOnlyATitleAndCoverAppearsInTheShelf() {
         compose.onNodeWithTag("addBook").performClick()
         compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+        compose.onNodeWithTag("kind-COMIC").performScrollTo().performClick()
         pickCover(Color.RED)
         compose.onNodeWithTag("registerBook").performScrollTo().performClick()
 
@@ -708,6 +710,7 @@ class RegistrationResultTest {
         val link = "https://ridibooks.com/books/1019109406"
         compose.onNodeWithTag("addBook").performClick()
         compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+        compose.onNodeWithTag("kind-COMIC").performScrollTo().performClick()
         compose.onNodeWithTag("registrationAuthor").performScrollTo().performTextReplacement(author)
         compose.onNodeWithTag("platform-1").performScrollTo().performClick()
         compose.onNodeWithTag("platform-1-RIDI").performClick()

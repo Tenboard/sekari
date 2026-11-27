@@ -18,6 +18,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
@@ -62,6 +63,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration.Companion.seconds
 
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 29)
@@ -83,6 +85,48 @@ class RegistrationResultTest {
     private fun detailText(text: String): SemanticsNodeInteraction {
         compose.onNodeWithTag("detailList").performScrollToNode(hasText(text))
         return compose.onNodeWithText(text)
+    }
+
+    @Test
+    fun aSharedTitleOffersStoredInfoAndTheSnackbarCanUseOnlyLinkInfo() {
+        registerWork(includeEpisode = false)
+        val originalId = workIdFor(title)
+        val sharedUrl = "https://example.org/books/shared"
+        try {
+            compose.activityRule.scenario.onActivity { activity ->
+                activity.startActivity(
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        setPackage(activity.packageName)
+                        putExtra(Intent.EXTRA_TEXT, "$title\n$sharedUrl")
+                    },
+                )
+            }
+            compose.waitUntil(timeoutMillis = 10.seconds.inWholeMilliseconds) {
+                compose.onAllNodesWithText("링크 정보 사용").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("같은 제목의 작품 정보를 불러왔어요").assertIsDisplayed()
+            compose.onNodeWithTag("kind-COMIC").performScrollTo().assertIsSelected()
+            compose.onNodeWithText("링크 정보 사용").performClick()
+            compose.onNodeWithTag("kind-UNKNOWN").performScrollTo().assertIsSelected()
+            compose.onNodeWithTag("link-1").performScrollTo().assertTextContains(sharedUrl, substring = true)
+            compose.onNodeWithTag("registerBook").performScrollTo().assertIsNotEnabled()
+            compose.onNodeWithTag("cancelSharedDraft").performClick()
+            compose.waitUntil(timeoutMillis = 5.seconds.inWholeMilliseconds) {
+                compose.onAllNodesWithTag("tab-LIBRARY").fetchSemanticsNodes().isNotEmpty()
+            }
+        } finally {
+            val launcher = Intent.makeMainActivity(ComponentName(context, MainActivity::class.java))
+            context.startActivity(launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        }
+        assertEquals(originalId, workIdFor(title))
+        compose.onAllNodesWithContentDescription(title, substring = true).assertCountEquals(1)
+        compose.onNodeWithContentDescription(title, substring = true).performClick()
+        detailText("총 3권 보유").assertIsDisplayed()
+        detailText("1~3권").assertIsDisplayed()
+        detailText(volumeUrl).assertIsDisplayed()
+        compose.onNodeWithText(sharedUrl).assertDoesNotExist()
     }
 
     @Test

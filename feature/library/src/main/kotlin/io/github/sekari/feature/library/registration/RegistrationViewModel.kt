@@ -60,6 +60,7 @@ internal data class RegistrationWorkInfoCandidates(
     val itemId: Long,
     val originalUrl: String,
     val works: List<WorkDetailRecord>,
+    val coverFiles: Map<Long, File> = emptyMap(),
 )
 
 internal data class RegistrationLinkInfoAction(
@@ -241,14 +242,7 @@ internal class RegistrationViewModel @Inject constructor(
                 if (checkMatchingWorks) {
                     val matches = library.findMatchingWorks(request.title, request.kind)
                     if (matches.isNotEmpty()) {
-                        val coverFiles = withContext(Dispatchers.IO) {
-                            buildMap {
-                                for ((work) in matches) {
-                                    val file = work.coverFileName?.let(covers::savedFileFor)
-                                    if (file != null && file.isFile) put(work.id, file)
-                                }
-                            }
-                        }
+                        val coverFiles = savedCoverFiles(matches)
                         _workChoice.value = RegistrationWorkChoice(matches, request.canAddToExistingWork, coverFiles)
                         return@launch
                     }
@@ -537,7 +531,11 @@ internal class RegistrationViewModel @Inject constructor(
                 if (matches.size == 1) {
                     applyWorkInfo(candidates, matches.single().work)
                 } else {
-                    if (matches.isNotEmpty()) _workInfoCandidates.value = candidates
+                    if (matches.isNotEmpty()) {
+                        val coverFiles = savedCoverFiles(matches)
+                        if (!isCurrentWorkInfo(requestId, itemId, url)) return@launch
+                        _workInfoCandidates.value = candidates.copy(coverFiles = coverFiles)
+                    }
                     metadata
                         ?.metadata
                         ?.coverImageUrl
@@ -555,6 +553,30 @@ internal class RegistrationViewModel @Inject constructor(
         if (requestId != workInfoRequestId) return
         workInfoJob = null
         if (!_closing.value && _state.value.workInfoLoading) publishState(_state.value.copy(workInfoLoading = false))
+    }
+
+    private suspend fun savedCoverFiles(works: List<WorkDetailRecord>): Map<Long, File> =
+        try {
+            withContext(Dispatchers.IO) {
+                buildMap {
+                    for ((work) in works) {
+                        val file = work.coverFileName?.let(covers::savedFileFor)
+                        if (file != null && file.isFile) put(work.id, file)
+                    }
+                }
+            }
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            Log.w("Sekari", "Saved cover lookup failed", error)
+            emptyMap()
+        }
+
+    fun dismissWorkInfoCandidates(candidates: RegistrationWorkInfoCandidates) {
+        if (_workInfoCandidates.value == candidates) _workInfoCandidates.value = null
+    }
+
+    fun dismissLinkInfoAction(action: RegistrationLinkInfoAction) {
+        if (_linkInfoAction.value == action) _linkInfoAction.value = null
     }
 
     fun selectWorkInfoCandidate(

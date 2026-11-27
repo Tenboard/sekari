@@ -7,7 +7,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -66,6 +68,8 @@ internal fun RegistrationContent(
     val closed by model.closed.collectAsStateWithLifecycle()
     val message by model.message.collectAsStateWithLifecycle()
     val workChoice by model.workChoice.collectAsStateWithLifecycle()
+    val workInfoCandidates by model.workInfoCandidates.collectAsStateWithLifecycle()
+    val linkInfoAction by model.linkInfoAction.collectAsStateWithLifecycle()
     val metadataRequest by model.metadataWebViewRequest.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val hasManualInput = sharedText == null && (state.hasInput || coverFile != null || coverLoading)
@@ -96,6 +100,27 @@ internal fun RegistrationContent(
         message?.let {
             onMessage(it)
             model.clearMessage()
+        }
+    }
+    val canShowWorkInfo = !hasIncomingShare && !saving && !closing && !closed &&
+        !state.inputLocked && !state.showDiscardConfirmation && workChoice == null
+    LaunchedEffect(
+        model,
+        snackbar,
+        linkInfoAction,
+        canShowWorkInfo,
+    ) {
+        val action = linkInfoAction ?: return@LaunchedEffect
+        if (!canShowWorkInfo) return@LaunchedEffect
+        try {
+            val result = snackbar.showSnackbar(
+                message = "같은 제목의 작품 정보를 불러왔어요",
+                actionLabel = "링크 정보 사용",
+                duration = SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) model.useLinkInfo(action)
+        } finally {
+            model.dismissLinkInfoAction(action)
         }
     }
     LaunchedEffect(key1 = closed) {
@@ -148,7 +173,8 @@ internal fun RegistrationContent(
             onKeep = onKeepCurrentDraft,
         )
     } else if (!hasIncomingShare) {
-        workChoice?.let { choice ->
+        val choice = workChoice
+        if (choice != null) {
             RegistrationWorkChoiceDialog(
                 works = choice.works,
                 coverFiles = choice.coverFiles,
@@ -158,6 +184,14 @@ internal fun RegistrationContent(
                 onSaveAsNew = model::saveAsNewWork,
                 onAdd = model::addToExistingWork,
             )
+        } else if (canShowWorkInfo) {
+            workInfoCandidates?.let { candidates ->
+                RegistrationWorkInfoDialog(
+                    candidates = candidates,
+                    onDismiss = { model.dismissWorkInfoCandidates(candidates) },
+                    onSelect = { model.selectWorkInfoCandidate(candidates, it) },
+                )
+            }
         }
     }
 }

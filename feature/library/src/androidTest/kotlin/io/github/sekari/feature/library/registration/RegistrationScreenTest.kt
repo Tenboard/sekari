@@ -381,6 +381,18 @@ class RegistrationScreenTest {
     }
 
     @Test
+    fun aTitleWithoutAKindShowsTheReasonAndCannotBeRegistered() {
+        compose.setContent { Registration(initial = RegistrationUiState(title = "종류 선택 필요")) }
+        expand()
+        compose.onNodeWithTag("registerBook").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("작품 종류를 선택해 주세요.").performScrollTo().assertIsDisplayed()
+
+        click("kind-COMIC")
+        compose.onNodeWithTag("registerBook").performScrollTo().assertIsEnabled()
+        assertEquals(RegistrationKind.COMIC, current().kind)
+    }
+
+    @Test
     fun validRidiInputShowsTheOverwriteNoticeBeforeLookupAndEmitsTheItemId() {
         val initial = populated()
         compose.setContent { Registration(initial = initial) }

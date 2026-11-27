@@ -148,6 +148,25 @@ class CoverStorage @Inject constructor(
 
     fun savedFileFor(fileName: String): File? = if (isValidFileName(fileName)) File(savedDirectory, fileName) else null
 
+    suspend fun copySavedCover(fileName: String): String? {
+        var created: File? = null
+        try {
+            return withContext(Dispatchers.IO) {
+                val source = savedFileFor(fileName)?.takeIf { it.isFile } ?: return@withContext null
+                check(directory.isDirectory || directory.mkdirs()) { "표지 저장 공간을 만들 수 없습니다." }
+                val target = File(directory, "${UUID.randomUUID()}.${source.extension}")
+                check(target.createNewFile()) { "새 표지 파일을 만들 수 없습니다." }
+                created = target
+                source.inputStream().use { copyCover(it, target) }
+                currentCoroutineContext().ensureActive()
+                target.name
+            }
+        } catch (error: Throwable) {
+            withContext(NonCancellable + Dispatchers.IO) { created?.delete() }
+            throw error
+        }
+    }
+
     private suspend fun copyCover(
         input: InputStream,
         target: File,

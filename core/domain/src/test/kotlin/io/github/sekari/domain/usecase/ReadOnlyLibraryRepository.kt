@@ -22,6 +22,13 @@ internal abstract class ReadOnlyLibraryRepository : LibraryRepository {
         kind: String,
     ): Nothing = error("Unexpected query")
 
+    override suspend fun findWorkCandidates(
+        title: String,
+        platform: Platform,
+        originalUrl: String?,
+        verifiedFinalUrl: String?,
+    ): Nothing = error("Unexpected query")
+
     override suspend fun saveNewWork(request: NewWorkRequest): Nothing = error("Unexpected write")
 
     override suspend fun updateWorkInfo(

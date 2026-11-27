@@ -197,6 +197,7 @@ class RegistrationMetadataIntegrationTest {
             compose.onNodeWithTag("metadataStatus-1").assertDoesNotExist()
             compose.onNodeWithTag("link-1").assertTextContains(home)
             compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement("직접 입력한 작품")
+            compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             compose
                 .onNodeWithTag("registerBook")
                 .performScrollTo()
@@ -256,6 +257,7 @@ class RegistrationMetadataIntegrationTest {
             server.html(publicHtml("naver-series-detail.html"))
             val session = showRegistration(lookupMetadata = server.lookup::lookup)
             choosePlatform(Platform.RIDI)
+            compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             compose.onNodeWithTag("unit-volume-1").performScrollTo().performClick()
             compose.onNodeWithTag("range-start-2").performScrollTo().performTextReplacement("1")
             compose.onNodeWithTag("range-end-2").performScrollTo().performTextReplacement("3")
@@ -421,6 +423,7 @@ class RegistrationMetadataIntegrationTest {
                 val loaded = requireNotNull(session.model.coverFile.value)
 
                 compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement("내가 고친 제목")
+                compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
                 compose.onNodeWithTag("link-1").performScrollTo().performTextReplacement("리디 공유\n$detail")
                 compose.runOnIdle {
                     assertEquals("내가 고친 제목", session.model.createNewWorkRequest().title)
@@ -596,6 +599,7 @@ class RegistrationMetadataIntegrationTest {
                 startFetch("https://ridibooks.com/books/1019109406")
                 awaitCover("불러온 표지")
                 val preview = (session.model.coverPreview.value as RegistrationCoverPreview.Ready).file
+                compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
                 compose
                     .onNodeWithTag("registerBook")
                     .performScrollTo()
@@ -626,6 +630,7 @@ class RegistrationMetadataIntegrationTest {
             val session = showRegistration(library = repository)
             val title = "표지 없는 작품"
             compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+            compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             val button = compose.onNodeWithTag("registerBook").performScrollTo().assertIsEnabled()
             try {
                 button.performSemanticsAction(SemanticsActions.OnClick) { click ->
@@ -791,7 +796,7 @@ class RegistrationMetadataIntegrationTest {
     }
 
     @Test
-    fun emptyOrUntypedDraftCanOnlyBeRegisteredAsANewWork() {
+    fun aDraftWithoutEditionUnitsCanOnlyBeRegisteredAsANewWork() {
         val title = "따로 등록할 동명 작품"
         val url = "https://ridibooks.com/books/1019109406"
         InMemoryLibrary(instrumentation.targetContext).use { library ->
@@ -799,12 +804,13 @@ class RegistrationMetadataIntegrationTest {
             val original = runBlocking {
                 val ridi = NewWorkItem(Platform.RIDI, EditionUnit.VOLUME, rawInput = url, ranges = listOf(1L..3L))
                 val series = NewWorkItem(Platform.NAVER_SERIES, EditionUnit.EPISODE, ranges = listOf(4L..6L))
-                val workId = repository.saveNewWork(NewWorkRequest(title = title, kind = "UNKNOWN", items = listOf(ridi, series)))
+                val workId = repository.saveNewWork(NewWorkRequest(title = title, kind = "COMIC", items = listOf(ridi, series)))
                 requireNotNull(repository.observeWorkDetail(workId).first())
             }
             val existing = original.work.id
             val session = showRegistration(library = repository)
             compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+            compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             compose
                 .onNodeWithTag("registerBook")
                 .performScrollTo()
@@ -827,7 +833,7 @@ class RegistrationMetadataIntegrationTest {
                 existing,
                 runBlocking {
                     repository
-                        .findMatchingWorks(title, "UNKNOWN")
+                        .findMatchingWorks(title, "COMIC")
                         .single()
                         .work.id
                 },
@@ -847,7 +853,7 @@ class RegistrationMetadataIntegrationTest {
             compose.onNodeWithTag("saveAsNewWork").assertIsEnabled().performClick()
             compose.waitUntil(5_000) { session.model.closed.value }
 
-            val works = runBlocking { repository.findMatchingWorks(title, "UNKNOWN") }
+            val works = runBlocking { repository.findMatchingWorks(title, "COMIC") }
             assertEquals(2, works.size)
             assertEquals(original, works.single { it.work.id == existing })
             assertNull(
@@ -879,6 +885,7 @@ class RegistrationMetadataIntegrationTest {
             try {
                 compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
                 val expected = selectManualCover(session).readBytes()
+                compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
                 compose
                     .onNodeWithTag("registerBook")
                     .performScrollTo()
@@ -965,6 +972,7 @@ class RegistrationMetadataIntegrationTest {
                 compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
                 val preview = selectManualCover(session)
                 val expected = preview.readBytes()
+                compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
                 val button = compose.onNodeWithTag("registerBook").performScrollTo().assertIsEnabled()
                 button.performClick()
                 compose.waitUntil(5_000) { attempts.size == 1 && !session.model.saving.value }

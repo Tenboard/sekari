@@ -6,6 +6,9 @@ import io.github.sekari.data.model.ValueSource
 
 // Leave room in saved instance state for navigation and the rest of the activity.
 private const val MAX_DRAFT_ESTIMATED_BYTES = 128 * 1024
+private const val CURRENT_DRAFT_VERSION = 7
+private const val FLAG_INTERRUPTED = 1
+private const val FLAG_WORK_INFO = 2
 
 // Fixed-width codes let a lookup record its outcome even when the draft is at the saved-state limit.
 private val Platform.draftCode: Char
@@ -29,10 +32,15 @@ internal fun registrationDraftFitsSavedState(values: List<String>): Boolean {
 
 internal fun RegistrationUiState.toSavedValues(): ArrayList<String> =
     arrayListOf<String>().apply {
-        addAll(listOf("5", title, author, kind.name))
+        val workInfoSource = workInfoOverride
+        addAll(listOf(CURRENT_DRAFT_VERSION.toString(), title, author, kind.name))
         add(if (titleEdited) "1" else "0")
         add(nextId.toString())
-        add(if (metadata is RegistrationMetadataState.Loading || metadata == RegistrationMetadataState.Cancelled) "1" else "0")
+        val interrupted =
+            metadata is RegistrationMetadataState.Loading || metadata == RegistrationMetadataState.Cancelled || workInfoLoading
+        // Reuse the one-character status field so ordinary v5 drafts keep the same saved-state budget.
+        val flags = (if (interrupted) FLAG_INTERRUPTED else 0) or (if (workInfoSource != null) FLAG_WORK_INFO else 0)
+        add(flags.toString())
         add(items.size.toString())
         for (item in items) {
             val resolved = if (resolvedShortLinkPlatforms.isNotEmpty()) {
@@ -50,6 +58,7 @@ internal fun RegistrationUiState.toSavedValues(): ArrayList<String> =
             addAll(listOf(item.id.toString(), platforms + source, item.rawLink, item.unit?.name.orEmpty(), item.ranges.size.toString()))
             for (range in item.ranges) addAll(listOf(range.id.toString(), range.start, range.end))
         }
+        if (workInfoSource != null) addAll(listOf(workInfoSource.itemId.toString(), workInfoSource.previousKind.name))
     }
 
 internal fun registrationStateFromSavedValues(values: List<String>): RegistrationUiState? {
@@ -59,25 +68,19 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
     fun read(): String = values[index++]
     return try {
         val version = read().toInt()
-        require(version in 1..5)
+        require(version in 1..CURRENT_DRAFT_VERSION)
         val title = read()
         val author = read()
         val kind = RegistrationKind.valueOf(read())
         val titleOrigin = read()
         val legacyAuthorOrigin = if (version < 4) read() else null
         val nextId = read().toLong()
-        val interrupted = read()
-        val cancelled = if (version >= 3) {
-            require(interrupted == "0" || interrupted == "1")
-            interrupted == "1"
-        } else {
-            interrupted.toBooleanStrict()
-        }
+        val flags = readDraftFlags(version, read())
         val itemCount = read().toInt().also { require(it >= 0 && it <= (values.size - index) / 5) }
         val ids = mutableSetOf<Long>()
         val resolvedPlatforms = mutableMapOf<String, Platform>()
 
-        fun readId(): Long = read().toLong().also { require(it > 0 && it < nextId && ids.add(it)) }
+        fun readId(): Long = read().toLong().also { require(it in 1..<nextId && ids.add(it)) }
         val items =
             List(itemCount) {
                 val id = readId()
@@ -108,6 +111,14 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
                 }
                 RegistrationItem(id, platform, rawLink, unit, ranges, urlSource = urlSource)
             }
+        val workInfoOverride = if (version == 6 || flags and FLAG_WORK_INFO != 0) {
+            val itemId = read().toLong()
+            val item = requireNotNull(items.firstOrNull { it.id == itemId })
+            val url = requireNotNull(parseRegistrationLink(item.rawLink).url)
+            RegistrationWorkInfoOverride(item.id, url, item.platform, RegistrationKind.valueOf(read()))
+        } else {
+            null
+        }
         require(index == values.size && nextId > 0 && nextId < Long.MAX_VALUE - 2)
 
         fun checkLegacyOrigin(origin: String) {
@@ -131,8 +142,9 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
             items = items,
             titleEdited = titleEdited,
             resolvedShortLinkPlatforms = resolvedPlatforms,
-            metadata = if (cancelled) RegistrationMetadataState.Cancelled else RegistrationMetadataState.NotRequested,
+            metadata = if (flags and FLAG_INTERRUPTED != 0) RegistrationMetadataState.Cancelled else RegistrationMetadataState.NotRequested,
             nextId = nextId,
+            workInfoOverride = workInfoOverride,
         )
     } catch (_: IllegalArgumentException) {
         null
@@ -140,3 +152,23 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
         null
     }
 }
+
+private fun readDraftFlags(
+    version: Int,
+    value: String,
+): Int =
+    when {
+        version < 3 -> {
+            if (value.toBooleanStrict()) FLAG_INTERRUPTED else 0
+        }
+
+        version < 7 -> {
+            require(value == "0" || value == "1")
+            value.toInt()
+        }
+
+        else -> {
+            require(value.length == 1)
+            value.toInt().also { require(it in 0..(FLAG_INTERRUPTED or FLAG_WORK_INFO)) }
+        }
+    }

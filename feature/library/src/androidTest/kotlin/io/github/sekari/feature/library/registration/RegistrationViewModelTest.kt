@@ -161,7 +161,8 @@ class RegistrationViewModelTest {
                     library = library.repository,
                 )
                 withContext(Dispatchers.Main) { model.startSharedDraft(rawText) }
-                val failed = withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+                val failed =
+                    withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed && !it.workInfoLoading } }
                 val item = failed.items.single()
                 assertEquals("공유 제목", failed.title)
                 assertEquals(Platform.UNKNOWN, item.platform)
@@ -176,6 +177,7 @@ class RegistrationViewModelTest {
 
                 withContext(Dispatchers.Main) {
                     model.onAction(RegistrationAction.PlatformChanged(item.id, Platform.RIDI))
+                    model.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
                     model.registerNewWork()
                 }
                 withTimeout(5_000) { model.closed.first { it } }
@@ -217,7 +219,10 @@ class RegistrationViewModelTest {
             val loaded = model.awaitSucceeded()
             assertEquals(Platform.NAVER_SERIES, loaded.items.single().platform)
             assertEquals("확인한 제목", loaded.title)
-            val request = withContext(Dispatchers.Main) { model.createNewWorkRequest() }
+            val request = withContext(Dispatchers.Main) {
+                model.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
+                model.createNewWorkRequest()
+            }
             assertEquals(confirmed, request.items.single().metadata)
         }
 
@@ -282,6 +287,7 @@ class RegistrationViewModelTest {
                     val model = createModel(saved, lookupMetadata = server.lookup::lookup, library = library.repository)
                     instrumentation.runOnMainSync {
                         model.onAction(RegistrationAction.TitleChanged(title))
+                        model.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
                         model.onAction(RegistrationAction.PlatformChanged(1, Platform.RIDI))
                         model.onAction(RegistrationAction.UnitChanged(1, RegistrationUnit.VOLUME))
                         model.onAction(RegistrationAction.RangeStartChanged(1, 2, "4"))
@@ -449,7 +455,7 @@ class RegistrationViewModelTest {
             assertTrue(remaining in 1 until budgetMillis - 800)
             assertTrue(request.deadlineElapsedRealtimeMillis <= startedAt + budgetMillis + 100)
 
-            val failed = withTimeout(1_500) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+            val failed = withTimeout(1_500) { model.state.first { it.metadata is RegistrationMetadataState.Failed && !it.workInfoLoading } }
             assertFalse(failed.inputLocked)
             assertTrue((failed.metadata as RegistrationMetadataState.Failed).message.contains("초과"))
             withTimeout(5_000) { model.metadataWebViewRequest.first { it == null } }
@@ -496,7 +502,7 @@ class RegistrationViewModelTest {
             startLookup(model)
             withTimeout(5_000) {
                 cancelled.await()
-                model.state.first { it.metadata is RegistrationMetadataState.Failed }
+                model.state.first { it.metadata is RegistrationMetadataState.Failed && !it.workInfoLoading }
             }
             assertFalse(model.state.value.inputLocked)
             assertNull(model.metadataWebViewRequest.value)
@@ -521,7 +527,8 @@ class RegistrationViewModelTest {
                 metadataTimeoutMillis = budgetMillis,
             )
             startLookup(model, url)
-            val timedOut = withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+            val timedOut =
+                withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed && !it.workInfoLoading } }
             assertTrue((timedOut.metadata as RegistrationMetadataState.Failed).message.contains("초과"))
             assertFalse(timedOut.inputLocked)
             assertEquals("", timedOut.title)
@@ -622,7 +629,7 @@ class RegistrationViewModelTest {
                 val model = createModel(lookupMetadata = resolve)
                 instrumentation.runOnMainSync { model.onAction(RegistrationAction.TitleChanged("보존할 제목")) }
                 startLookup(model)
-                withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+                withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed && !it.workInfoLoading } }
                 assertFalse(model.state.value.inputLocked)
                 assertEquals("보존할 제목", model.state.value.title)
                 assertEquals(
@@ -654,7 +661,7 @@ class RegistrationViewModelTest {
                     KakaoWebViewResult.Failure(KakaoWebViewFailureReason.AUTHENTICATION_OR_BLOCK),
                 )
             }
-            val failed = withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+            val failed = withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed && !it.workInfoLoading } }
             assertFalse(failed.inputLocked)
             assertTrue((failed.metadata as RegistrationMetadataState.Failed).message.contains("로그인"))
             assertNull(failed.items.single().metadataResult)
@@ -676,7 +683,7 @@ class RegistrationViewModelTest {
             val request = model.awaitWebViewRequest()
             val wrongResult = success().let { it.copy(metadata = it.metadata.copy(finalUrl = "https://page.kakao.com/content/12345678")) }
             instrumentation.runOnMainSync { model.onMetadataWebViewResult(request.requestId, wrongResult) }
-            withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+            withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed && !it.workInfoLoading } }
             assertEquals("", model.state.value.title)
             assertNull(
                 model.state.value.items
@@ -715,7 +722,7 @@ class RegistrationViewModelTest {
                     )
                 }
             instrumentation.runOnMainSync { model.onMetadataWebViewResult(request.requestId, result) }
-            withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+            withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed && !it.workInfoLoading } }
             assertFalse(model.state.value.inputLocked)
             assertEquals("", model.state.value.title)
             assertEquals("", model.state.value.author)
@@ -853,6 +860,7 @@ class RegistrationViewModelTest {
             ) { model.coverPreview.first { it is RegistrationCoverPreview.Ready } } as RegistrationCoverPreview.Ready
             val restoredValues = withContext(Dispatchers.Main) {
                 model.onCoverPreviewDecoded(preview, success = true)
+                model.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
                 model.onAction(RegistrationAction.LinkChanged(1, "공유한 작품\n${result.originalUrl}"))
                 assertEquals("수정한 제목", model.createNewWorkRequest().title)
                 assertEquals(file.name, saved.get<String>("selectedCover"))
@@ -920,6 +928,7 @@ class RegistrationViewModelTest {
             finishDecode(broken, success = false)
             assertEquals(RegistrationCoverPreview.Failed, model.coverPreview.value)
             val name = withContext(Dispatchers.Main) {
+                model.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
                 assertEquals("표지가 손상된 작품 C", model.createNewWorkRequest().title)
                 assertEquals(accepted.name, saved.get<String>("selectedCover"))
                 requireNotNull(model.persistCurrentCover())
@@ -1073,6 +1082,7 @@ class RegistrationViewModelTest {
         val restored = createModel(snapshot, library = library)
         withContext(Dispatchers.Main) {
             restored.startSharedDraft(sharedText)
+            restored.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
             restored.registerNewWork()
         }
         withTimeout(5_000) { restored.closed.first { it } }
@@ -1206,7 +1216,7 @@ class RegistrationViewModelTest {
         withTimeout(5_000) { metadataWebViewRequest.filterNotNull().first() }
 
     private suspend fun RegistrationViewModel.awaitSucceeded(): RegistrationUiState =
-        withTimeout(5_000) { state.first { it.metadata is RegistrationMetadataState.Succeeded } }
+        withTimeout(5_000) { state.first { it.metadata is RegistrationMetadataState.Succeeded && !it.workInfoLoading } }
 
     private fun success(
         target: KakaoPageTarget = this.target,

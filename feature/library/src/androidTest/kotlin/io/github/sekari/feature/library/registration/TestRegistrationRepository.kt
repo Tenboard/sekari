@@ -24,6 +24,13 @@ internal class TestRegistrationRepository(
         kind: String,
     ): List<WorkDetailRecord> = emptyList()
 
+    override suspend fun findWorkCandidates(
+        title: String,
+        platform: Platform,
+        originalUrl: String?,
+        verifiedFinalUrl: String?,
+    ): List<WorkDetailRecord> = emptyList()
+
     override suspend fun saveNewWork(request: NewWorkRequest): Long = saveNewWork.invoke(request)
 
     override suspend fun updateWorkInfo(

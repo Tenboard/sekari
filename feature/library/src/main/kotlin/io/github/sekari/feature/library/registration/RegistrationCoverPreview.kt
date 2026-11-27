@@ -8,7 +8,7 @@ internal sealed interface RegistrationCoverPreview {
     data object Loading : RegistrationCoverPreview
 
     class Ready(
-        val url: String,
+        val url: String?,
         val file: File,
     ) : RegistrationCoverPreview
 

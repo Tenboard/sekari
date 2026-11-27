@@ -8,6 +8,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.CoverStorage
+import io.github.sekari.data.EditionUnit
+import io.github.sekari.data.Work
 import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.data.metadata.MetadataCandidate
 import io.github.sekari.data.metadata.MetadataLookupResult
@@ -24,6 +26,7 @@ import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.InMemoryLibrary
 import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.data.repository.WorkMetadataRepository
+import io.github.sekari.data.validation.MAX_SHARE_LENGTH
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -506,6 +509,43 @@ class RegistrationWorkInfoViewModelTest {
         }
 
     @Test
+    fun rejectedInputKeepsTheCurrentWorkInfoActionAndCandidateSelectionUsable() =
+        runBlocking {
+            for (multipleCandidates in listOf(false, true)) {
+                InMemoryLibrary(instrumentation.targetContext).use { library ->
+                    val comic = library.repository.saveNewWork(NewWorkRequest("같은 제목", "COMIC", "DB 작가"))
+                    if (multipleCandidates) library.repository.saveNewWork(NewWorkRequest("같은 제목", "LIGHT_NOVEL", "DB 작가"))
+                    val work = requireNotNull(library.repository.observeWorkDetail(comic).first()).work
+                    val initial = draftAtSavedLimit(work)
+                    val model = model(
+                        library.repository,
+                        saved = SavedStateHandle(mapOf("registrationDraft" to initial.toSavedValues())),
+                        lookup = { MetadataLookupResult.Success(metadata.copy(metadata = metadata.metadata.copy(coverImageUrl = null))) },
+                    )
+                    onMain { model.onAction(RegistrationAction.FetchMetadata(1)) }
+                    val before = model.awaitInfo()
+                    val action = model.linkInfoAction.value
+                    val candidates = model.workInfoCandidates.value
+                    assertTrue(action != null || candidates != null)
+                    val changedTitle = before.title + "수정"
+                    assertFalse(registrationDraftFitsSavedState(before.copy(title = changedTitle).toSavedValues()))
+
+                    onMain { model.onAction(RegistrationAction.TitleChanged(changedTitle)) }
+                    assertEquals(before, model.state.value)
+                    assertEquals(action, model.linkInfoAction.value)
+                    assertEquals(candidates, model.workInfoCandidates.value)
+                    if (candidates != null) {
+                        onMain { model.selectWorkInfoCandidate(candidates, comic) }
+                        model.awaitInfo()
+                    }
+                    onMain { model.useLinkInfo(requireNotNull(model.linkInfoAction.value)) }
+                    assertEquals("", model.state.value.author)
+                    assertEquals(RegistrationKind.UNKNOWN, model.state.value.kind)
+                }
+            }
+        }
+
+    @Test
     fun aDatabaseLookupFailureKeepsTheFetchedFieldsAndReportsTheFailure() =
         runBlocking {
             InMemoryLibrary(instrumentation.targetContext).use { library ->
@@ -533,13 +573,23 @@ class RegistrationWorkInfoViewModelTest {
         runBlocking {
             InMemoryLibrary(instrumentation.targetContext).use { library ->
                 val original = createSavedCover()
-                library.repository.saveNewWork(NewWorkRequest("같은 제목", "COMIC", coverFileName = original))
+                val originalId = library.repository.saveNewWork(NewWorkRequest("같은 제목", "COMIC", coverFileName = original))
+                val before = library.repository.observeWorkDetail(originalId).first()
                 val saved = SavedStateHandle()
-                val model = model(library.repository, saved = saved)
-                onMain { model.startSharedDraft(url) }
+                val shortUrl = "https://naver.me/example"
+                val rawInput = "같은 제목\n$shortUrl"
+                val model = model(library.repository, saved = saved, lookup = {
+                    MetadataLookupResult.Success(metadata.copy(originalUrl = shortUrl))
+                })
+                onMain { model.startSharedDraft(rawInput) }
                 model.awaitInfo()
                 val preview = model.readyCover()
-                onMain { model.onCoverPreviewDecoded(preview, true) }
+                onMain {
+                    model.onCoverPreviewDecoded(preview, true)
+                    model.onAction(RegistrationAction.UnitChanged(1, RegistrationUnit.EPISODE))
+                    model.onAction(RegistrationAction.RangeStartChanged(1, 2, "4"))
+                    model.onAction(RegistrationAction.RangeEndChanged(1, 2, "6"))
+                }
                 val snapshot = onMain { SavedStateHandle(saved.keys().associateWith { key -> saved.get<Any?>(key) }) }
                 val restored = model(library.repository, saved = snapshot)
                 assertEquals(
@@ -548,15 +598,70 @@ class RegistrationWorkInfoViewModelTest {
                         ?.previousKind,
                 )
                 assertNull(restored.linkInfoAction.value)
-                val persisted = onMain { requireNotNull(restored.persistCurrentCover()) }
+                onMain { restored.registerNewWork() }
+                withTimeout(5.seconds) { restored.workChoice.filterNotNull().first() }
+                onMain { restored.saveAsNewWork() }
+                withTimeout(5.seconds) { restored.closed.first { it } }
+                val created = library.repository.works
+                    .first()
+                    .single { it.id != originalId }
+                val persisted = requireNotNull(created.coverFileName)
                 savedCovers += persisted
                 assertFalse(persisted == original)
                 assertArrayEquals(
                     requireNotNull(storage.savedFileFor(original)).readBytes(),
                     requireNotNull(storage.savedFileFor(persisted)).readBytes(),
                 )
+                assertEquals(before, library.repository.observeWorkDetail(originalId).first())
+                val detail = requireNotNull(library.repository.observeWorkDetail(created.id).first())
+                val edition = detail.editions.single()
+                assertEquals(EditionUnit.EPISODE, edition.edition.unit)
+                val link = edition.holdings.single()
+                assertEquals(Platform.NAVER_SERIES.name, link.platform)
+                assertEquals(shortUrl, link.url)
+                assertNull(link.finalUrl)
+                assertEquals(listOf(4L..6L), link.ranges.map { it.startNumber..it.endNumber })
+                val storedLink = library.repository.entries
+                    .first()
+                    .single()
+                    .links
+                    .single()
+                assertEquals(rawInput, storedLink.rawInput)
+                assertEquals(ValueSource.SHARED_TEXT.name, storedLink.urlSource)
+                assertEquals(ValueSource.HTML.name, storedLink.platformSource)
+                assertFalse(preview.file.exists())
+                onMain { assertNull(snapshot.get<ArrayList<String>>("registrationDraft")) }
             }
         }
+
+    private fun draftAtSavedLimit(work: Work): RegistrationUiState {
+        val paddedItems = (3L..7L).map { id ->
+            RegistrationItem(
+                id,
+                Platform.NAVER_SERIES,
+                "https://series.naver.com/comic/detail.series?productNo=99$id&padding=" + "a".repeat(15_000),
+            )
+        }
+        val initial = RegistrationUiState(
+            items = listOf(RegistrationItem(1, Platform.NAVER_SERIES, url, ranges = listOf(RegistrationRange(2)))) + paddedItems,
+            nextId = 8,
+        )
+        val applied = reduceRegistration(initial, RegistrationAction.ApplyWorkInfo(1, url, work))
+        val prefix = "https://series.naver.com/comic/detail.series?productNo=997&padding="
+
+        fun padded(length: Int) =
+            applied.copy(
+                items =
+                    applied.items.dropLast(1) + applied.items.last().copy(rawLink = prefix + "a".repeat(length)),
+            )
+        var minimum = 0
+        var maximum = MAX_SHARE_LENGTH - prefix.length
+        while (minimum < maximum) {
+            val middle = (minimum + maximum + 1) / 2
+            if (registrationDraftFitsSavedState(padded(middle).toSavedValues())) minimum = middle else maximum = middle - 1
+        }
+        return padded(minimum)
+    }
 
     private fun model(
         library: LibraryRepository,

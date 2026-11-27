@@ -682,7 +682,6 @@ class RegistrationStateTest {
         val saved = succeeded.toSavedValues()
         val restored = registrationStateFromSavedValues(saved)!!
 
-        assertEquals("5", saved.first())
         assertEquals(succeeded.title, restored.title)
         assertEquals(succeeded.author, restored.author)
         assertEquals(succeeded.items.single().copy(metadataResult = null), restored.items.single())

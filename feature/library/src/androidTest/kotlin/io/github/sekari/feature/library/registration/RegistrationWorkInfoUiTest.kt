@@ -31,12 +31,14 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.CoverStorage
+import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.Work
 import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.data.metadata.MetadataCandidate
 import io.github.sekari.data.metadata.MetadataLookupResult
 import io.github.sekari.data.metadata.WorkMetadata
 import io.github.sekari.data.metadata.WorkMetadataResult
+import io.github.sekari.data.model.NewWorkItem
 import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.ValueSource
@@ -144,12 +146,17 @@ class RegistrationWorkInfoUiTest {
                 library.repository.saveNewWork(NewWorkRequest(title, "COMIC", "만화 작가", coverFileName = cover))
                 val draft = RegistrationUiState(
                     title = "수동 제목",
-                    kind = RegistrationKind.LIGHT_NOVEL,
+                    kind = RegistrationKind.COMIC,
                     items = listOf(
                         RegistrationItem(1, Platform.NAVER_SERIES, url, RegistrationUnit.EPISODE, listOf(RegistrationRange(2, "4", "6"))),
                     ),
                 )
                 val session = show(library.repository, draft = draft)
+                fetch()
+                awaitAction(session)
+                compose.waitUntil(timeoutMillis = timeout) { session.model.coverFile.value != null }
+                compose.onNodeWithTag("kind-LIGHT_NOVEL").performScrollTo().performClick()
+                compose.waitUntil(timeoutMillis = timeout) { session.model.linkInfoAction.value == null }
                 fetch()
                 awaitAction(session)
                 compose.waitUntil(timeoutMillis = timeout) { session.model.coverFile.value != null }
@@ -171,6 +178,160 @@ class RegistrationWorkInfoUiTest {
                     assertEquals(1, session.lookups)
                 }
                 assertArrayEquals(bytes, original.readBytes())
+            }
+        }
+
+    @Test
+    fun addingAfterPrefillKeepsTheExistingCommonInfoAndEveryOriginalPlatformRecord() =
+        runBlocking {
+            InMemoryLibrary(instrumentation.targetContext).use { library ->
+                val cover = savedCover()
+                val original = requireNotNull(storage.savedFileFor(cover))
+                val originalBytes = original.readBytes()
+                val workId = existingComic(library.repository, cover)
+                val before = requireNotNull(library.repository.observeWorkDetail(workId).first())
+                val originalLinks = library.repository.entries
+                    .first()
+                    .flatMap { it.links }
+                    .sortedBy { it.id }
+                val session = show(library.repository, sharedText = "$title\n$url")
+                awaitAction(session)
+                compose.waitUntil(timeoutMillis = timeout) { session.model.coverFile.value != null }
+                val temporary = requireNotNull(session.model.coverFile.value)
+                compose.runOnIdle { session.snackbar.currentSnackbarData?.dismiss() }
+                enterEpisodeRange()
+                compose.onNodeWithTag("registerBook").performScrollTo().performClick()
+                compose.onNodeWithTag("matchingWorkDialog").assertIsDisplayed()
+                assertEquals(
+                    1,
+                    library.repository.works
+                        .first()
+                        .size,
+                )
+                compose.onNodeWithTag("addToExistingWork").assertIsEnabled().performClick()
+                awaitSaved(session)
+
+                val after = requireNotNull(library.repository.observeWorkDetail(workId).first())
+                assertEquals(before.work, after.work)
+                assertEquals(before.editions.map { it.edition }, after.editions.map { it.edition })
+                for (edition in before.editions) {
+                    val preserved = after.editions.single { it.edition.id == edition.edition.id }
+                    assertEquals(edition.holdings, preserved.holdings.filter { link -> edition.holdings.any { it.id == link.id } })
+                }
+                val links = library.repository.entries
+                    .first()
+                    .flatMap { it.links }
+                    .sortedBy { it.id }
+                assertEquals(originalLinks, links.filter { link -> originalLinks.any { it.id == link.id } })
+                val added = links.single { it.url == url }
+                assertEquals("$title\n$url", added.rawInput)
+                assertEquals(url, added.finalUrl)
+                assertEquals(ValueSource.SHARED_TEXT.name, added.urlSource)
+                assertNull(added.contributors)
+                val episode = after.editions.single { it.edition.unit == EditionUnit.EPISODE }
+                val holding = episode.holdings.single { it.url == url }
+                assertEquals(Platform.NAVER_SERIES.name, holding.platform)
+                assertEquals(listOf(4L..6L), holding.ranges.map { it.startNumber..it.endNumber })
+                assertEquals(
+                    1,
+                    library.repository.works
+                        .first()
+                        .size,
+                )
+                assertFalse(temporary.exists())
+                assertArrayEquals(originalBytes, original.readBytes())
+            }
+        }
+
+    @Test
+    fun savingAsNewAfterPrefillCopiesOnlyCommonInfoAndCreatesAnIndependentCover() =
+        runBlocking {
+            InMemoryLibrary(instrumentation.targetContext).use { library ->
+                val cover = savedCover()
+                val original = requireNotNull(storage.savedFileFor(cover))
+                val bytes = original.readBytes()
+                val originalId = existingComic(library.repository, cover)
+                val before = library.repository.observeWorkDetail(originalId).first()
+                val shortUrl = "https://naver.me/example"
+                val session = show(library.repository, sharedText = "$title\n$shortUrl", finalUrl = url)
+                awaitAction(session)
+                compose.waitUntil(timeoutMillis = timeout) { session.model.coverFile.value != null }
+                val temporary = requireNotNull(session.model.coverFile.value)
+                compose.runOnIdle { session.snackbar.currentSnackbarData?.dismiss() }
+                enterEpisodeRange()
+                compose.onNodeWithTag("registerBook").performScrollTo().performClick()
+                compose.onNodeWithTag("saveAsNewWork").assertIsEnabled().performClick()
+                awaitSaved(session)
+
+                val works = library.repository.works.first()
+                assertEquals(2, works.size)
+                val created = works.single { it.id != originalId }
+                val copiedCover = requireNotNull(created.coverFileName)
+                savedCovers += copiedCover
+                assertEquals(title, created.title)
+                assertEquals("COMIC", created.kind)
+                assertEquals("만화 작가", created.authorDisplay)
+                assertFalse(cover == copiedCover)
+                assertArrayEquals(bytes, requireNotNull(storage.savedFileFor(copiedCover)).readBytes())
+                assertArrayEquals(bytes, original.readBytes())
+                assertEquals(before, library.repository.observeWorkDetail(originalId).first())
+                assertOnlyIncomingEpisode(requireNotNull(library.repository.observeWorkDetail(created.id).first()), originalUrl = shortUrl)
+                val link = library.repository.entries
+                    .first()
+                    .single { it.work.id == created.id }
+                    .links
+                    .single()
+                assertEquals("$title\n$shortUrl", link.rawInput)
+                assertEquals(ValueSource.SHARED_TEXT.name, link.urlSource)
+                assertFalse(temporary.exists())
+            }
+        }
+
+    @Test
+    fun usingLinkInfoThenSavingANovelDoesNotInheritEitherStoredWorksAuthorOrCover() =
+        runBlocking {
+            InMemoryLibrary(instrumentation.targetContext).use { library ->
+                val comicCover = savedCover()
+                val novelCover = savedCover()
+                val comic = existingComic(library.repository, comicCover)
+                val novel = library.repository.saveNewWork(NewWorkRequest(title, "LIGHT_NOVEL", "기존 소설 작가", coverFileName = novelCover))
+                val before = listOf(comic, novel).map { library.repository.observeWorkDetail(it).first() }
+                val coverBytes = listOf(comicCover, novelCover).associateWith { requireNotNull(storage.savedFileFor(it)).readBytes() }
+                val session = show(library.repository, sharedText = "$title\n$url")
+                awaitCandidates(session)
+                compose.onNodeWithTag("workInfoCandidate-$comic").performClick()
+                compose.onNodeWithTag("applyWorkInfo").performClick()
+                awaitAction(session)
+                compose.waitUntil(timeoutMillis = timeout) { session.model.coverFile.value != null }
+                compose.onNodeWithText("링크 정보 사용").performClick()
+                compose.waitUntil(timeoutMillis = timeout) {
+                    session.model.state.value.kind == RegistrationKind.UNKNOWN && session.model.coverFile.value == null
+                }
+                compose.onNodeWithTag("registerBook").performScrollTo().assertIsNotEnabled()
+                assertEquals(
+                    2,
+                    library.repository.works
+                        .first()
+                        .size,
+                )
+                compose.onNodeWithTag("kind-LIGHT_NOVEL").performScrollTo().performClick()
+                enterEpisodeRange()
+                compose.onNodeWithTag("registerBook").performScrollTo().performClick()
+                compose.onNodeWithTag("matchingWork-$novel").assertIsDisplayed()
+                compose.onNodeWithTag("matchingWork-$comic").assertDoesNotExist()
+                compose.onNodeWithTag("saveAsNewWork").performClick()
+                awaitSaved(session)
+
+                val works = library.repository.works.first()
+                assertEquals(3, works.size)
+                val created = works.single { it.id != comic && it.id != novel }
+                assertEquals(title, created.title)
+                assertEquals("LIGHT_NOVEL", created.kind)
+                assertNull(created.authorDisplay)
+                assertNull(created.coverFileName)
+                assertOnlyIncomingEpisode(requireNotNull(library.repository.observeWorkDetail(created.id).first()))
+                assertEquals(before, listOf(comic, novel).map { library.repository.observeWorkDetail(it).first() })
+                coverBytes.forEach { (name, bytes) -> assertArrayEquals(bytes, requireNotNull(storage.savedFileFor(name)).readBytes()) }
             }
         }
 
@@ -383,11 +544,57 @@ class RegistrationWorkInfoUiTest {
         compose.runOnIdle { assertEquals(12L, selected) }
     }
 
+    private suspend fun existingComic(
+        repository: LibraryRepository,
+        cover: String,
+    ): Long =
+        repository.saveNewWork(
+            NewWorkRequest(
+                title,
+                "COMIC",
+                "만화 작가",
+                coverFileName = cover,
+                items = listOf(
+                    NewWorkItem(Platform.RIDI, EditionUnit.VOLUME, rawInput = "https://ridibooks.com/books/123", ranges = listOf(1L..3L)),
+                    NewWorkItem(
+                        Platform.KAKAO_PAGE,
+                        EditionUnit.EPISODE,
+                        rawInput = "https://page.kakao.com/content/123",
+                        ranges = listOf(8L..10L),
+                    ),
+                ),
+            ),
+        )
+
+    private fun enterEpisodeRange() {
+        compose.onNodeWithTag("unit-episode-1").performScrollTo().performClick()
+        compose.onNodeWithTag("range-start-2").performScrollTo().performTextReplacement("4")
+        compose.onNodeWithTag("range-end-2").performScrollTo().performTextReplacement("6")
+    }
+
+    private fun awaitSaved(session: Session) {
+        compose.waitUntil(timeoutMillis = timeout) { session.model.closed.value && !session.model.saving.value }
+    }
+
+    private fun assertOnlyIncomingEpisode(
+        record: WorkDetailRecord,
+        originalUrl: String = url,
+    ) {
+        val edition = record.editions.single()
+        assertEquals(EditionUnit.EPISODE, edition.edition.unit)
+        val link = edition.holdings.single()
+        assertEquals(Platform.NAVER_SERIES.name, link.platform)
+        assertEquals(originalUrl, link.url)
+        assertEquals(url, link.finalUrl)
+        assertEquals(listOf(4L..6L), link.ranges.map { it.startNumber..it.endNumber })
+    }
+
     private fun show(
         repository: LibraryRepository,
         sharedText: String? = null,
         draft: RegistrationUiState = RegistrationUiState(),
         linkAuthor: String? = null,
+        finalUrl: String? = null,
     ): Session {
         lateinit var created: Session
         instrumentation.runOnMainSync {
@@ -400,7 +607,7 @@ class RegistrationWorkInfoUiTest {
                         MetadataLookupResult.Success(
                             WorkMetadataResult(
                                 originalUrl = input,
-                                finalUrl = input,
+                                finalUrl = finalUrl ?: input,
                                 resolvedPlatform = Platform.NAVER_SERIES,
                                 metadata = WorkMetadata(
                                     title = MetadataCandidate(if (input == otherUrl) "다른 작품" else title, ValueSource.HTML),

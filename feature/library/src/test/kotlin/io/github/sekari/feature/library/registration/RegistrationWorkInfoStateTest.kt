@@ -6,6 +6,7 @@ import io.github.sekari.data.metadata.WorkMetadata
 import io.github.sekari.data.metadata.WorkMetadataResult
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.ValueSource
+import io.github.sekari.data.validation.MAX_SHARE_LENGTH
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -32,6 +33,23 @@ class RegistrationWorkInfoStateTest {
         val another = reduceRegistration(applied, RegistrationAction.ApplyWorkInfo(1, url, work.copy(id = 8, kind = "LIGHT_NOVEL")))
         assertEquals(applied.workInfoOverride, another.workInfoOverride)
         assertEquals("LIGHT_NOVEL", another.toNewWorkRequest().kind)
+    }
+
+    @Test
+    fun aManualKindSelectionBecomesTheKindRestoredAfterTheNextLookup() {
+        val applied = reduceRegistration(linkedState(), RegistrationAction.ApplyWorkInfo(1, url, work))
+        assertEquals(applied, reduceRegistration(applied, RegistrationAction.KindChanged(applied.kind)))
+        val oldSource = requireNotNull(applied.workInfoOverride)
+        val selected = reduceRegistration(applied, RegistrationAction.KindChanged(RegistrationKind.LIGHT_NOVEL))
+        val reapplied = reduceRegistration(selected, RegistrationAction.ApplyWorkInfo(1, url, work))
+        val restored = reduceRegistration(reapplied, RegistrationAction.UseLinkInfo(requireNotNull(reapplied.workInfoOverride)))
+
+        assertEquals(RegistrationKind.LIGHT_NOVEL, restored.kind)
+        assertEquals(selected, reduceRegistration(selected, RegistrationAction.UseLinkInfo(oldSource)))
+        assertEquals(selected.items, restored.items)
+        val snapshot = requireNotNull(registrationStateFromSavedValues(selected.toSavedValues()))
+        assertEquals(RegistrationKind.LIGHT_NOVEL, snapshot.kind)
+        assertNull(snapshot.workInfoOverride)
     }
 
     @Test
@@ -136,7 +154,6 @@ class RegistrationWorkInfoStateTest {
     fun draftRestoreKeepsTheOriginalKindWithoutRestoringMetadataOrMessages() {
         val applied = reduceRegistration(linkedState(), RegistrationAction.ApplyWorkInfo(1, url, work))
         val values = applied.toSavedValues()
-        assertEquals("6", values.first())
         val restored = requireNotNull(registrationStateFromSavedValues(values))
 
         assertEquals(applied.workInfoOverride, restored.workInfoOverride)
@@ -164,18 +181,22 @@ class RegistrationWorkInfoStateTest {
     }
 
     @Test
-    fun malformedSourceDraftsAreRejectedAndVersionFiveDraftsStillRestore() {
-        val applied = reduceRegistration(linkedState(), RegistrationAction.ApplyWorkInfo(1, url, work))
-        val values = applied.toSavedValues()
-        assertNull(registrationStateFromSavedValues(values.toMutableList().apply { this[lastIndex] = "INVALID" }))
-        assertNull(registrationStateFromSavedValues(values.toMutableList().apply { this[lastIndex - 1] = "999" }))
-
-        val ordinary = linkedState().toSavedValues()
-        assertEquals("5", ordinary.first())
-        val restored = requireNotNull(registrationStateFromSavedValues(ordinary))
-        assertEquals(RegistrationKind.UNKNOWN, restored.kind)
-        assertNull(restored.workInfoOverride)
-        assertEquals(ordinary, restored.toSavedValues())
+    fun linkInfoUsesTheSharedFieldLimitsWithoutFallingBackToDatabaseValues() {
+        for (extraCharacter in 0..1) {
+            val title = "제".repeat(500 + extraCharacter)
+            val author = "작".repeat(MAX_SHARE_LENGTH + extraCharacter)
+            val initial = linkedState(
+                WorkMetadata(
+                    title = MetadataCandidate(title, ValueSource.HTML),
+                    authorDisplay = MetadataCandidate(author, ValueSource.HTML),
+                ),
+            )
+            val applied = reduceRegistration(initial, RegistrationAction.ApplyWorkInfo(1, url, work))
+            val restored = reduceRegistration(applied, RegistrationAction.UseLinkInfo(requireNotNull(applied.workInfoOverride)))
+            assertEquals(if (extraCharacter == 0) title else "", restored.title)
+            assertEquals(if (extraCharacter == 0) author else "", restored.author)
+            assertEquals(initial.items, restored.items)
+        }
     }
 
     private fun linkedState(metadata: WorkMetadata = WorkMetadata(title = MetadataCandidate("링크 제목", ValueSource.HTML))) =

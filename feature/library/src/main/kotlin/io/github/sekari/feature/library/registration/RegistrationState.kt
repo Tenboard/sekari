@@ -11,6 +11,7 @@ import io.github.sekari.feature.library.holdingRangeError
 import io.github.sekari.feature.library.registration.RegistrationMetadataState.Loading
 import io.github.sekari.feature.library.workAuthorError
 import io.github.sekari.feature.library.workTitleError
+import io.github.sekari.feature.library.workTitleLengthError
 
 internal enum class RegistrationKind(
     val label: String,
@@ -372,10 +373,10 @@ internal fun reduceRegistration(
             }
             val title = result.metadata.title
                 ?.value
-                ?.takeIf { it.length <= 500 }
+                ?.takeIf { workTitleLengthError(it) == null }
             val author = result.metadata.authorDisplay
                 ?.value
-                ?.takeIf { it.length <= MAX_SHARE_LENGTH }
+                ?.takeIf { workAuthorError(it) == null }
             return state
                 .copy(
                     title = title ?: state.title,
@@ -461,11 +462,11 @@ internal fun reduceRegistration(
             state.copy(
                 title = candidates.title
                     ?.value
-                    ?.takeIf { it.length <= 500 }
+                    ?.takeIf { workTitleLengthError(it) == null }
                     .orEmpty(),
                 author = candidates.authorDisplay
                     ?.value
-                    ?.takeIf { it.length <= MAX_SHARE_LENGTH }
+                    ?.takeIf { workAuthorError(it) == null }
                     .orEmpty(),
                 kind = source.previousKind,
                 titleEdited = true,
@@ -482,7 +483,7 @@ internal fun reduceRegistration(
         }
 
         is RegistrationAction.KindChanged -> {
-            state.copy(kind = action.value)
+            if (state.kind == action.value) state else state.copy(kind = action.value, workInfoOverride = null)
         }
 
         RegistrationAction.AddItem -> {

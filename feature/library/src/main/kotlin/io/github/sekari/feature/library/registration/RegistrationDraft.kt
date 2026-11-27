@@ -33,7 +33,15 @@ internal fun RegistrationUiState.toSavedValues(): ArrayList<String> =
         addAll(listOf(if (workInfoSource == null) "5" else "6", title, author, kind.name))
         add(if (titleEdited) "1" else "0")
         add(nextId.toString())
-        add(if (metadata is RegistrationMetadataState.Loading || metadata == RegistrationMetadataState.Cancelled) "1" else "0")
+        add(
+            if (metadata is RegistrationMetadataState.Loading || metadata == RegistrationMetadataState.Cancelled ||
+                workInfoLoading
+            ) {
+                "1"
+            } else {
+                "0"
+            },
+        )
         add(items.size.toString())
         for (item in items) {
             val resolved = if (resolvedShortLinkPlatforms.isNotEmpty()) {
@@ -79,7 +87,7 @@ internal fun registrationStateFromSavedValues(values: List<String>): Registratio
         val ids = mutableSetOf<Long>()
         val resolvedPlatforms = mutableMapOf<String, Platform>()
 
-        fun readId(): Long = read().toLong().also { require(it > 0 && it < nextId && ids.add(it)) }
+        fun readId(): Long = read().toLong().also { require(it in 1..<nextId && ids.add(it)) }
         val items =
             List(itemCount) {
                 val id = readId()

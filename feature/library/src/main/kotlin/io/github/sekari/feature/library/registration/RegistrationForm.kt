@@ -76,7 +76,7 @@ internal fun RegistrationForm(
 ) {
     val enabled = !state.inputLocked && !saving
     val validation = state.validation
-    val loading = state.metadata is RegistrationMetadataState.Loading
+    val loading = state.metadata is RegistrationMetadataState.Loading || state.workInfoLoading
     Column(
         modifier = modifier
             .fillMaxWidth()

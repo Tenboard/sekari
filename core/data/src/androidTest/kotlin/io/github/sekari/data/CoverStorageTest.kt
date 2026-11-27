@@ -179,6 +179,43 @@ class CoverStorageTest {
         }
 
     @Test
+    fun savedCoverCopiesAreIndependentAndNeverDeleteTheOriginal() =
+        runBlocking {
+            val preview = requireNotNull(storage.fileFor("${UUID.randomUUID()}.png"))
+            preview.parentFile?.mkdirs()
+            val bitmap = Bitmap.createBitmap(8, 6, Bitmap.Config.ARGB_8888)
+            preview.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            bitmap.recycle()
+            val name = storage.persistCover(preview)
+            val original = requireNotNull(storage.savedFileFor(name))
+            val bytes = original.readBytes()
+            storage.delete(preview.name)
+
+            val first = requireNotNull(storage.copySavedCover(name))
+            val second = requireNotNull(storage.copySavedCover(name))
+            assertNotEquals(name, first)
+            assertNotEquals(first, second)
+            assertArrayEquals(bytes, requireNotNull(storage.fileFor(first)).readBytes())
+            storage.delete(first)
+            storage.delete(second)
+            assertArrayEquals(bytes, original.readBytes())
+        }
+
+    @Test
+    fun missingInvalidAndEmptySavedCoversLeaveNoRegistrationCopies() =
+        runBlocking {
+            assertNull(storage.copySavedCover("../outside.png"))
+            assertNull(storage.copySavedCover("${UUID.randomUUID()}.png"))
+            val name = "${UUID.randomUUID()}.png"
+            val original = requireNotNull(storage.savedFileFor(name))
+            original.parentFile?.mkdirs()
+            original.writeBytes(byteArrayOf())
+            expectInvalid { storage.copySavedCover(name) }
+            assertNoImportedFiles()
+            assertTrue(original.isFile)
+        }
+
+    @Test
     fun invalidPreviewsLeaveNoSavedFiles() {
         val preview = requireNotNull(storage.fileFor("${UUID.randomUUID()}.png"))
         preview.parentFile?.mkdirs()

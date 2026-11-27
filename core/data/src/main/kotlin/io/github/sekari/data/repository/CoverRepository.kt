@@ -12,6 +12,8 @@ interface CoverRepository {
 
     fun savedFileFor(fileName: String): File?
 
+    suspend fun copySavedCover(fileName: String): String?
+
     suspend fun delete(fileName: String)
 
     suspend fun deleteSavedCover(fileName: String)

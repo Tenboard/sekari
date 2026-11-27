@@ -152,6 +152,18 @@ class RegistrationWorkInfoStateTest {
     }
 
     @Test
+    fun candidateLookupDoesNotResumeOrKeepTheFormLockedAfterRestoration() {
+        val loading = linkedState().copy(workInfoLoading = true)
+        assertTrue(loading.inputLocked)
+        val restored = requireNotNull(registrationStateFromSavedValues(loading.toSavedValues()))
+        assertFalse(restored.workInfoLoading)
+        assertFalse(restored.inputLocked)
+        assertEquals(RegistrationMetadataState.Cancelled, restored.metadata)
+        assertEquals(loading.title, restored.title)
+        assertEquals(loading.items.map { it.copy(metadataResult = null) }, restored.items)
+    }
+
+    @Test
     fun malformedSourceDraftsAreRejectedAndVersionFiveDraftsStillRestore() {
         val applied = reduceRegistration(linkedState(), RegistrationAction.ApplyWorkInfo(1, url, work))
         val values = applied.toSavedValues()

@@ -161,7 +161,8 @@ class RegistrationViewModelTest {
                     library = library.repository,
                 )
                 withContext(Dispatchers.Main) { model.startSharedDraft(rawText) }
-                val failed = withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+                val failed =
+                    withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed && !it.workInfoLoading } }
                 val item = failed.items.single()
                 assertEquals("공유 제목", failed.title)
                 assertEquals(Platform.UNKNOWN, item.platform)
@@ -454,7 +455,7 @@ class RegistrationViewModelTest {
             assertTrue(remaining in 1 until budgetMillis - 800)
             assertTrue(request.deadlineElapsedRealtimeMillis <= startedAt + budgetMillis + 100)
 
-            val failed = withTimeout(1_500) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+            val failed = withTimeout(1_500) { model.state.first { it.metadata is RegistrationMetadataState.Failed && !it.workInfoLoading } }
             assertFalse(failed.inputLocked)
             assertTrue((failed.metadata as RegistrationMetadataState.Failed).message.contains("초과"))
             withTimeout(5_000) { model.metadataWebViewRequest.first { it == null } }
@@ -501,7 +502,7 @@ class RegistrationViewModelTest {
             startLookup(model)
             withTimeout(5_000) {
                 cancelled.await()
-                model.state.first { it.metadata is RegistrationMetadataState.Failed }
+                model.state.first { it.metadata is RegistrationMetadataState.Failed && !it.workInfoLoading }
             }
             assertFalse(model.state.value.inputLocked)
             assertNull(model.metadataWebViewRequest.value)
@@ -526,7 +527,8 @@ class RegistrationViewModelTest {
                 metadataTimeoutMillis = budgetMillis,
             )
             startLookup(model, url)
-            val timedOut = withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+            val timedOut =
+                withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed && !it.workInfoLoading } }
             assertTrue((timedOut.metadata as RegistrationMetadataState.Failed).message.contains("초과"))
             assertFalse(timedOut.inputLocked)
             assertEquals("", timedOut.title)
@@ -627,7 +629,7 @@ class RegistrationViewModelTest {
                 val model = createModel(lookupMetadata = resolve)
                 instrumentation.runOnMainSync { model.onAction(RegistrationAction.TitleChanged("보존할 제목")) }
                 startLookup(model)
-                withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+                withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed && !it.workInfoLoading } }
                 assertFalse(model.state.value.inputLocked)
                 assertEquals("보존할 제목", model.state.value.title)
                 assertEquals(
@@ -659,7 +661,7 @@ class RegistrationViewModelTest {
                     KakaoWebViewResult.Failure(KakaoWebViewFailureReason.AUTHENTICATION_OR_BLOCK),
                 )
             }
-            val failed = withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+            val failed = withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed && !it.workInfoLoading } }
             assertFalse(failed.inputLocked)
             assertTrue((failed.metadata as RegistrationMetadataState.Failed).message.contains("로그인"))
             assertNull(failed.items.single().metadataResult)
@@ -681,7 +683,7 @@ class RegistrationViewModelTest {
             val request = model.awaitWebViewRequest()
             val wrongResult = success().let { it.copy(metadata = it.metadata.copy(finalUrl = "https://page.kakao.com/content/12345678")) }
             instrumentation.runOnMainSync { model.onMetadataWebViewResult(request.requestId, wrongResult) }
-            withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+            withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed && !it.workInfoLoading } }
             assertEquals("", model.state.value.title)
             assertNull(
                 model.state.value.items
@@ -720,7 +722,7 @@ class RegistrationViewModelTest {
                     )
                 }
             instrumentation.runOnMainSync { model.onMetadataWebViewResult(request.requestId, result) }
-            withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed } }
+            withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed && !it.workInfoLoading } }
             assertFalse(model.state.value.inputLocked)
             assertEquals("", model.state.value.title)
             assertEquals("", model.state.value.author)
@@ -1214,7 +1216,7 @@ class RegistrationViewModelTest {
         withTimeout(5_000) { metadataWebViewRequest.filterNotNull().first() }
 
     private suspend fun RegistrationViewModel.awaitSucceeded(): RegistrationUiState =
-        withTimeout(5_000) { state.first { it.metadata is RegistrationMetadataState.Succeeded } }
+        withTimeout(5_000) { state.first { it.metadata is RegistrationMetadataState.Succeeded && !it.workInfoLoading } }
 
     private fun success(
         target: KakaoPageTarget = this.target,

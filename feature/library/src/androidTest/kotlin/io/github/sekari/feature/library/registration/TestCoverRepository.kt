@@ -17,6 +17,8 @@ internal class TestCoverRepository(
 
     override fun savedFileFor(fileName: String): File? = storage.savedFileFor(fileName)
 
+    override suspend fun copySavedCover(fileName: String): String? = storage.copySavedCover(fileName)
+
     override suspend fun delete(fileName: String) = storage.delete(fileName)
 
     override suspend fun deleteSavedCover(fileName: String) = storage.deleteSavedCover(fileName)

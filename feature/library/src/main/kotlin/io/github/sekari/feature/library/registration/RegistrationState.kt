@@ -97,8 +97,9 @@ internal data class RegistrationUiState(
     val nextId: Long = 3,
     val resolvedShortLinkPlatforms: Map<String, Platform> = emptyMap(),
     val workInfoOverride: RegistrationWorkInfoOverride? = null,
+    val workInfoLoading: Boolean = false,
 ) {
-    val inputLocked: Boolean get() = metadata is Loading || closeRequested
+    val inputLocked: Boolean get() = metadata is Loading || workInfoLoading || closeRequested
     val hasInput: Boolean
         get() = title.isNotEmpty() || author.isNotEmpty() || kind != RegistrationKind.UNKNOWN || items.any { it.hasInput }
     val validation: RegistrationValidation get() = validateRegistration(this)
@@ -425,7 +426,12 @@ internal fun reduceRegistration(
         itemId: Long,
         rangeId: Long,
         transform: (RegistrationRange) -> RegistrationRange,
-    ): RegistrationUiState = changeItem(itemId) { item -> item.copy(ranges = item.ranges.map { if (it.id == rangeId) transform(it) else it }) }
+    ): RegistrationUiState =
+        changeItem(itemId) { item ->
+            item.copy(
+                ranges = item.ranges.map { range -> if (range.id == rangeId) transform(range) else range },
+            )
+        }
 
     return when (action) {
         is RegistrationAction.ApplyWorkInfo -> {

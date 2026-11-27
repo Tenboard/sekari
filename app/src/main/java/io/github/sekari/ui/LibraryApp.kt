@@ -19,7 +19,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation3.runtime.NavKey
+import io.github.sekari.feature.settings.navigation.SettingsDestination
 import io.github.sekari.settings.ThemeMode
 import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
@@ -73,7 +76,7 @@ internal fun LibraryApp(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LibraryShell(
-    destination: SekariDestination,
+    destination: NavKey,
     onSelectTab: (SekariDestination) -> Unit,
     onBack: () -> Unit,
     snackbar: SnackbarHostState,
@@ -81,11 +84,12 @@ internal fun LibraryShell(
 ) {
     val fullScreen = destination is SekariDestination.Registration || destination is SekariDestination.Detail
     val library = destination == SekariDestination.Library
-    val settings = destination == SekariDestination.Settings
+    val settings = destination as? SettingsDestination
+    val showBottomNavigation = !fullScreen && (settings?.showBottomNavigation ?: true)
     val tab =
         when (destination) {
             SekariDestination.History -> HomeTab.HISTORY
-            SekariDestination.More, SekariDestination.Settings -> HomeTab.MORE
+            SekariDestination.More, is SettingsDestination -> HomeTab.MORE
             else -> HomeTab.LIBRARY
         }
     Scaffold(
@@ -93,13 +97,19 @@ internal fun LibraryShell(
         topBar = {
             if (!fullScreen && !library) {
                 TopAppBar(
-                    title = { Text(text = if (settings) "설정" else tab.label) },
+                    title = {
+                        Text(
+                            text = settings?.title ?: tab.label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                     navigationIcon = {
-                        if (settings) {
+                        if (settings != null) {
                             IconButton(onClick = onBack) {
                                 AppIcon(
                                     symbol = AppSymbol.BACK,
-                                    description = "더보기로 돌아가기",
+                                    description = settings.navigateUpLabel,
                                 )
                             }
                         }
@@ -108,7 +118,7 @@ internal fun LibraryShell(
             }
         },
         bottomBar = {
-            if (!fullScreen) {
+            if (showBottomNavigation) {
                 NavigationBar {
                     HomeTab.entries.forEach { target ->
                         val selected = tab == target

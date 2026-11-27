@@ -10,6 +10,8 @@ import io.github.sekari.data.repository.CoverRepositoryImpl
 import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.data.repository.LibraryRepositoryImpl
 import io.github.sekari.data.repository.WorkMetadataRepository
+import io.github.sekari.settings.PlatformPrioritySettingsRepository
+import io.github.sekari.settings.PlatformPrioritySettingsRepositoryImpl
 import javax.inject.Singleton
 
 @Module
@@ -25,4 +27,10 @@ internal abstract class DataModule {
 
     @Binds
     abstract fun bindWorkMetadataRepository(repository: WorkMetadataLookup): WorkMetadataRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindPlatformPrioritySettingsRepository(
+        repository: PlatformPrioritySettingsRepositoryImpl,
+    ): PlatformPrioritySettingsRepository
 }

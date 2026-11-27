@@ -14,6 +14,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 import javax.inject.Inject
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val NAVER_SHORT_HOST = "naver.me"
 private const val SERIES_DESKTOP_HOST = "series.naver.com"
@@ -28,7 +29,7 @@ class NaverSeriesLinkRepository @Inject constructor(
     private val documentParser = HtmlDocumentParser()
 
     suspend fun appContentId(originalUrl: String): String? =
-        withTimeoutOrNull(5_000) {
+        withTimeoutOrNull(5_000.milliseconds) {
             val original = MetadataUrlPolicy.parseAllowedUri(originalUrl) ?: return@withTimeoutOrNull null
             val product = original.productIdentity()
             val titleId = original.seriesId("originalProductId")

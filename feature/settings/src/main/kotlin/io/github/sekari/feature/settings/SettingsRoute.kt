@@ -9,24 +9,36 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 @Composable
-fun SettingsRoute(
+internal fun SettingsRoute(
     padding: PaddingValues,
     onMessage: (String) -> Unit,
     activityOwner: ViewModelStoreOwner,
+    onOpenPlatformPriority: () -> Unit,
 ) {
     // Keep pending settings writes alive when this navigation entry is removed.
     val model: SettingsViewModel = viewModel(viewModelStoreOwner = activityOwner)
     val mode by model.theme.collectAsStateWithLifecycle()
-    val message by model.message.collectAsStateWithLifecycle()
-    LaunchedEffect(key1 = message) {
-        message?.let {
-            onMessage(it)
-            model.clearMessage()
-        }
-    }
+    val priority by model.platformPriority.collectAsStateWithLifecycle()
+    SettingsMessageEffect(
+        model = model,
+        onMessage = onMessage,
+    )
     SettingsScreen(
         mode = mode,
         padding = padding,
         onTheme = model::setTheme,
+        priority = priority,
+        onOpenPlatformPriority = onOpenPlatformPriority,
     )
+}
+
+@Composable
+internal fun SettingsMessageEffect(
+    model: SettingsViewModel,
+    onMessage: (String) -> Unit,
+) {
+    val message by model.message.collectAsStateWithLifecycle()
+    LaunchedEffect(key1 = message) {
+        model.consumeMessage()?.let(onMessage)
+    }
 }

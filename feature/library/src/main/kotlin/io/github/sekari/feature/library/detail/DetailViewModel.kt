@@ -20,6 +20,8 @@ import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.domain.model.LibraryWorkDetail
 import io.github.sekari.domain.usecase.ObserveWorkDetailUseCase
 import io.github.sekari.settings.HoldingGroupingSettingsRepository
+import io.github.sekari.settings.PlatformPrioritySettings
+import io.github.sekari.settings.PlatformPrioritySettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -45,18 +48,34 @@ internal class DetailViewModel @AssistedInject constructor(
     private val covers: CoverRepository,
     private val naverSeriesLinks: NaverSeriesLinkRepository,
     private val groupingSettings: HoldingGroupingSettingsRepository,
+    prioritySettings: PlatformPrioritySettingsRepository,
 ) : ViewModel() {
     @AssistedFactory
     interface Factory {
         fun create(workId: Long): DetailViewModel
     }
 
-    val uiState: StateFlow<DetailState> = observeWorkDetail(workId)
-        .map<LibraryWorkDetail?, DetailState> { detail -> detail?.let(DetailState::Ready) ?: DetailState.Missing }
+    private val platformPrioritySettings = prioritySettings.settings
         .catch { error ->
+            if (error !is IOException) throw error
+            emit(PlatformPrioritySettings())
+        }
+
+    val uiState: StateFlow<DetailState> = observeWorkDetail(workId)
+        .combine(platformPrioritySettings) { detail, priority ->
+            if (detail == null) {
+                DetailState.Missing
+            } else {
+                DetailState.Ready(detail = detail, platformPriority = priority)
+            }
+        }.catch { error ->
             if (error !is Exception || error is CancellationException) throw error
             emit(DetailState.Error)
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DetailState.Loading)
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = DetailState.Loading,
+        )
 
     val grouping: StateFlow<HoldingGrouping> = groupingSettings.groupingName
         .map(::holdingGroupingFromSetting)

@@ -1,8 +1,10 @@
 package io.github.sekari
 
 import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
+import android.graphics.Bitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -27,9 +29,11 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.core.database.sqlite.transaction
+import androidx.core.graphics.drawable.toBitmap
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.sekari.data.CoverStorage
 import io.github.sekari.data.validation.MAX_SHARE_LENGTH
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -190,6 +194,42 @@ class WorkMergeNavigationTest {
     }
 
     @Test
+    fun identicalCandidatesOpenTheComparisonForTheirDisplayedWorkNumber() {
+        val author = "같은 작가"
+        val cover = requireNotNull(CoverStorage(context).savedFileFor("${UUID.randomUUID()}.png"))
+        try {
+            cover.parentFile?.mkdirs()
+            val bitmap = context.applicationInfo.loadIcon(context.packageManager).toBitmap(width = 24, height = 36)
+            cover.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            launch().use {
+                register(source)
+                val workIds = insertIdenticalCandidates(author, cover.name)
+                openCard(source)
+                openMergePicker(target)
+                val list = compose.onNodeWithTag("workMergeList")
+
+                for (workId in workIds) {
+                    val candidate = hasText(target) and hasText("만화 · $author · 작품 #$workId") and hasClickAction()
+                    list.performScrollToNode(candidate)
+                    compose.onNode(candidate).assertIsDisplayed().performClick()
+                    awaitText("남길 작품 정보")
+                    compose
+                        .onNode(hasText("$target · 작품 #$workId") and hasClickAction())
+                        .performScrollTo()
+                        .assertIsDisplayed()
+                        .assertIsSelected()
+                    compose.onNodeWithContentDescription("뒤로 가기").performClick()
+                    compose.waitUntil(5.seconds.inWholeMilliseconds) {
+                        compose.onAllNodesWithText("남길 작품 정보").fetchSemanticsNodes().isEmpty()
+                    }
+                }
+            }
+        } finally {
+            cover.delete()
+        }
+    }
+
+    @Test
     fun pickerBoundsItsSavedSearchAndOpensAnIncomingShare() {
         launch().use { scenario ->
             register(source)
@@ -268,6 +308,21 @@ class WorkMergeNavigationTest {
     private fun launch(): ActivityScenario<MainActivity> =
         ActivityScenario.launch(Intent.makeMainActivity(ComponentName(context, MainActivity::class.java)))
 
+    private fun insertIdenticalCandidates(
+        author: String,
+        coverFileName: String,
+    ): List<Long> {
+        val work = ContentValues().apply {
+            put("title", target)
+            put("kind", "COMIC")
+            put("authorDisplay", author)
+            put("coverFileName", coverFileName)
+        }
+        return SQLiteDatabase.openDatabase(context.getDatabasePath("sekari.db").path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            List(2) { db.insertOrThrow("works", null, work) }
+        }
+    }
+
     private fun setTargetRangeEnd(
         previous: Int,
         updated: Int,
@@ -315,12 +370,15 @@ class WorkMergeNavigationTest {
         compose.onNodeWithContentDescription(title, substring = true).performClick()
     }
 
-    private fun searchTarget() {
+    private fun openMergePicker(query: String) {
         selectMenu("다른 작품과 합치기")
         awaitText("현재 작품")
-        val search = compose.onNodeWithTag("workMergeSearch")
         compose.onNodeWithTag("workMergeList").performScrollToNode(hasTestTag("workMergeSearch"))
-        search.performTextReplacement(target)
+        compose.onNodeWithTag("workMergeSearch").performTextReplacement(query)
+    }
+
+    private fun searchTarget() {
+        openMergePicker(target)
         val candidate = hasText(target) and !hasTestTag("workMergeSearch")
         compose.onNodeWithTag("workMergeList").performScrollToNode(candidate)
         compose.onNode(candidate).performScrollTo().performClick()

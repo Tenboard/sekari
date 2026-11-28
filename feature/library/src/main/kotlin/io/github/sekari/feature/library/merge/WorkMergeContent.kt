@@ -256,7 +256,9 @@ internal fun MergeCandidate(
                 file = file,
             )
         },
-        supportingContent = { Text(text = listOfNotNull(kindLabel(work.kind), work.authorDisplay).joinToString(" · ")) },
+        supportingContent = {
+            Text(text = listOfNotNull(kindLabel(work.kind), work.authorDisplay, workIdLabel(work.id)).joinToString(" · "))
+        },
     ) { Text(text = work.title) }
 }
 

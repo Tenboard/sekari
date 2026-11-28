@@ -1,7 +1,6 @@
 package io.github.sekari.data
 
 import android.content.Context
-import androidx.room.AutoMigration
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
@@ -282,13 +281,17 @@ interface LibraryDao {
 }
 
 @Database(
-    entities = [Work::class, Edition::class, PlatformLink::class, HoldingRange::class],
-    version = 3,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    entities = [
+        Work::class, Edition::class, PlatformLink::class, HoldingRange::class,
+        WorkMergeCommit::class,
+    ],
+    version = 1,
     exportSchema = true,
 )
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun dao(): LibraryDao
+
+    abstract fun workMergeDao(): WorkMergeDao
 
     companion object {
         fun create(context: Context): LibraryDatabase =
@@ -297,7 +300,6 @@ abstract class LibraryDatabase : RoomDatabase() {
                     context.applicationContext,
                     LibraryDatabase::class.java,
                     "sekari.db",
-                ).addMigrations(MIGRATION_2_3)
-                .build()
+                ).build()
     }
 }

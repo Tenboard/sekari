@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "300eeb1748c6c7b8d5af75a166214604",
+    "identityHash": "c1562582fe5f4f8d0fb3dfb8b7f24fdd",
     "entities": [
       {
         "tableName": "works",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `kind` TEXT NOT NULL)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `kind` TEXT NOT NULL, `authorDisplay` TEXT, `coverFileName` TEXT)",
         "fields": [
           {
             "fieldPath": "id",
@@ -25,6 +25,16 @@
             "columnName": "kind",
             "affinity": "TEXT",
             "notNull": true
+          },
+          {
+            "fieldPath": "authorDisplay",
+            "columnName": "authorDisplay",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "coverFileName",
+            "columnName": "coverFileName",
+            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -36,7 +46,7 @@
       },
       {
         "tableName": "editions",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `workId` INTEGER NOT NULL, `label` TEXT NOT NULL, FOREIGN KEY(`workId`) REFERENCES `works`(`id`) ON UPDATE RESTRICT ON DELETE RESTRICT )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `workId` INTEGER NOT NULL, `unit` TEXT NOT NULL, FOREIGN KEY(`workId`) REFERENCES `works`(`id`) ON UPDATE RESTRICT ON DELETE RESTRICT )",
         "fields": [
           {
             "fieldPath": "id",
@@ -51,8 +61,8 @@
             "notNull": true
           },
           {
-            "fieldPath": "label",
-            "columnName": "label",
+            "fieldPath": "unitCode",
+            "columnName": "unit",
             "affinity": "TEXT",
             "notNull": true
           }
@@ -65,13 +75,14 @@
         },
         "indices": [
           {
-            "name": "index_editions_workId",
-            "unique": false,
+            "name": "index_editions_workId_unit",
+            "unique": true,
             "columnNames": [
-              "workId"
+              "workId",
+              "unit"
             ],
             "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_editions_workId` ON `${TABLE_NAME}` (`workId`)"
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_editions_workId_unit` ON `${TABLE_NAME}` (`workId`, `unit`)"
           }
         ],
         "foreignKeys": [
@@ -90,7 +101,7 @@
       },
       {
         "tableName": "platform_links",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `editionId` INTEGER NOT NULL, `platform` TEXT NOT NULL, `url` TEXT NOT NULL, `rawInput` TEXT NOT NULL, `titleCandidate` TEXT, `platformSource` TEXT, `externalId` TEXT, `contributors` TEXT, `urlSource` TEXT NOT NULL, FOREIGN KEY(`editionId`) REFERENCES `editions`(`id`) ON UPDATE RESTRICT ON DELETE RESTRICT )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `editionId` INTEGER NOT NULL, `platform` TEXT NOT NULL, `url` TEXT, `rawInput` TEXT, `titleCandidate` TEXT, `platformSource` TEXT, `externalId` TEXT, `contributors` TEXT, `urlSource` TEXT, `finalUrl` TEXT, FOREIGN KEY(`editionId`) REFERENCES `editions`(`id`) ON UPDATE RESTRICT ON DELETE RESTRICT )",
         "fields": [
           {
             "fieldPath": "id",
@@ -113,14 +124,12 @@
           {
             "fieldPath": "url",
             "columnName": "url",
-            "affinity": "TEXT",
-            "notNull": true
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "rawInput",
             "columnName": "rawInput",
-            "affinity": "TEXT",
-            "notNull": true
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "titleCandidate",
@@ -145,8 +154,12 @@
           {
             "fieldPath": "urlSource",
             "columnName": "urlSource",
-            "affinity": "TEXT",
-            "notNull": true
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "finalUrl",
+            "columnName": "finalUrl",
+            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -158,13 +171,13 @@
         "indices": [
           {
             "name": "index_platform_links_editionId_url",
-            "unique": true,
+            "unique": false,
             "columnNames": [
               "editionId",
               "url"
             ],
             "orders": [],
-            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_platform_links_editionId_url` ON `${TABLE_NAME}` (`editionId`, `url`)"
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_platform_links_editionId_url` ON `${TABLE_NAME}` (`editionId`, `url`)"
           }
         ],
         "foreignKeys": [
@@ -180,11 +193,101 @@
             ]
           }
         ]
+      },
+      {
+        "tableName": "holding_ranges",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `platformLinkId` INTEGER NOT NULL, `startNumber` INTEGER NOT NULL, `endNumber` INTEGER NOT NULL, FOREIGN KEY(`platformLinkId`) REFERENCES `platform_links`(`id`) ON UPDATE RESTRICT ON DELETE RESTRICT )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "platformLinkId",
+            "columnName": "platformLinkId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startNumber",
+            "columnName": "startNumber",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endNumber",
+            "columnName": "endNumber",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_holding_ranges_platformLinkId",
+            "unique": false,
+            "columnNames": [
+              "platformLinkId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_holding_ranges_platformLinkId` ON `${TABLE_NAME}` (`platformLinkId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "platform_links",
+            "onDelete": "RESTRICT",
+            "onUpdate": "RESTRICT",
+            "columns": [
+              "platformLinkId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "work_merge_commits",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`operationId` TEXT NOT NULL, `keptWorkId` INTEGER NOT NULL, `movedWorkId` INTEGER NOT NULL, PRIMARY KEY(`operationId`))",
+        "fields": [
+          {
+            "fieldPath": "operationId",
+            "columnName": "operationId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "keptWorkId",
+            "columnName": "keptWorkId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "movedWorkId",
+            "columnName": "movedWorkId",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "operationId"
+          ]
+        }
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '300eeb1748c6c7b8d5af75a166214604')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'c1562582fe5f4f8d0fb3dfb8b7f24fdd')"
     ]
   }
 }

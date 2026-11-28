@@ -136,6 +136,7 @@ internal fun DetailScreen(
     onClearGroupingError: () -> Unit = {},
     hasIncomingShare: Boolean = false,
     onKeepCurrentDraft: () -> Unit = {},
+    onMerge: (() -> Unit)? = null,
 ) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -207,6 +208,7 @@ internal fun DetailScreen(
                     hasWork = detail != null,
                     grouping = grouping,
                     onGroupingChange = onGroupingChange,
+                    onMerge = onMerge,
                     onEdit = { edit ->
                         editingWorkId = workId
                         if (edit != DetailEdit.WORK_INFO) {
@@ -674,6 +676,7 @@ private fun DetailTopBar(
     grouping: HoldingGrouping,
     onGroupingChange: (HoldingGrouping) -> Unit,
     onEdit: (DetailEdit) -> Unit,
+    onMerge: (() -> Unit)?,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var choosingGrouping by rememberSaveable { mutableStateOf(false) }
@@ -749,6 +752,15 @@ private fun DetailTopBar(
                             choosingGrouping = true
                         },
                     )
+                    if (onMerge != null) {
+                        DropdownMenuItem(
+                            text = { Text(text = "다른 작품과 합치기") },
+                            onClick = {
+                                menuExpanded = false
+                                onMerge()
+                            },
+                        )
+                    }
                 }
             }
         },

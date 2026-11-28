@@ -25,6 +25,7 @@ fun DetailRoute(
     workId: Long,
     hasIncomingShare: Boolean = false,
     onKeepCurrentDraft: () -> Unit = {},
+    onMerge: (() -> Unit)? = null,
     onClose: () -> Unit,
 ) {
     val model = hiltViewModel<DetailViewModel, DetailViewModel.Factory>(creationCallback = { it.create(workId) })
@@ -38,6 +39,7 @@ fun DetailRoute(
         state = state,
         savedCoverFile = model::savedCoverFile,
         onClose = onClose,
+        onMerge = onMerge,
         hasIncomingShare = hasIncomingShare,
         onKeepCurrentDraft = onKeepCurrentDraft,
         onAddRange = model::addHoldingRange,

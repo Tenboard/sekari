@@ -59,8 +59,8 @@ class EditPlatformLinkDialogTest {
 
         val firstChoice = compose.onNodeWithTag("editLinkTarget-10")
         val secondChoice = compose.onNodeWithTag("editLinkTarget-20")
-        firstChoice.assertIsNotSelected().assertTextContains("1~3권", substring = true)
-        secondChoice.assertIsNotSelected().assertTextContains("4~6권", substring = true)
+        firstChoice.assertIsNotSelected().assertTextContains("리디 · 원본 #10").assertTextContains("1~3권", substring = true)
+        secondChoice.assertIsNotSelected().assertTextContains("리디 · 원본 #20").assertTextContains("4~6권", substring = true)
         compose.onNodeWithTag("editPlatformLinkInput").assertDoesNotExist()
         secondChoice.performScrollTo().performClick()
         val input = compose.onNodeWithTag("editPlatformLinkInput")

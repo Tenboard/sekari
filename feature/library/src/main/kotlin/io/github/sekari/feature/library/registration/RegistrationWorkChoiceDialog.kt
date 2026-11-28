@@ -33,6 +33,7 @@ import io.github.sekari.data.PlatformLinkWithRanges
 import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.feature.library.kindLabel
 import io.github.sekari.feature.library.platformLabel
+import io.github.sekari.feature.library.workIdLabel
 import io.github.sekari.ui.component.BookCover
 import java.io.File
 
@@ -63,7 +64,7 @@ internal fun RegistrationWorkChoiceDialog(
         }
         val counts = details.values.groupingBy { it }.eachCount()
         details.mapValues { (id, detail) ->
-            if (counts.getValue(detail) > 1) detail.copy(subtitle = "${detail.subtitle} · 작품 번호 $id") else detail
+            if (counts.getValue(detail) > 1) detail.copy(subtitle = "${detail.subtitle} · ${workIdLabel(id)}") else detail
         }
     }
     val canSelect = !saving && canAddToExistingWork

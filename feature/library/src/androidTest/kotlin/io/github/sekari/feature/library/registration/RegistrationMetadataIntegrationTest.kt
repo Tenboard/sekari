@@ -680,7 +680,7 @@ class RegistrationMetadataIntegrationTest {
             )
             compose.onNodeWithText("리디 · 1~3권", useUnmergedTree = true).assertIsDisplayed()
             compose.onNodeWithText("네이버 시리즈 · 4~6화", useUnmergedTree = true).assertIsDisplayed()
-            compose.onNodeWithText("작품 번호", substring = true, useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithText("작품 #", substring = true, useUnmergedTree = true).assertDoesNotExist()
             compose.onNodeWithTag("saveAsNewWork").assertIsEnabled()
             compose.onNodeWithTag("addToExistingWork").assertIsNotEnabled()
             compose.onNodeWithTag("matchingWork-$first").performScrollTo().performClick()
@@ -746,7 +746,7 @@ class RegistrationMetadataIntegrationTest {
             compose.onNodeWithTag("matchingWorkDialog").assertIsDisplayed()
             compose.onNodeWithText("리디 · 단행본(권) · 보유 범위 없음", useUnmergedTree = true).assertIsDisplayed()
             compose.onNodeWithText("리디 · 연재(화) · 보유 범위 없음", useUnmergedTree = true).assertIsDisplayed()
-            compose.onNodeWithText("작품 번호", substring = true, useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithText("작품 #", substring = true, useUnmergedTree = true).assertDoesNotExist()
         }
     }
 

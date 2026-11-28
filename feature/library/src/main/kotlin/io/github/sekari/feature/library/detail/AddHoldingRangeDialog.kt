@@ -24,7 +24,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.sekari.domain.model.LibraryPlatformHolding
 import io.github.sekari.domain.model.LibraryUnitHoldings
-import io.github.sekari.feature.library.platformLabel
+import io.github.sekari.feature.library.platformLinkLabel
 
 @Composable
 internal fun AddHoldingRangeDialog(
@@ -89,7 +89,7 @@ internal fun HoldingLinkChoices(
     Column(modifier = Modifier.selectableGroup()) {
         edition.holdingsByPlatform.forEach { (platform, holdings) ->
             val urlCounts = remember(holdings) { holdings.groupingBy { it.originalUrl }.eachCount() }
-            holdings.forEachIndexed { index, holding ->
+            holdings.forEach { holding ->
                 val isSelected = selectedId == holding.linkId
                 val repeatedUrl = urlCounts.getValue(holding.originalUrl) > 1
                 Row(
@@ -112,8 +112,7 @@ internal fun HoldingLinkChoices(
                         enabled = enabled,
                     )
                     Column {
-                        val name = platformLabel(platform)
-                        Text(text = if (repeatedUrl) "$name · 항목 ${index + 1}" else name)
+                        Text(text = platformLinkLabel(platform, holding.linkId))
                         Text(
                             text = holding.rangeLabel(unitLabel),
                             style = MaterialTheme.typography.bodyMedium,

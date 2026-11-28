@@ -336,6 +336,26 @@ class RegistrationWorkInfoUiTest {
         }
 
     @Test
+    fun otherwiseIdenticalWorkChoicesShowAndSubmitTheirStoredWorkId() {
+        val twins = listOf(2L, 7L).map { id -> WorkDetailRecord(Work(id, title, "COMIC"), emptyList()) }
+        var addedTo: Long? = null
+        compose.setContent {
+            RegistrationWorkChoiceDialog(
+                works = twins,
+                coverFiles = emptyMap(),
+                saving = false,
+                canAddToExistingWork = true,
+                onDismiss = {},
+                onSaveAsNew = {},
+                onAdd = { addedTo = it },
+            )
+        }
+        compose.onNodeWithText("작가 미상 · 만화 · 작품 #2").performScrollTo().performClick()
+        compose.onNodeWithTag("addToExistingWork").performClick()
+        compose.runOnIdle { assertEquals(2L, addedTo) }
+    }
+
+    @Test
     fun dismissingCandidatesKeepsLinkInfoAndARepeatLookupRequiresASelectionAgain() =
         runBlocking {
             InMemoryLibrary(instrumentation.targetContext).use { library ->

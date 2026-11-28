@@ -47,7 +47,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import io.github.sekari.data.model.Platform
 import io.github.sekari.domain.model.LibraryCardSummary
 import io.github.sekari.ui.component.BookCover
 import io.github.sekari.ui.component.EmptyState
@@ -59,15 +58,6 @@ import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
 import io.github.sekari.ui.theme.SekariTheme
 import java.io.File
-
-internal fun kindLabel(kind: String) =
-    when (kind) {
-        "COMIC" -> "만화"
-        "LIGHT_NOVEL" -> "라이트노벨"
-        else -> "작품"
-    }
-
-internal fun platformLabel(value: String) = Platform.entries.firstOrNull { it.name == value }?.label ?: "링크"
 
 @Composable
 internal fun LibraryScreen(

@@ -20,6 +20,7 @@ import io.github.sekari.data.metadata.WorkMetadata
 import io.github.sekari.data.metadata.WorkMetadataResult
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.ValueSource
+import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.InMemoryLibrary
 import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.data.repository.WorkMetadataRepository
@@ -49,6 +50,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
 
 @RunWith(AndroidJUnit4::class)
 class RegistrationViewModelTest {
@@ -986,6 +988,64 @@ class RegistrationViewModelTest {
         }
 
     @Test
+    fun cancelledShareRestoresOnlyItsRemainingCoverCleanup() =
+        runBlocking<Unit> {
+            val selected = createCoverFile("jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            val linkPreview = createCoverFile("png")
+            val otherDraftCover = createCoverFile("jpg")
+            val permanent = covers.persistCover(selected)
+            val saved = SavedStateHandle(mapOf("selectedCover" to selected.name))
+            val firstDeleted = CompletableDeferred<String>()
+            val inProgress = CompletableDeferred<String>()
+            val finishOriginal = CompletableDeferred<Unit>()
+            val files = TestCoverRepository(covers) { linkPreview }
+            val interrupted = object : CoverRepository by files {
+                override suspend fun delete(fileName: String) {
+                    if (firstDeleted.isCompleted) {
+                        inProgress.complete(fileName)
+                        finishOriginal.await()
+                    }
+                    files.delete(fileName)
+                    firstDeleted.complete(fileName)
+                }
+            }
+            try {
+                val original = createModel(
+                    saved,
+                    lookupMetadata = { MetadataLookupResult.Success(success().metadata) },
+                    coverRepository = interrupted,
+                )
+                withContext(Dispatchers.Main) { original.startSharedDraft(target.originalUrl) }
+                withTimeout(5.seconds) { original.coverPreview.first { it is RegistrationCoverPreview.Ready } }
+                withContext(Dispatchers.Main) { original.closeRegistration() }
+                val pending = withTimeout(5.seconds) { inProgress.await() }
+                assertEquals(setOf(selected.name, linkPreview.name), setOf(firstDeleted.await(), pending))
+                assertFalse(requireNotNull(covers.fileFor(firstDeleted.await())).exists())
+                assertTrue(requireNotNull(covers.fileFor(pending)).isFile)
+
+                val snapshot = withContext(Dispatchers.Main) { SavedStateHandle(saved.keys().associateWith { saved.get<Any>(it) }) }
+                val restored = createModel(snapshot)
+                withContext(Dispatchers.Main) { restored.startSharedDraft(target.originalUrl) }
+                withTimeout(5.seconds) { restored.closed.first { it } }
+                assertNull(restored.metadataWebViewRequest.value)
+                assertFalse(selected.exists())
+                assertFalse(linkPreview.exists())
+                assertTrue(otherDraftCover.isFile)
+                assertTrue(requireNotNull(covers.savedFileFor(permanent)).readBytes().contentEquals(byteArrayOf(1, 2, 3)))
+                // Android can save the closed entry once more before navigation removes it.
+                val completed = withContext(Dispatchers.Main) { SavedStateHandle(snapshot.keys().associateWith { snapshot.get<Any>(it) }) }
+                val last = createModel(completed)
+                withTimeout(5.seconds) { last.closed.first { it } }
+            } finally {
+                finishOriginal.complete(Unit)
+                covers.deleteSavedCover(permanent)
+                otherDraftCover.delete()
+                linkPreview.delete()
+                selected.delete()
+            }
+        }
+
+    @Test
     fun resetImmediatelyClearsBothCoverSourcesAndDiscardsTheDraft() =
         runBlocking {
             val file = createCoverFile("jpg")
@@ -1184,11 +1244,12 @@ class RegistrationViewModelTest {
         metadataTimeoutMillis: Long = REGISTRATION_METADATA_TIMEOUT_MILLIS,
         loadCoverPreview: suspend (String) -> File? = { null },
         library: LibraryRepository = TestRegistrationRepository(),
+        coverRepository: CoverRepository = TestCoverRepository(covers, loadCoverPreview),
     ): RegistrationViewModel {
         lateinit var model: RegistrationViewModel
         instrumentation.runOnMainSync {
             model = RegistrationViewModel(
-                covers = TestCoverRepository(covers, loadCoverPreview),
+                covers = coverRepository,
                 saved = saved,
                 lookupMetadata = LookupRegistrationMetadataUseCase(
                     repository = WorkMetadataRepository(lookupMetadata),

@@ -1,6 +1,7 @@
 package io.github.sekari.feature.library.registration
 
 import android.content.ActivityNotFoundException
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -25,6 +26,7 @@ import io.github.sekari.feature.library.IncomingShareDialog
 import io.github.sekari.feature.library.registration.metadata.RegistrationMetadataWebViewFactory
 import io.github.sekari.feature.library.registration.metadata.RegistrationMetadataWebViewHost
 import io.github.sekari.feature.library.registration.metadata.createRegistrationMetadataWebView
+import io.github.sekari.ui.component.LoadingState
 
 @Composable
 fun RegistrationRoute(
@@ -58,22 +60,36 @@ internal fun RegistrationContent(
     hasIncomingShare: Boolean = false,
     onKeepCurrentDraft: () -> Unit = {},
 ) {
+    val closing by model.closing.collectAsStateWithLifecycle()
+    val closed by model.closed.collectAsStateWithLifecycle()
+    val message by model.message.collectAsStateWithLifecycle()
+    LaunchedEffect(key1 = message) {
+        message?.let {
+            onMessage(it)
+            model.clearMessage()
+        }
+    }
+    LaunchedEffect(key1 = closed) {
+        if (closed) onClose()
+    }
+    if (closing) {
+        BackHandler {}
+        LoadingState(label = "등록 화면 닫는 중")
+        return
+    }
     val state by model.state.collectAsStateWithLifecycle()
     val coverFile by model.coverFile.collectAsStateWithLifecycle()
     val coverPreview by model.coverPreview.collectAsStateWithLifecycle()
     val coverLoading by model.coverLoading.collectAsStateWithLifecycle()
     val coverReadyForSave by model.coverReadyForSave.collectAsStateWithLifecycle()
     val saving by model.saving.collectAsStateWithLifecycle()
-    val closing by model.closing.collectAsStateWithLifecycle()
-    val closed by model.closed.collectAsStateWithLifecycle()
-    val message by model.message.collectAsStateWithLifecycle()
     val workChoice by model.workChoice.collectAsStateWithLifecycle()
     val workInfoCandidates by model.workInfoCandidates.collectAsStateWithLifecycle()
     val linkInfoAction by model.linkInfoAction.collectAsStateWithLifecycle()
     val metadataRequest by model.metadataWebViewRequest.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val hasManualInput = sharedText == null && (state.hasInput || coverFile != null || coverLoading)
-    val canReplaceDraft = hasIncomingShare && !hasManualInput && !saving && !closing
+    val canReplaceDraft = hasIncomingShare && !hasManualInput && !saving
     LaunchedEffect(key1 = canReplaceDraft) {
         if (canReplaceDraft) model.closeRegistration()
     }
@@ -96,14 +112,7 @@ internal fun RegistrationContent(
             model.cancelMetadata()
         }
     }
-    LaunchedEffect(key1 = message) {
-        message?.let {
-            onMessage(it)
-            model.clearMessage()
-        }
-    }
-    val canShowWorkInfo = !hasIncomingShare && !saving && !closing && !closed &&
-        !state.inputLocked && !state.showDiscardConfirmation && workChoice == null
+    val canShowWorkInfo = !hasIncomingShare && !saving && !state.inputLocked && !state.showDiscardConfirmation && workChoice == null
     LaunchedEffect(
         model,
         snackbar,
@@ -122,9 +131,6 @@ internal fun RegistrationContent(
         } finally {
             model.dismissLinkInfoAction(action)
         }
-    }
-    LaunchedEffect(key1 = closed) {
-        if (closed) onClose()
     }
     val picker =
         rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocument()) { uri ->
@@ -150,7 +156,7 @@ internal fun RegistrationContent(
                 coverFile = coverFile,
                 coverPreview = coverPreview,
                 onCoverPreviewDecoded = model::onCoverPreviewDecoded,
-                coverLoading = coverLoading || closing,
+                coverLoading = coverLoading,
                 coverReadyForSave = coverReadyForSave,
                 saving = saving,
                 onCloseSharedDraft = if (sharedText != null) model::closeRegistration else null,
@@ -167,7 +173,7 @@ internal fun RegistrationContent(
             )
         }
     }
-    if (hasIncomingShare && hasManualInput && !saving && !closing) {
+    if (hasIncomingShare && hasManualInput && !saving) {
         IncomingShareDialog(
             onDiscard = model::closeRegistration,
             onKeep = onKeepCurrentDraft,

@@ -45,6 +45,7 @@ import io.github.sekari.data.metadata.MetadataLookupResult
 import io.github.sekari.data.model.NewWorkItem
 import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
+import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.InMemoryLibrary
 import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.data.repository.WorkMetadataRepository
@@ -78,6 +79,7 @@ import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.seconds
 
 @RunWith(AndroidJUnit4::class)
 class RegistrationMetadataIntegrationTest {
@@ -104,6 +106,32 @@ class RegistrationMetadataIntegrationTest {
                     ?.join()
             }
         }
+
+    @Test
+    fun restoringACancelledShareHidesItsFormAndClosesAfterCleanup() {
+        val fileName = "${UUID.randomUUID()}.jpg"
+        val deletion = CompletableDeferred<Unit>()
+        val files = TestCoverRepository(CoverStorage(instrumentation.targetContext))
+        val recovering = object : CoverRepository by files {
+            override suspend fun delete(fileName: String) {
+                deletion.await()
+                files.delete(fileName)
+            }
+        }
+        val saved = SavedStateHandle(mapOf("sharedDraftStarted" to true, "closingCoverFiles" to arrayListOf(fileName)))
+        try {
+            val session = showRegistration(sharedText = ORIGINAL_URL, saved = saved, covers = recovering)
+            compose.onNodeWithContentDescription("등록 화면 닫는 중").assertIsDisplayed()
+            compose.onNodeWithText("공유한 작품").assertDoesNotExist()
+            compose.onNodeWithTag("link-1").assertDoesNotExist()
+            assertFalse(session.closeRequested.isCompleted)
+            deletion.complete(Unit)
+            compose.waitUntil(5.seconds.inWholeMilliseconds) { session.closeRequested.isCompleted }
+            assertTrue(session.resolvedUrls.isEmpty())
+        } finally {
+            deletion.complete(Unit)
+        }
+    }
 
     @Test
     fun receivingAShareWhileEditingLetsTheUserKeepOrDiscardTheManualDraft() {
@@ -1199,6 +1227,8 @@ class RegistrationMetadataIntegrationTest {
         metadataTimeoutMillis: Long = REGISTRATION_METADATA_TIMEOUT_MILLIS,
         loadCoverPreview: suspend (String) -> File? = { null },
         library: LibraryRepository = TestRegistrationRepository(),
+        saved: SavedStateHandle = SavedStateHandle(),
+        covers: CoverRepository = TestCoverRepository(CoverStorage(instrumentation.targetContext), loadCoverPreview),
         lookupMetadata: suspend (String) -> MetadataLookupResult = ::target,
     ): Session {
         val html = instrumentation.context.assets
@@ -1207,8 +1237,8 @@ class RegistrationMetadataIntegrationTest {
         lateinit var created: Session
         instrumentation.runOnMainSync {
             val model = RegistrationViewModel(
-                covers = TestCoverRepository(CoverStorage(instrumentation.targetContext), loadCoverPreview),
-                saved = SavedStateHandle(),
+                covers = covers,
+                saved = saved,
                 lookupMetadata = LookupRegistrationMetadataUseCase(
                     repository = WorkMetadataRepository { url ->
                         created.resolvedUrls += url

@@ -49,6 +49,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 
+// An empty list still means this entry must close when Android restores it.
+private const val CLOSING_COVER_FILES = "closingCoverFiles"
+
 internal data class RegistrationWorkChoice(
     val works: List<WorkDetailRecord>,
     val canAddToExistingWork: Boolean,
@@ -79,7 +82,9 @@ internal class RegistrationViewModel @Inject constructor(
     private var coverDownload: Job? = null
     private var pendingCoverItem: RegistrationItem? = null
     private val linkCoverFiles = mutableMapOf<String, File>()
-    private val savedCoverCopies = mutableSetOf<String>()
+    private val temporaryCoverNames = saved.get<ArrayList<String>>(CLOSING_COVER_FILES).orEmpty().toMutableSet().apply {
+        saved.get<String>("selectedCover")?.let(::add)
+    }
     private var workInfoJob: Job? = null
     private var workInfoRequestId = 0L
     private var coverRequest = 0
@@ -119,7 +124,7 @@ internal class RegistrationViewModel @Inject constructor(
     val workInfoCandidates: StateFlow<RegistrationWorkInfoCandidates?> = _workInfoCandidates.asStateFlow()
     private val _linkInfoAction = MutableStateFlow<RegistrationLinkInfoAction?>(null)
     val linkInfoAction: StateFlow<RegistrationLinkInfoAction?> = _linkInfoAction.asStateFlow()
-    private val _closing = MutableStateFlow(false)
+    private val _closing = MutableStateFlow(saved.contains(CLOSING_COVER_FILES))
     val closing: StateFlow<Boolean> = _closing.asStateFlow()
     private val _closed = MutableStateFlow(false)
     val closed: StateFlow<Boolean> = _closed.asStateFlow()
@@ -128,6 +133,7 @@ internal class RegistrationViewModel @Inject constructor(
     val message: StateFlow<String?> = _message.asStateFlow()
 
     init {
+        if (_closing.value) finishRegistration()
         // Entry removal clears this scope; configuration changes retain the ViewModel.
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -179,7 +185,7 @@ internal class RegistrationViewModel @Inject constructor(
         coverImport =
             viewModelScope.launch {
                 try {
-                    val imported = covers.importCover(uri)
+                    val imported = covers.importCover(uri).also(::trackTemporaryCover)
                     if (request != coverRequest) {
                         discardCover(imported)
                         return@launch
@@ -635,7 +641,7 @@ internal class RegistrationViewModel @Inject constructor(
         try {
             if (savedCoverName != null) {
                 uncommittedCover = try {
-                    covers.copySavedCover(savedCoverName)
+                    covers.copySavedCover(savedCoverName)?.also(::trackTemporaryCover)
                 } catch (error: Exception) {
                     if (error is CancellationException) throw error
                     Log.w("Sekari", "Saved cover copy failed", error)
@@ -652,7 +658,6 @@ internal class RegistrationViewModel @Inject constructor(
             if (name != null) {
                 val file = covers.fileFor(name)
                 if (file != null) {
-                    savedCoverCopies += name
                     pendingCoverItem = updated.items.first { it.id == candidates.itemId }
                     _coverPreview.value = RegistrationCoverPreview.Ready(null, file)
                     uncommittedCover = null
@@ -713,7 +718,7 @@ internal class RegistrationViewModel @Inject constructor(
                 return@launch
             }
             val file = try {
-                covers.loadPreview(url)
+                covers.loadPreview(url)?.also { trackTemporaryCover(it.name) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -794,14 +799,15 @@ internal class RegistrationViewModel @Inject constructor(
     }
 
     private fun finishRegistration(): Job {
-        cancelMetadata()
         _closing.value = true
-        // Discard synchronously so process death during cover cleanup cannot restore this draft.
+        saved[CLOSING_COVER_FILES] = ArrayList(temporaryCoverNames)
         saved.remove<ArrayList<String>>("registrationDraft")
+        cancelMetadata()
         coverRequest++
         return viewModelScope.launch {
             clearCover()
             currentCoroutineContext().ensureActive()
+            saved[CLOSING_COVER_FILES] = ArrayList(temporaryCoverNames)
             _closed.value = true
         }
     }
@@ -816,16 +822,19 @@ internal class RegistrationViewModel @Inject constructor(
         }
     }
 
-    private fun clearCoverFiles(): Set<String> {
-        val names = linkCoverFiles.values.mapTo(mutableSetOf()) { it.name }
-        names += savedCoverCopies
-        savedCoverCopies.clear()
-        coverFileName.value?.let(names::add)
+    private fun clearCoverFiles(): List<String> {
         linkCoverFiles.clear()
         coverFileName.value = null
         _coverPreview.value = RegistrationCoverPreview.None
         saved.remove<String>("selectedCover")
-        return names
+        return temporaryCoverNames.toList()
+    }
+
+    private fun trackTemporaryCover(name: String) {
+        if (temporaryCoverNames.add(name) && saved.contains(CLOSING_COVER_FILES)) {
+            // An import or download can return a file after cancellation has started.
+            saved[CLOSING_COVER_FILES] = ArrayList(temporaryCoverNames)
+        }
     }
 
     private suspend fun discardCover(fileName: String?) {
@@ -833,7 +842,7 @@ internal class RegistrationViewModel @Inject constructor(
         withContext(NonCancellable) {
             try {
                 covers.delete(fileName)
-                savedCoverCopies.remove(fileName)
+                temporaryCoverNames.remove(fileName)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 Log.w("Sekari", "Temporary cover cleanup failed", error)

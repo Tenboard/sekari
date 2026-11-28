@@ -12,6 +12,7 @@ import io.github.sekari.data.Work
 import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.data.metadata.MetadataUrlPolicy
 import io.github.sekari.data.metadata.WorkMetadataResult
+import io.github.sekari.data.model.FirstHoldingRangeSaved
 import io.github.sekari.data.model.NewWorkItem
 import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.ParsedShare
@@ -137,6 +138,38 @@ internal class LibraryRepositoryImpl @Inject constructor(
             dao.insertHoldingRange(holding)
         }
 
+    override suspend fun addFirstHoldingRange(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        range: LongRange,
+        unit: EditionUnit?,
+    ): FirstHoldingRangeSaved =
+        database.withTransaction {
+            val link = requireNotNull(dao.findWorkLink(workId, editionId, linkId)) {
+                "플랫폼 항목이 바뀌었어요. 다시 선택해 주세요."
+            }
+            require(!dao.hasHoldingRanges(linkId)) { "이미 보유 범위가 추가됐어요. 수정할 범위를 다시 선택해 주세요." }
+            val holding = HoldingRange(platformLinkId = linkId, startNumber = range.first, endNumber = range.last)
+            val sourceUnit = checkNotNull(dao.findEdition(editionId)).unit
+            val destinationId = if (sourceUnit == null) {
+                val destinationUnit = requireNotNull(unit) { "권 또는 화를 선택해 주세요." }
+                dao.findEditionId(workId, destinationUnit) ?: dao.insertEdition(Edition(workId = workId, unit = destinationUnit))
+            } else {
+                require(unit == null) { "보유 단위가 바뀌었어요. 플랫폼 항목을 다시 선택해 주세요." }
+                editionId
+            }
+
+            requireNoOverlap(dao.findHoldingRanges(destinationId, link.platform), listOf(range))
+            if (destinationId != editionId) {
+                require(link.url == null || dao.findLink(destinationId, link.url) == null) { "선택한 단위에 같은 링크가 이미 등록돼 있어요." }
+                dao.updateLink(link.copy(editionId = destinationId))
+                dao.deleteEmptyUnspecifiedEdition(editionId)
+            }
+            val rangeId = dao.insertHoldingRange(holding)
+            FirstHoldingRangeSaved(destinationId, rangeId)
+        }
+
     override suspend fun updateHoldingRange(
         workId: Long,
         editionId: Long,
@@ -226,7 +259,7 @@ internal class LibraryRepositoryImpl @Inject constructor(
         existing: List<HoldingRange>,
         ranges: List<LongRange>,
     ) {
-        require(existing.none { saved -> ranges.any { it.first <= saved.endNumber && saved.startNumber <= it.last } }) {
+        require(existing.none { saved -> ranges.any(saved::overlaps) }) {
             "같은 플랫폼의 기존 보유 범위와 겹쳐요."
         }
     }

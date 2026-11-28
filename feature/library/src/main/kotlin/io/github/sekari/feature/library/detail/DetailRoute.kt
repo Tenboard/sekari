@@ -41,6 +41,7 @@ fun DetailRoute(
         hasIncomingShare = hasIncomingShare,
         onKeepCurrentDraft = onKeepCurrentDraft,
         onAddRange = model::addHoldingRange,
+        onAddFirstRange = model::addFirstHoldingRange,
         onUpdateHoldingRange = model::updateHoldingRange,
         recentRangeId = recentRangeId,
         onAddPlatform = model::addPlatform,

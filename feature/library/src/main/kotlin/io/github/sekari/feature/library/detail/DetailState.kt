@@ -27,6 +27,7 @@ internal sealed interface DetailSaveState {
 
     data class Saved(
         val edit: DetailEdit,
+        val selectedEditionId: Long? = null,
     ) : DetailSaveState
 
     data class Failed(

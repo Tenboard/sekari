@@ -109,6 +109,8 @@ data class HoldingRange(
     init {
         require(startNumber in 1..endNumber) { "1 이상의 시작 번호와 그 이상의 끝 번호를 입력해 주세요." }
     }
+
+    internal fun overlaps(numbers: LongRange): Boolean = numbers.first <= endNumber && startNumber <= numbers.last
 }
 
 data class LibraryEntry(
@@ -195,6 +197,14 @@ interface LibraryDao {
         unit: EditionUnit?,
     ): Long?
 
+    @Query(
+        """
+        DELETE FROM editions WHERE id = :editionId AND unit = '$UNSPECIFIED_UNIT'
+          AND NOT EXISTS (SELECT 1 FROM platform_links WHERE editionId = :editionId)
+        """,
+    )
+    suspend fun deleteEmptyUnspecifiedEdition(editionId: Long)
+
     @Query("SELECT * FROM platform_links WHERE editionId = :editionId AND url = :url ORDER BY id LIMIT 1")
     suspend fun findLink(
         editionId: Long,
@@ -248,6 +258,9 @@ interface LibraryDao {
         editionId: Long,
         platform: String,
     ): List<HoldingRange>
+
+    @Query("SELECT EXISTS (SELECT 1 FROM holding_ranges WHERE platformLinkId = :linkId)")
+    suspend fun hasHoldingRanges(linkId: Long): Boolean
 
     @Insert
     suspend fun insertWork(work: Work): Long

@@ -30,6 +30,11 @@ data class WorkInfoEdit(
     val originalCoverFileName: String? = null,
 )
 
+data class FirstHoldingRangeSaved(
+    val editionId: Long,
+    val rangeId: Long,
+)
+
 data class WorkFieldEdit<T>(
     val original: T,
     val updated: T,

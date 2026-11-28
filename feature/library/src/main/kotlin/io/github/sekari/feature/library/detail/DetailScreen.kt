@@ -120,6 +120,7 @@ internal fun DetailScreen(
     onUpdateWorkInfo: (edit: WorkInfoEdit, replacementCover: Uri?) -> Unit,
     onOpenLink: suspend (platform: String, url: String) -> Boolean,
     recentRangeId: Long? = null,
+    onAddFirstRange: (editionId: Long, linkId: Long, range: LongRange, unit: LibraryHoldingUnit?) -> Unit = { _, _, _, _ -> },
     onUpdateHoldingRange: (
         editionId: Long,
         linkId: Long,
@@ -161,6 +162,7 @@ internal fun DetailScreen(
         if (saveState is DetailSaveState.Saved) {
             if (activeEdit == saveState.edit) {
                 activeEdit = null
+                saveState.selectedEditionId?.let { selectedEditionId = it }
                 if (saveState.edit == DetailEdit.WORK_INFO) {
                     scope.launch { snackbar.showSnackbar(message = "작품 정보를 수정했어요.") }
                 }
@@ -198,7 +200,9 @@ internal fun DetailScreen(
                     },
                     addDescription = if (edition?.unit == null) "보유 범위 추가" else "$unitLabel 추가",
                     canAddRange = canAddRange,
-                    canEditRange = edition?.unit != null && edition.ownedCount > 0,
+                    canEditRange = edition?.holdingsByPlatform?.values?.any { holdings ->
+                        holdings.any(edition::canEditRange)
+                    } == true,
                     canEditLink = hasPlatformItems,
                     hasWork = detail != null,
                     grouping = grouping,
@@ -325,6 +329,7 @@ internal fun DetailScreen(
                 onDismiss = dismissEditor,
                 onClearSaveError = clearError,
                 onSave = { linkId, originals, range -> onUpdateHoldingRange(edition.id, linkId, originals, range) },
+                onSaveFirstRange = { linkId, range, unit -> onAddFirstRange(edition.id, linkId, range, unit) },
             )
         }
 

@@ -4,6 +4,7 @@ import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.LibraryEntry
 import io.github.sekari.data.Work
 import io.github.sekari.data.WorkDetailRecord
+import io.github.sekari.data.model.FirstHoldingRangeSaved
 import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.SaveRequest
@@ -50,6 +51,14 @@ interface LibraryRepository {
         linkId: Long,
         range: LongRange,
     ): Long
+
+    suspend fun addFirstHoldingRange(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        range: LongRange,
+        unit: EditionUnit?,
+    ): FirstHoldingRangeSaved
 
     suspend fun updateHoldingRange(
         workId: Long,

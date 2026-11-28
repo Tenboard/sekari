@@ -2,12 +2,14 @@ package io.github.sekari.feature.library.detail
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -24,9 +26,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.sekari.domain.model.EditableHoldingRange
 import io.github.sekari.domain.model.LibraryHoldingRange
+import io.github.sekari.domain.model.LibraryHoldingUnit
+import io.github.sekari.domain.model.LibraryPlatformHolding
 import io.github.sekari.domain.model.LibraryUnitHoldings
 import io.github.sekari.domain.model.editableRanges
-import io.github.sekari.feature.library.platformLabel
+import io.github.sekari.feature.library.platformLinkLabel
 
 @Composable
 internal fun EditHoldingRangeDialog(
@@ -38,10 +42,12 @@ internal fun EditHoldingRangeDialog(
     onDismiss: () -> Unit,
     onClearSaveError: () -> Unit,
     onSave: (linkId: Long, originals: List<LibraryHoldingRange>, range: LongRange) -> Unit,
+    onSaveFirstRange: (linkId: Long, range: LongRange, unit: LibraryHoldingUnit?) -> Unit,
 ) {
     val choices = remember(edition, recentRangeId) { edition.editChoices(recentRangeId) }
     val initial = choices.firstOrNull { it.isRecent } ?: choices.singleOrNull()
     var snapshot by rememberSaveable(edition.id) { mutableStateOf(initial?.snapshot) }
+    var selectedUnit by rememberSaveable(edition.id) { mutableStateOf<LibraryHoldingUnit?>(null) }
     val rangeInput = rememberDetailRangeInput(
         key = edition.id,
         initial = initial?.range?.numbers,
@@ -49,13 +55,29 @@ internal fun EditHoldingRangeDialog(
     val selected = choices.firstOrNull { it.snapshot.contentEquals(snapshot) }
     val selectionChanged = snapshot != null && selected == null
     val range = rangeInput.numbers
+    val requiresUnit = edition.unit == null
+    val unit = selectedUnit
+    val submit: (() -> Unit)? = if (!saving && selected != null && range != null && range != selected.range?.numbers &&
+        (!requiresUnit || unit != null)
+    ) {
+        {
+            val original = selected.range
+            if (original == null) {
+                onSaveFirstRange(selected.linkId, range, unit)
+            } else {
+                onSave(selected.linkId, original.originals, range)
+            }
+        }
+    } else {
+        null
+    }
 
     DetailAddDialog(
         title = "보유 범위 수정",
         saving = saving,
-        canSave = selected != null && range != null && range != selected.range.numbers,
+        canSave = submit != null,
         error = if (selectionChanged && !saving) "보유 범위가 변경됐어요. 수정할 범위를 다시 선택해 주세요." else rangeInput.error ?: saveError,
-        onSubmit = { if (selected != null && range != null) onSave(selected.linkId, selected.range.originals, range) },
+        onSubmit = { submit?.invoke() },
         onDismiss = onDismiss,
         confirmLabel = "저장",
     ) { enabled ->
@@ -66,7 +88,7 @@ internal fun EditHoldingRangeDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .testTag("editRange-${choice.range.originals.first().rangeId}")
+                        .testTag(choice.testTag)
                         .selectable(
                             selected = checked,
                             enabled = enabled,
@@ -74,13 +96,20 @@ internal fun EditHoldingRangeDialog(
                             onClick = {
                                 if (!checked) {
                                     snapshot = choice.snapshot
+                                    selectedUnit = null
                                     rangeInput.start.reset(
-                                        choice.range.numbers.first
-                                            .toString(),
+                                        choice.range
+                                            ?.numbers
+                                            ?.first
+                                            ?.toString()
+                                            .orEmpty(),
                                     )
                                     rangeInput.end.reset(
-                                        choice.range.numbers.last
-                                            .toString(),
+                                        choice.range
+                                            ?.numbers
+                                            ?.last
+                                            ?.toString()
+                                            .orEmpty(),
                                     )
                                     onClearSaveError()
                                 }
@@ -95,9 +124,16 @@ internal fun EditHoldingRangeDialog(
                         onClick = null,
                     )
                     Column {
-                        val numbers = choice.range.numbers
-                        val label = if (numbers.first == numbers.last) "${numbers.first}" else "${numbers.first}~${numbers.last}"
-                        Text(text = "${choice.platform} · $label$unitLabel")
+                        val label = choice.range?.numbers?.let { numbers ->
+                            if (numbers.first ==
+                                numbers.last
+                            ) {
+                                "${numbers.first}$unitLabel"
+                            } else {
+                                "${numbers.first}~${numbers.last}$unitLabel"
+                            }
+                        } ?: "범위 미입력"
+                        Text(text = "${platformLinkLabel(choice.platform, choice.linkId)} · $label")
                         choice.linkLabel?.let {
                             Text(
                                 text = it,
@@ -115,6 +151,23 @@ internal fun EditHoldingRangeDialog(
             }
         }
         if (snapshot != null) {
+            if (requiresUnit) {
+                Text(text = "보유 단위를 선택해 주세요.")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (unit in LibraryHoldingUnit.entries) {
+                        FilterChip(
+                            selected = selectedUnit == unit,
+                            onClick = {
+                                selectedUnit = unit
+                                onClearSaveError()
+                            },
+                            label = { Text(text = if (unit == LibraryHoldingUnit.VOLUME) "단행본(권)" else "연재(화)") },
+                            enabled = enabled && !selectionChanged,
+                            modifier = Modifier.testTag("editRangeUnit-${unit.name}"),
+                        )
+                    }
+                }
+            }
             DetailRangeFields(
                 range = rangeInput,
                 onClearSaveError = onClearSaveError,
@@ -129,13 +182,15 @@ private class EditRangeChoice(
     val linkId: Long,
     val platform: String,
     val linkLabel: String?,
-    val range: EditableHoldingRange,
+    val range: EditableHoldingRange?,
     val isRecent: Boolean,
 ) {
+    val testTag = range?.originals?.first()?.let { "editRange-${it.rangeId}" } ?: "editRange-empty-$linkId"
+
     // A Room emission can change a grouped choice while the editor is open.
     val snapshot = buildList {
         add(linkId)
-        for (original in range.originals) {
+        for (original in range?.originals.orEmpty()) {
             add(original.rangeId)
             add(original.numbers.first)
             add(original.numbers.last)
@@ -143,20 +198,23 @@ private class EditRangeChoice(
     }.toLongArray()
 }
 
+internal fun LibraryUnitHoldings.canEditRange(holding: LibraryPlatformHolding): Boolean = unit != null || holding.ranges.isEmpty()
+
 private fun LibraryUnitHoldings.editChoices(recentRangeId: Long?): List<EditRangeChoice> =
     buildList {
         for ((platform, holdings) in holdingsByPlatform) {
-            val name = platformLabel(platform)
-            for ((index, holding) in holdings.withIndex()) {
+            for (holding in holdings) {
+                if (!canEditRange(holding)) continue
                 val multipleLinks = holdings.size > 1
-                for (range in holding.editableRanges(recentRangeId)) {
+                val ranges = if (holding.ranges.isEmpty()) listOf(null) else holding.editableRanges(recentRangeId)
+                for (range in ranges) {
                     add(
                         EditRangeChoice(
                             linkId = holding.linkId,
-                            platform = if (multipleLinks) "$name · 항목 ${index + 1}" else name,
+                            platform = platform,
                             linkLabel = if (multipleLinks) holding.finalUrl ?: holding.originalUrl ?: "링크 없음" else null,
                             range = range,
-                            isRecent = recentRangeId != null && range.originals.singleOrNull()?.rangeId == recentRangeId,
+                            isRecent = recentRangeId != null && range?.originals?.singleOrNull()?.rangeId == recentRangeId,
                         ),
                     )
                 }

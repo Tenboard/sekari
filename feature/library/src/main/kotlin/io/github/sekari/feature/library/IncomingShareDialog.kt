@@ -9,15 +9,18 @@ import androidx.compose.runtime.Composable
 internal fun IncomingShareDialog(
     onDiscard: () -> Unit,
     onKeep: () -> Unit,
+    title: String = "작성 중인 내용을 버리고 공유한 작품을 열까요?",
+    keepLabel: String = "계속 작성",
+    discardLabel: String = "버리고 열기",
 ) {
     AlertDialog(
         onDismissRequest = onKeep,
-        title = { Text(text = "작성 중인 내용을 버리고 공유한 작품을 열까요?") },
+        title = { Text(text = title) },
         confirmButton = {
-            TextButton(onClick = onDiscard) { Text(text = "버리고 열기") }
+            TextButton(onClick = onDiscard) { Text(text = discardLabel) }
         },
         dismissButton = {
-            TextButton(onClick = onKeep) { Text(text = "계속 작성") }
+            TextButton(onClick = onKeep) { Text(text = keepLabel) }
         },
     )
 }

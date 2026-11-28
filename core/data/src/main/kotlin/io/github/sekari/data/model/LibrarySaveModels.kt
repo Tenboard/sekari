@@ -3,6 +3,8 @@ package io.github.sekari.data.model
 import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.metadata.WorkMetadataResult
 
+const val MAX_WORK_TITLE_LENGTH = 500
+
 data class NewWorkRequest(
     val title: String,
     val kind: String,

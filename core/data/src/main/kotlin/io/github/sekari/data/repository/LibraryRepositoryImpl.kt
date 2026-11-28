@@ -13,6 +13,7 @@ import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.data.metadata.MetadataUrlPolicy
 import io.github.sekari.data.metadata.WorkMetadataResult
 import io.github.sekari.data.model.FirstHoldingRangeSaved
+import io.github.sekari.data.model.MAX_WORK_TITLE_LENGTH
 import io.github.sekari.data.model.NewWorkItem
 import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.ParsedShare
@@ -376,7 +377,7 @@ private fun validateWork(
     kind: String,
     authorDisplay: String? = null,
 ) {
-    require(title.isNotBlank() && title.length <= 500) { "제목은 1~500자로 입력해 주세요." }
+    require(title.isNotBlank() && title.length <= MAX_WORK_TITLE_LENGTH) { "제목은 1~${MAX_WORK_TITLE_LENGTH}자로 입력해 주세요." }
     require(kind in setOf("COMIC", "LIGHT_NOVEL", "UNKNOWN")) { "작품 종류를 확인해 주세요." }
     require(authorDisplay == null || authorDisplay.length <= MAX_SHARE_LENGTH) { "작가 표시가 너무 깁니다." }
 }

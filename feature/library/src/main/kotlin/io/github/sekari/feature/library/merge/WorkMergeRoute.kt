@@ -22,6 +22,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -33,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -46,18 +48,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sekari.data.Work
 import io.github.sekari.data.repository.MergeChoice
 import io.github.sekari.feature.library.IncomingShareDialog
+import io.github.sekari.feature.library.ShareRejectionQueue
 import io.github.sekari.feature.library.limitedLibrarySearch
 import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
-import kotlinx.coroutines.channels.ReceiveChannel
-import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable
 fun WorkMergeRoute(
     workId: Long,
     operationId: String,
-    shareRejections: ReceiveChannel<String>,
+    shareRejections: ShareRejectionQueue,
     incomingShareId: String?,
     onKeepComparison: () -> Unit,
     onOpenShare: () -> Unit,
@@ -71,25 +72,13 @@ fun WorkMergeRoute(
     val state by model.uiState.collectAsStateWithLifecycle()
     val page = state.page
     val candidates = if (page is MergePage.Choose) model.candidates.collectAsStateWithLifecycle().value else null
-    val snackbar = remember { SnackbarHostState() }
-    if (active) {
-        LaunchedEffect(
-            key1 = shareRejections,
-            key2 = page::class,
-        ) {
-            // Queue each notice on this page so leaving also cancels notices waiting to be shown.
-            for (reason in shareRejections) {
-                launch { snackbar.showSnackbar(message = reason) }
-            }
-        }
-        if (incomingShareId != null) {
-            MergeIncomingShare(
-                shareId = incomingShareId,
-                state = state,
-                onKeep = { model.ifIdle(page, onKeepComparison) },
-                onOpen = { model.ifIdle(page, onOpenShare) },
-            )
-        }
+    if (active && incomingShareId != null) {
+        MergeIncomingShare(
+            shareId = incomingShareId,
+            state = state,
+            onKeep = { model.ifIdle(page, onKeepComparison) },
+            onOpen = { model.ifIdle(page, onOpenShare) },
+        )
     }
     val back = { model.back(onClose, onOpenWork) }
     BackHandler(
@@ -99,7 +88,12 @@ fun WorkMergeRoute(
     WorkMergeScreen(
         workId = workId,
         state = state,
-        snackbar = snackbar,
+        snackbarHost = {
+            if (active && (page != MergePage.Opening || state.error != null)) {
+                val pageKey = (page as? MergePage.Compare)?.pair?.secondId ?: page.javaClass.name
+                key(pageKey) { MergeShareRejectionHost(incoming = shareRejections) }
+            }
+        },
         candidates = candidates,
         onRetryCandidates = model::retryCandidates,
         savedCoverFile = model::savedCoverFile,
@@ -110,6 +104,23 @@ fun WorkMergeRoute(
         onChoice = model::chooseInfo,
         onOpenWork = { id -> model.ifIdle { onOpenWork(id) } },
     )
+}
+
+@Composable
+private fun MergeShareRejectionHost(incoming: ShareRejectionQueue) {
+    val snackbar = remember { SnackbarHostState() }
+    val waiting = rememberSaveable(saver = listSaver(save = { it.pendingReasons() }, restore = ::ShareRejectionQueue)) {
+        ShareRejectionQueue()
+    }
+    LaunchedEffect(key1 = incoming) { incoming.deliverTo(waiting::add) }
+    LaunchedEffect(key1 = snackbar) {
+        while (true) snackbar.showSnackbar(message = waiting.awaitFirst())
+    }
+    SnackbarHost(hostState = snackbar) { notice ->
+        // Keep the reason restorable until its snackbar enters the composition.
+        LaunchedEffect(key1 = notice) { waiting.consumeFirst() }
+        Snackbar(snackbarData = notice)
+    }
 }
 
 @Composable
@@ -148,7 +159,7 @@ internal fun MergeIncomingShare(
 private fun WorkMergeScreen(
     workId: Long,
     state: MergeUiState,
-    snackbar: SnackbarHostState,
+    snackbarHost: @Composable () -> Unit,
     candidates: Result<List<Work>>?,
     onRetryCandidates: () -> Unit,
     savedCoverFile: (String) -> File?,
@@ -164,7 +175,7 @@ private fun WorkMergeScreen(
     var search by rememberSaveable { mutableStateOf("") }
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
-        snackbarHost = { SnackbarHost(hostState = snackbar) },
+        snackbarHost = snackbarHost,
         topBar = {
             TopAppBar(
                 title = { Text(text = page.title()) },

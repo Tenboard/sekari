@@ -22,6 +22,7 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import io.github.sekari.feature.library.LibraryRoute
+import io.github.sekari.feature.library.ShareRejectionQueue
 import io.github.sekari.feature.library.detail.DetailRoute
 import io.github.sekari.feature.library.merge.WorkMergeRoute
 import io.github.sekari.feature.library.registration.RegistrationRoute
@@ -30,7 +31,6 @@ import io.github.sekari.feature.settings.navigation.settingsEntries
 import io.github.sekari.ui.LibraryShell
 import io.github.sekari.ui.screen.HistoryScreen
 import io.github.sekari.ui.screen.MoreScreen
-import kotlinx.coroutines.channels.ReceiveChannel
 
 private val detailTransitions = metadata {
     put(NavDisplay.TransitionKey) {
@@ -47,7 +47,7 @@ internal fun SekariNavHost(
     snackbar: SnackbarHostState,
     onMessage: (String) -> Unit,
     pendingShare: PendingShare?,
-    shareRejections: ReceiveChannel<String>,
+    shareRejections: ShareRejectionQueue,
     onShareHandled: (SekariDestination.Registration) -> Unit,
 ) {
     val activityOwner = checkNotNull(LocalViewModelStoreOwner.current)
@@ -58,7 +58,7 @@ internal fun SekariNavHost(
     val latestShare by rememberUpdatedState(newValue = pendingShare)
     if (top !is SekariDestination.WorkMerge) {
         LaunchedEffect(key1 = shareRejections) {
-            for (reason in shareRejections) onMessage(reason)
+            shareRejections.deliverTo(onMessage)
         }
     }
 

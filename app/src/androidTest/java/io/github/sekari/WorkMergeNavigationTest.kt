@@ -107,6 +107,7 @@ class WorkMergeNavigationTest {
                 share(scenario, "first")
                 awaitText(prompt)
                 share(scenario, "second")
+                shareText(scenario, " ")
                 share(scenario, "third")
                 restoreLauncherIntent()
                 scenario.recreate()
@@ -129,7 +130,7 @@ class WorkMergeNavigationTest {
     }
 
     @Test
-    fun rejectedSharesShowOnceOnTheComparisonAndKeepItsSelection() {
+    fun queuedShareRejectionsShowOnceAcrossComparisonRecreationAndKeepItsSelection() {
         val emptyReason = "공유한 내용이 비어 있어요. 링크나 공유 문구를 확인해 주세요."
         val lengthReason = "링크 또는 공유 내용은 ${MAX_SHARE_LENGTH}자 이내로 입력해 주세요."
         launch().use { scenario ->
@@ -147,25 +148,34 @@ class WorkMergeNavigationTest {
                 sourceChoice.assertIsSelected()
                 compose.onNode(isDialog()).assertDoesNotExist()
 
+                shareOverLimit(scenario)
+                compose.onNodeWithText(emptyReason).assertIsDisplayed()
+                compose.onNodeWithText(lengthReason).assertDoesNotExist()
                 restoreLauncherIntent()
                 scenario.recreate()
                 awaitText("남길 작품 정보")
-                mergeText("남길 작품 정보").assertIsDisplayed()
                 compose.onNodeWithText(emptyReason).assertDoesNotExist()
-                sourceChoice.assertIsSelected()
-
-                shareText(scenario, "가".repeat(MAX_SHARE_LENGTH + 1))
                 awaitText(lengthReason)
                 compose.onNodeWithText(lengthReason).assertIsDisplayed()
                 sourceChoice.assertIsSelected()
                 compose.onNode(isDialog()).assertDoesNotExist()
 
+                scenario.recreate()
+                awaitText("남길 작품 정보")
+                compose.onNodeWithText(emptyReason).assertDoesNotExist()
+                compose.onNodeWithText(lengthReason).assertDoesNotExist()
+                sourceChoice.assertIsSelected()
+
+                shareText(scenario, " ")
+                awaitText(emptyReason)
+                shareOverLimit(scenario)
                 val back = compose.onNodeWithContentDescription("뒤로 가기")
                 back.performClick()
                 compose.waitUntil(5.seconds.inWholeMilliseconds) {
                     compose.onAllNodesWithText("남길 작품 정보").fetchSemanticsNodes().isEmpty()
                 }
                 compose.onNodeWithTag("workMergeList").performScrollToNode(hasTestTag("workMergeSearch"))
+                compose.onNodeWithText(emptyReason).assertDoesNotExist()
                 compose.onNodeWithText(lengthReason).assertDoesNotExist()
                 back.performClick()
                 compose.onNodeWithTag("detailContent").assertIsDisplayed()
@@ -217,6 +227,14 @@ class WorkMergeNavigationTest {
         scenario: ActivityScenario<MainActivity>,
         name: String,
     ) = shareText(scenario, "https://example.org/$name")
+
+    private fun shareOverLimit(scenario: ActivityScenario<MainActivity>) {
+        shareText(scenario, "가".repeat(MAX_SHARE_LENGTH + 1))
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        scenario.onActivity {
+            assertEquals(MAX_SHARE_LENGTH + 1, it.intent.getStringExtra(Intent.EXTRA_TEXT)?.length)
+        }
+    }
 
     private fun shareText(
         scenario: ActivityScenario<MainActivity>,
@@ -328,7 +346,7 @@ class WorkMergeNavigationTest {
 
     private fun awaitText(text: String) {
         compose.waitUntil(5.seconds.inWholeMilliseconds) {
-            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText(text).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
     }
 

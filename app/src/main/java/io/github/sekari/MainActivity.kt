@@ -13,28 +13,27 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.sekari.data.validation.MAX_SHARE_LENGTH
+import io.github.sekari.feature.library.ShareRejectionQueue
 import io.github.sekari.ui.AppViewModel
 import io.github.sekari.ui.LibraryApp
 import io.github.sekari.ui.navigation.PendingShare
 import io.github.sekari.ui.navigation.SekariDestination
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val appModel: AppViewModel by viewModels()
     private var pendingShare by mutableStateOf<PendingShare?>(null)
     private val queuedShares = ArrayDeque<String>()
-    private val shareRejections = Channel<String>(Channel.BUFFERED)
+    private val shareRejections = ShareRejectionQueue()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
             receiveShare(intent)
         } else {
+            savedInstanceState.getStringArrayList("shareRejections")?.forEach(shareRejections::add)
             val text = savedInstanceState.getString("pendingShareText")
             val id = savedInstanceState.getString("pendingShareId")
             if (text != null && id != null) {
@@ -69,6 +68,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putStringArrayList("shareRejections", shareRejections.pendingReasons())
         pendingShare?.let { share ->
             outState.putString("pendingShareId", share.destination.id)
             outState.putString("pendingShareText", share.destination.sharedText)
@@ -99,9 +99,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun rejectShare(reason: String) {
-        lifecycleScope.launch { shareRejections.send(reason) }
-    }
+    private fun rejectShare(reason: String) = shareRejections.add(reason)
 
     private fun consumeShare(share: SekariDestination.Registration) {
         if (pendingShare?.destination != share) return

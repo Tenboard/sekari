@@ -5,7 +5,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
@@ -17,11 +19,25 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.time.Duration.Companion.seconds
 
 @RunWith(AndroidJUnit4::class)
 class SharedBookIntentTest {
     @get:Rule
     val compose = createEmptyComposeRule()
+
+    @Test
+    fun blankShareOnLaunchShowsItsReasonOnTheLibrary() {
+        val reason = "공유한 내용이 비어 있어요. 링크나 공유 문구를 확인해 주세요."
+        launchShare(" \n").use {
+            compose.waitUntil(5.seconds.inWholeMilliseconds) {
+                compose.onAllNodesWithText(reason).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+            }
+            compose.onNodeWithText(reason).assertIsDisplayed()
+            compose.onNodeWithTag("tab-LIBRARY").assertIsDisplayed()
+            compose.onNodeWithTag("cancelSharedDraft").assertDoesNotExist()
+        }
+    }
 
     @Test
     fun sharedTextOpensFromAndroidAndRecreationKeepsTheEditedDraft() {

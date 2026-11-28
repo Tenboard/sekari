@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
+import io.github.sekari.feature.library.ShareRejectionQueue
 import io.github.sekari.feature.settings.navigation.SettingsDestination
 import io.github.sekari.settings.ThemeMode
 import io.github.sekari.ui.icon.AppIcon
@@ -30,7 +31,6 @@ import io.github.sekari.ui.navigation.PendingShare
 import io.github.sekari.ui.navigation.SekariDestination
 import io.github.sekari.ui.navigation.SekariNavHost
 import io.github.sekari.ui.theme.SekariTheme
-import kotlinx.coroutines.channels.ReceiveChannel
 
 internal enum class HomeTab(
     val label: String,
@@ -46,7 +46,7 @@ internal enum class HomeTab(
 internal fun LibraryApp(
     appModel: AppViewModel,
     pendingShare: PendingShare?,
-    shareRejections: ReceiveChannel<String>,
+    shareRejections: ShareRejectionQueue,
     onShareHandled: (SekariDestination.Registration) -> Unit,
     onTheme: @Composable (Boolean) -> Unit,
 ) {

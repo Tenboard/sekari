@@ -163,7 +163,6 @@ internal class LibraryRepositoryImpl @Inject constructor(
 
             requireNoOverlap(dao.findHoldingRanges(destinationId, link.platform), listOf(range))
             if (destinationId != editionId) {
-                require(link.url == null || dao.findLink(destinationId, link.url) == null) { "선택한 단위에 같은 링크가 이미 등록돼 있어요." }
                 dao.updateLink(link.copy(editionId = destinationId))
                 dao.deleteEmptyUnspecifiedEdition(editionId)
             }

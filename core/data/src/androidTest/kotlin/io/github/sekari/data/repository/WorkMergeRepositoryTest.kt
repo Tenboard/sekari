@@ -88,6 +88,51 @@ class WorkMergeRepositoryTest {
         }
 
     @Test
+    fun firstRangeOnMergedUnspecifiedLinkPreservesBothMatchingLinksAndRejectsOverlap() =
+        runBlocking {
+            val movedWorkId = dao.insertWork(Work(title = "미지정 단위 작품", kind = "COMIC"))
+            val keptWorkId = dao.insertWork(Work(title = "단행본 작품", kind = "COMIC"))
+            val unspecifiedId = dao.insertEdition(Edition(workId = movedWorkId))
+            val volumeId = dao.insertEdition(Edition(workId = keptWorkId, unit = EditionUnit.VOLUME))
+            val unspecifiedLink = PlatformLink(
+                editionId = unspecifiedId,
+                platform = "RIDI",
+                url = SHARED_URL,
+                rawInput = "첫 번째 공유 $SHARED_URL",
+            )
+            val volumeLink = unspecifiedLink.copy(editionId = volumeId, rawInput = "두 번째 공유 $SHARED_URL", urlSource = "SHARED_TEXT")
+            val unspecifiedLinkId = dao.insertLink(unspecifiedLink)
+            val volumeLinkId = dao.insertLink(volumeLink)
+            val originalRange = HoldingRange(platformLinkId = volumeLinkId, startNumber = 1, endNumber = 3)
+            val originalRangeId = dao.insertHoldingRange(originalRange)
+
+            merge.merge("first-range", merge.pair(movedWorkId, keptWorkId), MergeChoice(keptWorkId))
+            val library = LibraryRepositoryImpl(database)
+            val beforeEdit = library.observeWorkDetail(keptWorkId).first()
+            expectFailure<IllegalArgumentException> {
+                library.addFirstHoldingRange(keptWorkId, unspecifiedId, unspecifiedLinkId, 3L..5L, EditionUnit.VOLUME)
+            }
+            assertEquals(beforeEdit, library.observeWorkDetail(keptWorkId).first())
+
+            val saved = library.addFirstHoldingRange(keptWorkId, unspecifiedId, unspecifiedLinkId, 4L..5L, EditionUnit.VOLUME)
+            assertEquals(volumeId, saved.editionId)
+            assertEquals(
+                setOf(
+                    unspecifiedLink.copy(id = unspecifiedLinkId, editionId = volumeId),
+                    volumeLink.copy(id = volumeLinkId),
+                ),
+                dao.findLinks(volumeId, SHARED_URL).toSet(),
+            )
+            assertEquals(
+                setOf(
+                    originalRange.copy(id = originalRangeId),
+                    HoldingRange(saved.rangeId, unspecifiedLinkId, 4L, 5L),
+                ),
+                dao.findHoldingRanges(volumeId, "RIDI").toSet(),
+            )
+        }
+
+    @Test
     fun stalePreviewsAndWriteFailurePreserveBothWorksAndAllowRetry() =
         runBlocking {
             val original = seed()

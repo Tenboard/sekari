@@ -31,7 +31,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -69,7 +72,7 @@ class LibraryScreenTest {
             val density = Density(LocalDensity.current.density, fontScale)
             CompositionLocalProvider(LocalDensity provides density) {
                 Box(modifier = Modifier.width(320.dp)) {
-                    TestLibrary(items = fourCards)
+                    TestLibrary(shelf = LibraryShelfState.Ready(fourCards))
                 }
             }
         }
@@ -93,33 +96,49 @@ class LibraryScreenTest {
 
     @Test
     fun loadingAndFailureNeverReportAnEmptyShelfOrAnInventedCount() {
-        var loading by mutableStateOf(true)
-        var error by mutableStateOf<String?>(null)
+        var shelf by mutableStateOf<LibraryShelfState>(LibraryShelfState.Loading())
         var added = false
         compose.setContent {
-            TestLibrary(items = emptyList(), loading = loading, error = error, onAdd = { added = true })
+            TestLibrary(shelf = shelf, onAdd = { added = true })
         }
 
         compose.onAllNodesWithContentDescription("서재 불러오는 중").assertCountEquals(1)
         compose.onNodeWithText("0작품").assertDoesNotExist()
         compose.onNodeWithText("서재를 채워 보세요").assertDoesNotExist()
 
-        val failure = "서재를 불러오지 못했어요"
-        compose.runOnIdle {
-            loading = false
-            error = failure
-        }
-        compose.onNodeWithText(failure).assertIsDisplayed()
-        compose.onNodeWithText("앱을 다시 연 뒤 서재를 확인해 주세요.").assertIsDisplayed()
+        compose.runOnIdle { shelf = LibraryShelfState.Failed(null) }
+        compose.onNodeWithText("서재를 불러오지 못했어요").assertIsDisplayed()
+        compose.onNodeWithText("다시 불러오기").assertIsDisplayed().assertHasClickAction()
         compose.onNodeWithContentDescription("서재 불러오는 중").assertDoesNotExist()
         compose.onNodeWithText("0작품").assertDoesNotExist()
         compose.onNodeWithText("서재를 채워 보세요").assertDoesNotExist()
 
-        compose.runOnIdle { error = null }
+        compose.runOnIdle { shelf = LibraryShelfState.Ready(emptyList()) }
         compose.onNodeWithText("0작품").assertIsDisplayed()
         compose.onNodeWithText("서재를 채워 보세요").assertIsDisplayed()
         compose.onNodeWithText("작품 추가").performClick()
         compose.runOnIdle { assertTrue(added) }
+        compose.runOnIdle { shelf = LibraryShelfState.Loading(emptyList()) }
+        compose.onNodeWithText("0작품").assertIsDisplayed()
+        compose.onNodeWithContentDescription("서재 불러오는 중").assertDoesNotExist()
+    }
+
+    @Test
+    fun onlyPullingPastTheThresholdAtTheTopRefreshesTheShelf() {
+        val manyCards = (1L..90L).map { cards.first().copy(workId = it) }
+        var requests = 0
+        compose.setContent { TestLibrary(shelf = LibraryShelfState.Ready(manyCards), onRefresh = { requests++ }) }
+        val grid = compose.onNodeWithTag("libraryGrid")
+
+        grid.performScrollToIndex(64)
+        grid.performTouchInput { swipeDown() }
+        compose.runOnIdle { assertEquals(0, requests) }
+
+        grid.performScrollToIndex(0)
+        grid.performTouchInput { swipeDown(startY = centerY, endY = centerY + 32.dp.toPx()) }
+        compose.runOnIdle { assertEquals(0, requests) }
+        grid.performTouchInput { swipeDown() }
+        compose.runOnIdle { assertEquals(1, requests) }
     }
 
     @Test
@@ -221,7 +240,7 @@ class LibraryScreenTest {
                 val opened = mutableListOf<Long>()
                 compose.setContent {
                     TestLibrary(
-                        items = items,
+                        shelf = LibraryShelfState.Ready(items),
                         onOpenWork = { opened.add(it) },
                     )
                 }
@@ -279,22 +298,20 @@ class LibraryScreenTest {
 
     @Composable
     private fun TestLibrary(
-        items: List<LibraryCardSummary> = cards,
-        loading: Boolean = false,
-        error: String? = null,
+        shelf: LibraryShelfState = LibraryShelfState.Ready(cards),
+        onRefresh: () -> Unit = {},
         onAdd: () -> Unit = {},
         onOpenWork: (Long) -> Unit = {},
     ) {
         var query by rememberSaveable { mutableStateOf("") }
         SekariTheme(darkTheme = false) {
             LibraryScreen(
-                items = items,
+                shelf = shelf,
                 search = query,
-                loading = loading,
-                error = error,
                 padding = PaddingValues(),
                 onSearch = { query = it },
                 savedCoverFile = { null },
+                onRefresh = onRefresh,
                 onAdd = onAdd,
                 onOpenWork = onOpenWork,
             )

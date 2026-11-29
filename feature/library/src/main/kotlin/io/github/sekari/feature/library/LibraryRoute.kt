@@ -13,18 +13,15 @@ fun LibraryRoute(
     onOpenWork: (Long) -> Unit,
 ) {
     val model: LibraryViewModel = hiltViewModel()
-    val items by model.items.collectAsStateWithLifecycle()
+    val shelf by model.shelf.collectAsStateWithLifecycle()
     val search by model.search.collectAsStateWithLifecycle()
-    val loading by model.loading.collectAsStateWithLifecycle()
-    val loadError by model.loadError.collectAsStateWithLifecycle()
     LibraryScreen(
-        items = items,
+        shelf = shelf,
         search = search,
-        loading = loading,
-        error = loadError,
         padding = padding,
         savedCoverFile = model::savedCoverFile,
         onSearch = model::search,
+        onRefresh = model::refresh,
         onAdd = onAdd,
         onOpenWork = onOpenWork,
     )

@@ -30,6 +30,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,7 +55,6 @@ import io.github.sekari.domain.model.LibraryCardSummary
 import io.github.sekari.ui.component.BookCover
 import io.github.sekari.ui.component.EmptyState
 import io.github.sekari.ui.component.SearchableTopAppBar
-import io.github.sekari.ui.component.screenPadding
 import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
 import io.github.sekari.ui.theme.SekariTheme
@@ -62,13 +62,12 @@ import java.io.File
 
 @Composable
 internal fun LibraryScreen(
-    items: List<LibraryCardSummary>,
+    shelf: LibraryShelfState,
     search: String,
-    loading: Boolean,
-    error: String?,
     padding: PaddingValues,
     savedCoverFile: (String) -> File?,
     onSearch: (String) -> Unit,
+    onRefresh: () -> Unit,
     onAdd: () -> Unit,
     onOpenWork: (Long) -> Unit,
 ) {
@@ -128,53 +127,56 @@ internal fun LibraryScreen(
             }
         },
     ) { contentPadding ->
-        LibraryGrid(
-            libraryItems = items,
-            search = search,
-            loading = loading,
-            error = error,
-            padding = contentPadding,
-            savedCoverFile = savedCoverFile,
-            onSearch = onSearch,
-            onAdd = onAdd,
-            onOpenWork = onOpenWork,
-        )
+        PullToRefreshBox(
+            isRefreshing = shelf is LibraryShelfState.Loading && shelf.items != null,
+            onRefresh = onRefresh,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(contentPadding)
+                .consumeWindowInsets(contentPadding),
+            enabled = shelf !is LibraryShelfState.Loading,
+        ) {
+            LibraryGrid(
+                shelf = shelf,
+                search = search,
+                savedCoverFile = savedCoverFile,
+                onSearch = onSearch,
+                onRefresh = onRefresh,
+                onAdd = onAdd,
+                onOpenWork = onOpenWork,
+            )
+        }
     }
 }
 
 @Composable
 private fun LibraryGrid(
-    libraryItems: List<LibraryCardSummary>,
+    shelf: LibraryShelfState,
     search: String,
-    loading: Boolean,
-    error: String?,
-    padding: PaddingValues,
     savedCoverFile: (String) -> File?,
     onSearch: (String) -> Unit,
+    onRefresh: () -> Unit,
     onAdd: () -> Unit,
     onOpenWork: (Long) -> Unit,
 ) {
+    val items = shelf.items
     val visible = remember(
-        key1 = libraryItems,
+        key1 = items,
         key2 = search,
-    ) { libraryItems.filter { it.title.contains(search, ignoreCase = true) } }
+    ) { items.orEmpty().filter { it.title.contains(search, ignoreCase = true) } }
     val titleLines = if (LocalDensity.current.fontScale >= 1.5f) 3 else 2
-    val shimmer = if (loading && error == null) rememberShelfShimmer() else null
+    val shimmer = if (shelf is LibraryShelfState.Loading && items == null) rememberShelfShimmer() else null
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
         modifier = Modifier
             .fillMaxSize()
             .background(color = MaterialTheme.colorScheme.background)
-            .consumeWindowInsets(padding)
             .testTag("libraryGrid"),
-        contentPadding = screenPadding(
-            padding = padding,
-            horizontal = 8,
-        ),
+        contentPadding = PaddingValues(start = 8.dp, top = 12.dp, end = 8.dp, bottom = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (error == null) {
+        if (shimmer != null || items != null) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -209,24 +211,27 @@ private fun LibraryGrid(
                 }
             }
         }
-        when {
-            error != null -> {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Surface(
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        contentColor = MaterialTheme.colorScheme.error,
+        if (shelf is LibraryShelfState.Failed) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Surface(
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentColor = MaterialTheme.colorScheme.error,
+                ) {
+                    EmptyState(
+                        symbol = AppSymbol.LIBRARY,
+                        title = if (items == null) "서재를 불러오지 못했어요" else "서재를 새로고침하지 못했어요",
+                        description = if (items == null) "목록 맨 위에서 아래로 당겨 다시 불러오세요." else "이전에 불러온 목록입니다.\n맨 위에서 아래로 당겨 주세요.",
                     ) {
-                        EmptyState(
-                            symbol = AppSymbol.LIBRARY,
-                            title = error,
-                            description = "앱을 다시 연 뒤 서재를 확인해 주세요.",
-                        )
+                        TextButton(onClick = onRefresh) { Text(text = "다시 불러오기") }
                     }
                 }
             }
+            if (visible.isEmpty()) return@LazyVerticalGrid
+        }
 
+        when {
             shimmer != null -> {
                 items(count = 6) { index ->
                     ShelfSkeletonBook(
@@ -324,14 +329,12 @@ private fun LibraryScreenPreview() {
     SekariTheme(darkTheme = isSystemInDarkTheme()) {
         Surface {
             LibraryScreen(
-                items = items,
+                shelf = LibraryShelfState.Ready(items),
                 search = "",
-                loading = false,
-                error = null,
                 padding = PaddingValues(),
                 savedCoverFile = { null },
-                onSearch = {
-                },
+                onSearch = {},
+                onRefresh = {},
                 onAdd = {},
                 onOpenWork = {},
             )

@@ -32,6 +32,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.core.database.sqlite.transaction
 import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -186,13 +187,15 @@ class WorkMergeNavigationTest {
                 shareText(scenario, " ")
                 share(scenario, "third")
                 restoreLauncherIntent()
-                scenario.recreate()
+                // The comparison can be paused with the confirmation and two more shares pending.
+                scenario.moveToState(Lifecycle.State.STARTED)
+                scenario.recreateAndResume()
                 awaitText(prompt)
                 compose.onNode(hasText("확인") and inDialog).assertIsDisplayed().performClick()
                 assertSharedText("first")
                 compose.onNodeWithTag("cancelSharedDraft").performClick()
                 assertSharedText("second")
-                scenario.recreate()
+                scenario.recreateAndResume()
                 assertSharedText("second")
                 compose.onNodeWithTag("cancelSharedDraft").performClick()
                 assertSharedText("third")
@@ -228,7 +231,7 @@ class WorkMergeNavigationTest {
                 compose.onNodeWithText(emptyReason).assertIsDisplayed()
                 compose.onNodeWithText(lengthReason).assertDoesNotExist()
                 restoreLauncherIntent()
-                scenario.recreate()
+                scenario.recreateAndResume()
                 awaitText("남길 작품 정보")
                 compose.onNodeWithText(emptyReason).assertDoesNotExist()
                 awaitText(lengthReason)
@@ -236,7 +239,7 @@ class WorkMergeNavigationTest {
                 sourceChoice.assertIsSelected()
                 compose.onNode(isDialog()).assertDoesNotExist()
 
-                scenario.recreate()
+                scenario.recreateAndResume()
                 awaitText("남길 작품 정보")
                 compose.onNodeWithText(emptyReason).assertDoesNotExist()
                 compose.onNodeWithText(lengthReason).assertDoesNotExist()
@@ -313,7 +316,7 @@ class WorkMergeNavigationTest {
                 val search = compose.onNodeWithTag("workMergeSearch")
                 search.performScrollTo().performTextReplacement("가".repeat(1500))
                 search.assertTextContains("가".repeat(500))
-                scenario.recreate()
+                scenario.recreateAndResume()
                 search.performScrollTo().assertTextContains("가".repeat(500))
                 share(scenario, "picker")
                 assertSharedText("picker")
@@ -379,6 +382,11 @@ class WorkMergeNavigationTest {
 
     private fun launch(): ActivityScenario<MainActivity> =
         ActivityScenario.launch(Intent.makeMainActivity(ComponentName(context, MainActivity::class.java)))
+
+    private fun ActivityScenario<MainActivity>.recreateAndResume() {
+        recreate()
+        moveToState(Lifecycle.State.RESUMED)
+    }
 
     private fun insertIdenticalCandidates(
         author: String,

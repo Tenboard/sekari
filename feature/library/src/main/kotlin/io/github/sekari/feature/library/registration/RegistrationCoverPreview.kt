@@ -13,4 +13,14 @@ internal sealed interface RegistrationCoverPreview {
     ) : RegistrationCoverPreview
 
     data object Failed : RegistrationCoverPreview
+
+    fun saveError(
+        importing: Boolean,
+        selectedFileName: String?,
+    ): String? =
+        when {
+            importing || this == Loading -> "표지를 불러오는 중이에요."
+            this is Ready && file.name != selectedFileName -> "표지를 확인하는 중이에요."
+            else -> null
+        }
 }

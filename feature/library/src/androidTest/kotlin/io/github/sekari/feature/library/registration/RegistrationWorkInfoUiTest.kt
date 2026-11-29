@@ -7,7 +7,9 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -288,6 +290,18 @@ class RegistrationWorkInfoUiTest {
         }
 
     @Test
+    fun aMissingWorkCoverOnRestoreCanBeSavedWithTheDefaultCover() =
+        verifyUnreadableRestoredCover { file ->
+            assertTrue(file.delete())
+        }
+
+    @Test
+    fun aDamagedWorkCoverOnRestoreCanBeSavedWithTheDefaultCover() =
+        verifyUnreadableRestoredCover { file ->
+            file.writeText("손상된 이미지")
+        }
+
+    @Test
     fun usingLinkInfoThenSavingANovelDoesNotInheritEitherStoredWorksAuthorOrCover() =
         runBlocking {
             InMemoryLibrary(instrumentation.targetContext).use { library ->
@@ -564,6 +578,40 @@ class RegistrationWorkInfoUiTest {
         compose.runOnIdle { assertEquals(12L, selected) }
     }
 
+    private fun verifyUnreadableRestoredCover(damage: (File) -> Unit) {
+        runBlocking {
+            InMemoryLibrary(instrumentation.targetContext).use { library ->
+                val originalName = savedCover()
+                val original = requireNotNull(storage.savedFileFor(originalName))
+                val bytes = original.readBytes()
+                val copyName = requireNotNull(storage.copySavedCover(originalName))
+                val copy = requireNotNull(storage.fileFor(copyName))
+                damage(copy)
+                val draft = RegistrationUiState(title = title, kind = RegistrationKind.COMIC)
+                val saved = SavedStateHandle(mapOf("registrationDraft" to draft.toSavedValues(), "pendingWorkCover" to copyName))
+                val session = show(library.repository, saved = saved)
+
+                compose.waitUntil(timeoutMillis = timeout) { session.model.coverPreview.value == RegistrationCoverPreview.Failed }
+                compose
+                    .onNodeWithTag("pickCover")
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "표지를 불러오지 못했어요"))
+                compose
+                    .onNodeWithTag("registerBook")
+                    .performScrollTo()
+                    .assertIsEnabled()
+                    .performClick()
+                awaitSaved(session)
+
+                val registered = library.repository.works
+                    .first()
+                    .single()
+                assertNull(registered.coverFileName)
+                assertArrayEquals(bytes, original.readBytes())
+                assertFalse(copy.exists())
+            }
+        }
+    }
+
     private suspend fun existingComic(
         repository: LibraryRepository,
         cover: String,
@@ -615,12 +663,13 @@ class RegistrationWorkInfoUiTest {
         draft: RegistrationUiState = RegistrationUiState(),
         linkAuthor: String? = null,
         finalUrl: String? = null,
+        saved: SavedStateHandle = SavedStateHandle(mapOf("registrationDraft" to draft.toSavedValues())),
     ): Session {
         lateinit var created: Session
         instrumentation.runOnMainSync {
             val model = RegistrationViewModel(
                 covers = TestCoverRepository(storage),
-                saved = SavedStateHandle(mapOf("registrationDraft" to draft.toSavedValues())),
+                saved = saved,
                 lookupMetadata = LookupRegistrationMetadataUseCase(
                     WorkMetadataRepository { input ->
                         created.lookups++

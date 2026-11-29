@@ -51,6 +51,8 @@ import javax.inject.Inject
 
 // An empty list still means this entry must close when Android restores it.
 private const val CLOSING_COVER_FILES = "closingCoverFiles"
+private const val PENDING_WORK_COVER = "pendingWorkCover"
+private const val WORK_COVER_UNAVAILABLE = "저장된 표지를 불러오지 못해 기본 표지로 표시했어요."
 
 internal data class RegistrationWorkChoice(
     val works: List<WorkDetailRecord>,
@@ -80,10 +82,11 @@ internal class RegistrationViewModel @Inject constructor(
 ) : ViewModel() {
     private var coverImport: Job? = null
     private var coverDownload: Job? = null
-    private var pendingCoverItem: RegistrationItem? = null
+    private var pendingLinkCoverItem: RegistrationItem? = null
     private val linkCoverFiles = mutableMapOf<String, File>()
     private val temporaryCoverNames = saved.get<ArrayList<String>>(CLOSING_COVER_FILES).orEmpty().toMutableSet().apply {
         saved.get<String>("selectedCover")?.let(::add)
+        saved.get<String>(PENDING_WORK_COVER)?.let(::add)
     }
     private var workInfoJob: Job? = null
     private var workInfoRequestId = 0L
@@ -107,15 +110,14 @@ internal class RegistrationViewModel @Inject constructor(
         coverFileName
             .map { it?.let(covers::fileFor) }
             .stateIn(viewModelScope, SharingStarted.Eagerly, coverFileName.value?.let(covers::fileFor))
-    private val _coverPreview = MutableStateFlow<RegistrationCoverPreview>(RegistrationCoverPreview.None)
+    private val _coverPreview = MutableStateFlow<RegistrationCoverPreview>(pendingWorkCoverPreview() ?: RegistrationCoverPreview.None)
     val coverPreview = _coverPreview.asStateFlow()
     private val _coverLoading = MutableStateFlow(false)
     val coverLoading: StateFlow<Boolean> = _coverLoading.asStateFlow()
     val coverReadyForSave: StateFlow<Boolean> =
         combine(coverLoading, coverPreview, coverFileName) { importing, preview, selected ->
-            !importing && preview != RegistrationCoverPreview.Loading &&
-                (preview !is RegistrationCoverPreview.Ready || preview.file.name == selected)
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+            preview.saveError(importing, selected) == null
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, currentCoverSaveError() == null)
     private val _saving = MutableStateFlow(false)
     val saving: StateFlow<Boolean> = _saving.asStateFlow()
     private val _workChoice = MutableStateFlow<RegistrationWorkChoice?>(null)
@@ -179,7 +181,7 @@ internal class RegistrationViewModel @Inject constructor(
     fun selectCover(uri: Uri) {
         if (_saving.value || _coverLoading.value || _closing.value || _state.value.inputLocked || _workChoice.value != null) return
         invalidateWorkInfo()
-        cancelPendingCover()
+        cancelLinkCover()
         val request = ++coverRequest
         _coverLoading.value = true
         coverImport =
@@ -208,12 +210,11 @@ internal class RegistrationViewModel @Inject constructor(
 
     suspend fun persistCurrentCover(): String? {
         check(!_closing.value && !_state.value.inputLocked) { "지금은 표지를 저장할 수 없어요." }
-        val preview = _coverPreview.value
-        check(!_coverLoading.value && preview != RegistrationCoverPreview.Loading) { "표지를 불러오는 중이에요." }
-        val selected = coverFileName.value
-        check(preview !is RegistrationCoverPreview.Ready || preview.file.name == selected) { "표지를 확인하는 중이에요." }
-        return selected?.let { covers.persistCover(checkNotNull(covers.fileFor(it)) { "선택한 표지를 찾을 수 없어요." }) }
+        currentCoverSaveError()?.let { error(it) }
+        return coverFileName.value?.let { covers.persistCover(checkNotNull(covers.fileFor(it)) { "선택한 표지를 찾을 수 없어요." }) }
     }
+
+    private fun currentCoverSaveError(): String? = _coverPreview.value.saveError(_coverLoading.value, coverFileName.value)
 
     fun registerNewWork() {
         if (_workChoice.value == null) register(checkMatchingWorks = true)
@@ -237,7 +238,7 @@ internal class RegistrationViewModel @Inject constructor(
         workId: Long? = null,
     ) {
         val form = _state.value
-        if (_saving.value || _closing.value || form.inputLocked || form.showDiscardConfirmation) return
+        if (_saving.value || _closing.value || form.inputLocked || form.showDiscardConfirmation || currentCoverSaveError() != null) return
         invalidateWorkInfo()
         _saving.value = true
         dismissWorkChoice()
@@ -369,9 +370,9 @@ internal class RegistrationViewModel @Inject constructor(
         if (clearWorkInfo) invalidateWorkInfo()
         _state.value = updated
         saved["registrationDraft"] = values
-        val pending = pendingCoverItem
+        val pending = pendingLinkCoverItem
         if (pending != null && updated.items.none { it.id == pending.id && it.metadataResult == pending.metadataResult }) {
-            cancelPendingCover()
+            cancelLinkCover()
         }
         return true
     }
@@ -383,7 +384,7 @@ internal class RegistrationViewModel @Inject constructor(
         val started = reduceRegistration(_state.value, RegistrationAction.MetadataStarted(itemId, requestId))
         val loading = started.metadata as? RegistrationMetadataState.Loading ?: return
         if (!publishState(started)) return
-        if (pendingCoverItem?.metadataResult?.originalUrl != loading.url) cancelPendingCover()
+        if (pendingLinkCoverItem?.metadataResult?.originalUrl != loading.url) cancelLinkCover()
         metadataCache[loading.url]?.let {
             applyMetadata(requestId, it)
             return
@@ -472,7 +473,7 @@ internal class RegistrationViewModel @Inject constructor(
 
     fun cancelMetadata() {
         invalidateWorkInfo()
-        cancelPendingCover()
+        cancelLinkCover()
         metadataRequestId++
         _metadataWebViewRequest.value = null
         metadataResult?.cancel()
@@ -654,17 +655,16 @@ internal class RegistrationViewModel @Inject constructor(
             val source = updated.workInfoOverride ?: return
             if (!publishState(updated.copy(workInfoLoading = true))) return
             resetCoverSelection()
-            val name = uncommittedCover
-            if (name != null) {
-                val file = covers.fileFor(name)
-                if (file != null) {
-                    pendingCoverItem = updated.items.first { it.id == candidates.itemId }
-                    _coverPreview.value = RegistrationCoverPreview.Ready(null, file)
-                    uncommittedCover = null
-                }
+            val file = uncommittedCover?.let(covers::fileFor)
+            if (file != null) {
+                // This copy belongs to the draft even if the screen stops before the first decode.
+                saved[PENDING_WORK_COVER] = file.name
+                _coverPreview.value = RegistrationCoverPreview.Ready(null, file)
+                uncommittedCover = null
+            } else if (savedCoverName != null) {
+                notify(WORK_COVER_UNAVAILABLE)
             }
             _linkInfoAction.value = RegistrationLinkInfoAction(candidates.requestId, source)
-            if (savedCoverName != null && name == null) notify("저장된 표지를 불러오지 못해 기본 표지로 표시했어요.")
         } finally {
             uncommittedCover?.let { discardCover(it) }
         }
@@ -690,26 +690,29 @@ internal class RegistrationViewModel @Inject constructor(
     }
 
     private fun resetCoverSelection() {
-        cancelPendingCover()
+        cancelLinkCover()
         selectCoverFile(null)
         _coverPreview.value = RegistrationCoverPreview.None
     }
+
+    private fun pendingWorkCoverPreview(): RegistrationCoverPreview.Ready? =
+        saved.get<String>(PENDING_WORK_COVER)?.let(covers::fileFor)?.let { RegistrationCoverPreview.Ready(null, it) }
 
     private fun requestCover(
         item: RegistrationItem,
         url: String,
     ) {
-        if (pendingCoverItem
+        if (pendingLinkCoverItem
                 ?.metadataResult
                 ?.metadata
                 ?.coverImageUrl
                 ?.value == url
         ) {
-            pendingCoverItem = item
+            pendingLinkCoverItem = item
             return
         }
-        cancelPendingCover()
-        pendingCoverItem = item
+        cancelLinkCover()
+        pendingLinkCoverItem = item
         _coverPreview.value = RegistrationCoverPreview.Loading
         coverDownload = viewModelScope.launch {
             val cached = linkCoverFiles[url]
@@ -727,7 +730,7 @@ internal class RegistrationViewModel @Inject constructor(
             if (!isActive) {
                 discardCover(file?.name)
             } else if (file == null) {
-                failCover()
+                failLinkCover()
             } else {
                 linkCoverFiles[url] = file
                 _coverPreview.value = RegistrationCoverPreview.Ready(url, file)
@@ -735,21 +738,17 @@ internal class RegistrationViewModel @Inject constructor(
         }
     }
 
-    private fun cancelPendingCover() {
-        if (pendingCoverItem == null) return
-        val preview = _coverPreview.value as? RegistrationCoverPreview.Ready
-        pendingCoverItem = null
+    private fun cancelLinkCover() {
+        if (pendingLinkCoverItem == null) return
+        pendingLinkCoverItem = null
         coverDownload?.cancel()
         coverDownload = null
-        _coverPreview.value = RegistrationCoverPreview.None
-        if (preview != null && preview.url == null && preview.file.name != coverFileName.value) {
-            viewModelScope.launch { discardCover(preview.file.name) }
-        }
+        _coverPreview.value = pendingWorkCoverPreview() ?: RegistrationCoverPreview.None
     }
 
-    private fun failCover() {
-        pendingCoverItem = null
-        _coverPreview.value = RegistrationCoverPreview.Failed
+    private fun failLinkCover() {
+        pendingLinkCoverItem = null
+        _coverPreview.value = pendingWorkCoverPreview() ?: RegistrationCoverPreview.Failed
         if (coverFileName.value != null) notify("링크 표지를 불러오지 못해 기존 표지를 유지했어요.")
     }
 
@@ -758,22 +757,29 @@ internal class RegistrationViewModel @Inject constructor(
         success: Boolean,
     ) {
         if (_saving.value || _closing.value || _coverPreview.value !== preview) return
-        if (!success) {
-            preview.url?.let(linkCoverFiles::remove)
+        if (success) {
+            pendingLinkCoverItem = null
+            selectCoverFile(preview.file.name)
+        } else if (preview.url == null) {
+            selectCoverFile(null)
+            _coverPreview.value = RegistrationCoverPreview.Failed
+            notify(WORK_COVER_UNAVAILABLE)
+        } else {
+            linkCoverFiles.remove(preview.url)
             if (coverFileName.value != preview.file.name) viewModelScope.launch { discardCover(preview.file.name) }
-            failCover()
-            return
+            failLinkCover()
         }
-        pendingCoverItem = null
-        selectCoverFile(preview.file.name)
     }
 
     private fun selectCoverFile(name: String?) {
         val previous = coverFileName.value
+        val pending = saved.remove<String>(PENDING_WORK_COVER)
         coverFileName.value = name
         if (name == null) saved.remove<String>("selectedCover") else saved["selectedCover"] = name
-        if (previous != null && previous != name && linkCoverFiles.values.none { it.name == previous }) {
-            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { discardCover(previous) }
+        for (fileName in listOfNotNull(previous, pending).distinct()) {
+            if (fileName != name && linkCoverFiles.values.none { it.name == fileName }) {
+                viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { discardCover(fileName) }
+            }
         }
     }
 
@@ -827,6 +833,7 @@ internal class RegistrationViewModel @Inject constructor(
         coverFileName.value = null
         _coverPreview.value = RegistrationCoverPreview.None
         saved.remove<String>("selectedCover")
+        saved.remove<String>(PENDING_WORK_COVER)
         return temporaryCoverNames.toList()
     }
 

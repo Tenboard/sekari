@@ -29,6 +29,17 @@ class LibraryWorkDetailTest {
     }
 
     @Test
+    fun ownershipSummaryJoinsOverlapsAndNeighboursButKeepsGapsUpToTheLargestNumber() {
+        val last = Long.MAX_VALUE
+        val ranges = listOf(last..last, 9L..9L, 3L..5L, 1L..3L, 6L..6L, 3L..5L, (last - 1)..(last - 1))
+
+        val summary = ranges.summarizeOwnedRanges()
+
+        assertEquals(listOf(1L..6L, 9L..9L, (last - 1)..last), summary.ranges)
+        assertEquals(9L, summary.count)
+    }
+
+    @Test
     fun noRecordedRangesContributeNothing() {
         assertEquals(0L, edition.ownedCount)
         assertEquals(0L, edition.copy(holdingsByPlatform = mapOf("RIDI" to listOf(holding(1)))).ownedCount)

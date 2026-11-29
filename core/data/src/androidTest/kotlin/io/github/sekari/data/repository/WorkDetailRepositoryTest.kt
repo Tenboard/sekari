@@ -419,6 +419,81 @@ class WorkDetailRepositoryTest {
         }
 
     @Test
+    fun savesOnlyTheFirstRangeOnTheExistingLink() =
+        runBlocking {
+            val workId = dao.insertWork(Work(title = "첫 범위", kind = "COMIC"))
+            val editionId = dao.insertEdition(Edition(workId = workId, unit = EditionUnit.VOLUME))
+            val link = PlatformLink(editionId = editionId, platform = "RIDI", url = "https://ridibooks.com/books/11")
+            val linkId = dao.insertLink(link)
+
+            val saved = repository.addFirstHoldingRange(workId, editionId, linkId, 2L..4L, unit = null)
+            assertEquals(editionId, saved.editionId)
+            assertEquals(link.copy(id = linkId), dao.findWorkLink(workId, editionId, linkId))
+            assertInputRejected { repository.addFirstHoldingRange(workId, editionId, linkId, 6L..7L, unit = null) }
+            assertEquals(listOf(HoldingRange(saved.rangeId, linkId, 2L, 4L)), dao.findHoldingRanges(editionId, "RIDI"))
+        }
+
+    @Test
+    fun movesOnlyTheSelectedUnspecifiedLinkAndAddsItsFirstRangeAtomically() =
+        runBlocking {
+            val workId = dao.insertWork(Work(title = "단위 선택", kind = "COMIC"))
+            val unspecifiedId = dao.insertEdition(Edition(workId = workId))
+            val volumeId = dao.insertEdition(Edition(workId = workId, unit = EditionUnit.VOLUME))
+            val link = PlatformLink(
+                editionId = unspecifiedId,
+                platform = "RIDI",
+                url = "https://link.ridi.com/work",
+                rawInput = "공유 원문",
+                finalUrl = "https://ridibooks.com/books/12",
+            )
+            val linkId = dao.insertLink(link)
+            val otherId = dao.insertLink(link.copy(url = "https://ridibooks.com/books/13"))
+            val volumeLinkId = dao.insertLink(PlatformLink(editionId = volumeId, platform = "RIDI"))
+            dao.insertHoldingRange(HoldingRange(platformLinkId = volumeLinkId, startNumber = 1L, endNumber = 3L))
+            val before = repository.observeWorkDetail(workId).first()
+            assertInputRejected { repository.addFirstHoldingRange(workId, unspecifiedId, linkId, 4L..5L, unit = null) }
+            assertInputRejected { repository.addFirstHoldingRange(workId, unspecifiedId, linkId, 3L..5L, unit = EditionUnit.VOLUME) }
+            assertEquals(before, repository.observeWorkDetail(workId).first())
+
+            val saved = repository.addFirstHoldingRange(workId, unspecifiedId, linkId, 4L..5L, unit = EditionUnit.VOLUME)
+            assertEquals(volumeId, saved.editionId)
+            assertEquals(link.copy(id = linkId, editionId = volumeId), dao.findWorkLink(workId, volumeId, linkId))
+            assertTrue(dao.findWorkLink(workId, unspecifiedId, otherId) != null)
+            val savedRange = dao.findHoldingRanges(volumeId, "RIDI").single { it.id == saved.rangeId }
+            assertEquals(HoldingRange(saved.rangeId, linkId, 4L, 5L), savedRange)
+
+            val episode = repository.addFirstHoldingRange(workId, unspecifiedId, otherId, 1L..2L, unit = EditionUnit.EPISODE)
+            assertEquals(episode.editionId, dao.findEditionId(workId, EditionUnit.EPISODE))
+            assertNull(dao.findEdition(unspecifiedId))
+        }
+
+    @Test
+    fun firstRangeWriteFailureRestoresTheUnspecifiedLinkAndItsOriginalEdition() =
+        runBlocking {
+            val work = dao.insertWork(Work(title = "첫 범위 실패", kind = "COMIC"))
+            val unknown = dao.insertEdition(Edition(workId = work))
+            val link = dao.insertLink(PlatformLink(editionId = unknown, platform = "RIDI"))
+            val before = repository.observeWorkDetail(work).first()
+            val sql = database.openHelper.writableDatabase
+            sql.execSQL("CREATE TRIGGER reject_range BEFORE INSERT ON holding_ranges BEGIN SELECT RAISE(ABORT, 'range failed'); END")
+            val failure = runCatching {
+                repository.addFirstHoldingRange(
+                    work,
+                    unknown,
+                    link,
+                    7L..9L,
+                    EditionUnit.EPISODE,
+                )
+            }.exceptionOrNull()
+            assertTrue(failure is SQLiteConstraintException)
+            assertEquals(before, repository.observeWorkDetail(work).first())
+
+            sql.execSQL("DROP TRIGGER reject_range")
+            val saved = repository.addFirstHoldingRange(work, unknown, link, 7L..9L, EditionUnit.EPISODE)
+            assertEquals(listOf(HoldingRange(saved.rangeId, link, 7, 9)), dao.findHoldingRanges(saved.editionId, "RIDI"))
+        }
+
+    @Test
     fun rejectsInvalidRangesMismatchedIdsAndUnspecifiedEditionUnits() =
         runBlocking {
             val workId = dao.insertWork(Work(title = "단위 검증", kind = "COMIC"))

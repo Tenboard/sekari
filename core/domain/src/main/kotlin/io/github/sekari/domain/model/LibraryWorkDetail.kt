@@ -65,13 +65,4 @@ fun LibraryPlatformHolding.editableRanges(recentRangeId: Long?): List<EditableHo
     return groups
 }
 
-fun List<LongRange>.countDistinctOwnedNumbers(): Long {
-    var count = 0L
-    var lastCounted = 0L
-    for (range in sortedBy { it.first }) {
-        if (range.last <= lastCounted) continue
-        count += range.last - maxOf(lastCounted, range.first - 1)
-        lastCounted = range.last
-    }
-    return count
-}
+fun List<LongRange>.countDistinctOwnedNumbers(): Long = summarizeOwnedRanges().count

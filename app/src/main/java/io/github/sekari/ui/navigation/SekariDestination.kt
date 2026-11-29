@@ -21,6 +21,12 @@ internal sealed interface SekariDestination : NavKey {
     ) : SekariDestination
 
     @Serializable
+    data class WorkMerge(
+        val workId: Long,
+        val operationId: String = UUID.randomUUID().toString(),
+    ) : SekariDestination
+
+    @Serializable
     data class Registration(
         val id: String = UUID.randomUUID().toString(),
         val sharedText: String? = null,
@@ -29,6 +35,11 @@ internal sealed interface SekariDestination : NavKey {
         override fun toString(): String = "Registration(id=$id)"
     }
 }
+
+internal data class PendingShare(
+    val destination: SekariDestination.Registration,
+    val waitsForOpenPreview: Boolean = false,
+)
 
 internal fun MutableList<NavKey>.selectTab(destination: SekariDestination) {
     require(destination == SekariDestination.Library || destination == SekariDestination.History || destination == SekariDestination.More)

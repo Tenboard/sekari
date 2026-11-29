@@ -41,7 +41,7 @@ internal class LibraryViewModel @Inject constructor(
     fun savedCoverFile(fileName: String): File? = covers.savedFileFor(fileName)
 
     fun search(value: String) {
-        _search.value = value.take(500)
+        _search.value = value.limitedLibrarySearch()
         saved["search"] = _search.value
     }
 }

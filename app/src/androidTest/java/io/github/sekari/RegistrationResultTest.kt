@@ -83,6 +83,9 @@ class RegistrationResultTest {
     private var restoreGrouping: (suspend () -> Unit)? = null
 
     private fun detailText(text: String): SemanticsNodeInteraction {
+        compose.waitUntil(5.seconds.inWholeMilliseconds) {
+            compose.onAllNodesWithTag("detailList").fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithTag("detailList").performScrollToNode(hasText(text))
         return compose.onNodeWithText(text)
     }
@@ -146,6 +149,9 @@ class RegistrationResultTest {
                     },
                 )
             }
+            compose.waitUntil(5.seconds.inWholeMilliseconds) {
+                compose.onAllNodes(hasTestTag("link-1") and hasText(raw)).fetchSemanticsNodes().isNotEmpty()
+            }
         }
 
         // Unsupported hosts exercise manual entry without contacting a real platform.
@@ -156,9 +162,6 @@ class RegistrationResultTest {
             compose.onNodeWithTag("link-1").performScrollTo().assertTextContains(first)
             compose.onNodeWithTag("registrationAuthor").performScrollTo().performTextReplacement("이전 공유의 작가")
             share(second)
-            compose.waitUntil(5_000) {
-                compose.onAllNodes(hasTestTag("link-1") and hasText(second)).fetchSemanticsNodes().isNotEmpty()
-            }
             compose.onNodeWithTag("link-1").performScrollTo().assertTextContains(second)
             compose.onAllNodesWithText("이전 공유의 작가").assertCountEquals(0)
             compose.onNodeWithTag("cancelSharedDraft").performClick()
@@ -884,14 +887,7 @@ class RegistrationResultTest {
             db.beginTransaction()
             try {
                 val names = savedCovers(db).filterNotNull()
-                val testTitles = arrayOf(title, editedTitle)
-                val work = "SELECT id FROM works WHERE title IN (?, ?)"
-                val edition = "SELECT id FROM editions WHERE workId IN ($work)"
-                val link = "SELECT id FROM platform_links WHERE editionId IN ($edition)"
-                db.delete("holding_ranges", "platformLinkId IN ($link)", testTitles)
-                db.delete("platform_links", "editionId IN ($edition)", testTitles)
-                db.delete("editions", "workId IN ($work)", testTitles)
-                db.delete("works", "title IN (?, ?)", testTitles)
+                db.deleteTestWorks(title, editedTitle)
                 db.setTransactionSuccessful()
                 names
             } finally {

@@ -7,7 +7,9 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -108,8 +110,8 @@ class RegistrationWorkInfoUiTest {
                 val session = show(library.repository, sharedText = "$title\n$url")
                 awaitCandidates(session)
                 compose.onNodeWithTag("applyWorkInfo").assertIsNotEnabled()
-                compose.onNodeWithTag("workInfoCandidate-$comic").assertTextContains(title).assertTextContains("만화")
-                compose.onNodeWithTag("workInfoCandidate-$novel").assertTextContains(title).assertTextContains("라이트노벨")
+                compose.onNodeWithTag("workInfoCandidate-$comic").assertTextContains(title).assertTextContains("만화 작가 · 만화")
+                compose.onNodeWithTag("workInfoCandidate-$novel").assertTextContains(title).assertTextContains("소설 작가 · 라이트노벨")
                 compose.onNodeWithTag("workInfoCandidateCover-$comic", useUnmergedTree = true).assertIsDisplayed()
                 compose.onNodeWithTag("workInfoCandidateCover-$novel", useUnmergedTree = true).assertIsDisplayed()
                 compose.runOnIdle {
@@ -135,6 +137,59 @@ class RegistrationWorkInfoUiTest {
                 assertEquals(before, listOf(comic, novel).map { library.repository.observeWorkDetail(it).first() })
             }
         }
+
+    @Test
+    fun sameTitleAndKindCandidatesShowTheirAuthorsAndApplyTheChosenAuthor() {
+        runBlocking {
+            InMemoryLibrary(instrumentation.targetContext).use { library ->
+                library.repository.saveNewWork(NewWorkRequest(title, "COMIC", "김도윤"))
+                library.repository.saveNewWork(NewWorkRequest(title, "COMIC", "이서현"))
+                val session = show(library.repository, sharedText = url)
+                awaitCandidates(session)
+
+                compose.onNodeWithText("이서현 · 만화").assertIsDisplayed()
+                compose.onNodeWithText("작품 #", substring = true).assertDoesNotExist()
+                compose.onNodeWithText("김도윤 · 만화").performClick().assertIsSelected()
+                compose.onNodeWithTag("applyWorkInfo").performClick()
+                awaitAction(session)
+
+                compose.onNodeWithTag("registrationAuthor").performScrollTo().assertTextContains("김도윤")
+            }
+        }
+    }
+
+    @Test
+    fun onlyIdenticalWorkInfoLabelsShowNumbersAndSubmitTheChosenWorkId() {
+        val candidates = RegistrationWorkInfoCandidates(
+            requestId = 1,
+            itemId = 1,
+            originalUrl = url,
+            works = listOf(
+                Work(2, title, "COMIC"),
+                Work(7, title, "COMIC", authorDisplay = "  "),
+                Work(9, "다른 제목", "COMIC"),
+            ).map { WorkDetailRecord(it, emptyList()) },
+        )
+        var selected: Long? = null
+        compose.setContent {
+            RegistrationWorkInfoDialog(
+                candidates = candidates,
+                onDismiss = {},
+                onSelect = { selected = it },
+            )
+        }
+
+        compose.onNodeWithTag("workInfoCandidate-9").assertTextContains("작가 미상 · 만화")
+        for (id in listOf(2L, 7L)) {
+            compose
+                .onNodeWithText("작가 미상 · 만화 · 작품 #$id")
+                .performScrollTo()
+                .performClick()
+                .assertIsSelected()
+            compose.onNodeWithTag("applyWorkInfo").performClick()
+            compose.runOnIdle { assertEquals(id, selected) }
+        }
+    }
 
     @Test
     fun manualSnackbarActionClearsMissingAuthorAndCoverAndRestoresTheOriginalKind() =
@@ -288,6 +343,18 @@ class RegistrationWorkInfoUiTest {
         }
 
     @Test
+    fun aMissingWorkCoverOnRestoreCanBeSavedWithTheDefaultCover() =
+        verifyUnreadableRestoredCover { file ->
+            assertTrue(file.delete())
+        }
+
+    @Test
+    fun aDamagedWorkCoverOnRestoreCanBeSavedWithTheDefaultCover() =
+        verifyUnreadableRestoredCover { file ->
+            file.writeText("손상된 이미지")
+        }
+
+    @Test
     fun usingLinkInfoThenSavingANovelDoesNotInheritEitherStoredWorksAuthorOrCover() =
         runBlocking {
             InMemoryLibrary(instrumentation.targetContext).use { library ->
@@ -334,6 +401,26 @@ class RegistrationWorkInfoUiTest {
                 coverBytes.forEach { (name, bytes) -> assertArrayEquals(bytes, requireNotNull(storage.savedFileFor(name)).readBytes()) }
             }
         }
+
+    @Test
+    fun otherwiseIdenticalWorkChoicesShowAndSubmitTheirStoredWorkId() {
+        val twins = listOf(2L, 7L).map { id -> WorkDetailRecord(Work(id, title, "COMIC"), emptyList()) }
+        var addedTo: Long? = null
+        compose.setContent {
+            RegistrationWorkChoiceDialog(
+                works = twins,
+                coverFiles = emptyMap(),
+                saving = false,
+                canAddToExistingWork = true,
+                onDismiss = {},
+                onSaveAsNew = {},
+                onAdd = { addedTo = it },
+            )
+        }
+        compose.onNodeWithText("작가 미상 · 만화 · 작품 #2").performScrollTo().performClick()
+        compose.onNodeWithTag("addToExistingWork").performClick()
+        compose.runOnIdle { assertEquals(2L, addedTo) }
+    }
 
     @Test
     fun dismissingCandidatesKeepsLinkInfoAndARepeatLookupRequiresASelectionAgain() =
@@ -484,6 +571,7 @@ class RegistrationWorkInfoUiTest {
 
     @Test
     fun longTitlesInDarkThemeRemainScrollableAtTheConfiguredFontScale() {
+        val author = "글 이서현 · 그림 김도윤 · 원작 정다은"
         val candidates = RegistrationWorkInfoCandidates(
             requestId = 1,
             itemId = 1,
@@ -500,6 +588,7 @@ class RegistrationWorkInfoUiTest {
                         } else {
                             "COMIC"
                         },
+                        authorDisplay = author,
                     ),
                     emptyList(),
                 )
@@ -525,6 +614,7 @@ class RegistrationWorkInfoUiTest {
             .performScrollToNode(hasTestTag("workInfoCandidate-12"))
         compose
             .onNodeWithTag("workInfoCandidate-12")
+            .assertTextContains("$author · 라이트노벨")
             .performClick()
             .assertIsSelected()
         compose
@@ -542,6 +632,40 @@ class RegistrationWorkInfoUiTest {
         screenshot("work-info-candidates-large-dark.png")
         compose.onNodeWithTag("applyWorkInfo").assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(12L, selected) }
+    }
+
+    private fun verifyUnreadableRestoredCover(damage: (File) -> Unit) {
+        runBlocking {
+            InMemoryLibrary(instrumentation.targetContext).use { library ->
+                val originalName = savedCover()
+                val original = requireNotNull(storage.savedFileFor(originalName))
+                val bytes = original.readBytes()
+                val copyName = requireNotNull(storage.copySavedCover(originalName))
+                val copy = requireNotNull(storage.fileFor(copyName))
+                damage(copy)
+                val draft = RegistrationUiState(title = title, kind = RegistrationKind.COMIC)
+                val saved = SavedStateHandle(mapOf("registrationDraft" to draft.toSavedValues(), "pendingWorkCover" to copyName))
+                val session = show(library.repository, saved = saved)
+
+                compose.waitUntil(timeoutMillis = timeout) { session.model.coverPreview.value == RegistrationCoverPreview.Failed }
+                compose
+                    .onNodeWithTag("pickCover")
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "표지를 불러오지 못했어요"))
+                compose
+                    .onNodeWithTag("registerBook")
+                    .performScrollTo()
+                    .assertIsEnabled()
+                    .performClick()
+                awaitSaved(session)
+
+                val registered = library.repository.works
+                    .first()
+                    .single()
+                assertNull(registered.coverFileName)
+                assertArrayEquals(bytes, original.readBytes())
+                assertFalse(copy.exists())
+            }
+        }
     }
 
     private suspend fun existingComic(
@@ -595,12 +719,13 @@ class RegistrationWorkInfoUiTest {
         draft: RegistrationUiState = RegistrationUiState(),
         linkAuthor: String? = null,
         finalUrl: String? = null,
+        saved: SavedStateHandle = SavedStateHandle(mapOf("registrationDraft" to draft.toSavedValues())),
     ): Session {
         lateinit var created: Session
         instrumentation.runOnMainSync {
             val model = RegistrationViewModel(
                 covers = TestCoverRepository(storage),
-                saved = SavedStateHandle(mapOf("registrationDraft" to draft.toSavedValues())),
+                saved = saved,
                 lookupMetadata = LookupRegistrationMetadataUseCase(
                     WorkMetadataRepository { input ->
                         created.lookups++

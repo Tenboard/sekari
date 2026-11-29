@@ -194,7 +194,7 @@ class CoverStorage @Inject constructor(
     private suspend fun deleteFile(file: File?) =
         withContext(Dispatchers.IO) {
             requireNotNull(file) { "올바르지 않은 표지 파일 이름입니다." }
-            check(!file.exists() || file.delete()) { "표지 파일을 지우지 못했습니다." }
+            check(file.delete() || !file.exists()) { "표지 파일을 지우지 못했습니다." }
         }
 
     private fun decode(

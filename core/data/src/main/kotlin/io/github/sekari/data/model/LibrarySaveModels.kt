@@ -3,6 +3,8 @@ package io.github.sekari.data.model
 import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.metadata.WorkMetadataResult
 
+const val MAX_WORK_TITLE_LENGTH = 500
+
 data class NewWorkRequest(
     val title: String,
     val kind: String,
@@ -28,6 +30,11 @@ data class WorkInfoEdit(
     val authorDisplay: WorkFieldEdit<String?>? = null,
     val kind: WorkFieldEdit<String>? = null,
     val originalCoverFileName: String? = null,
+)
+
+data class FirstHoldingRangeSaved(
+    val editionId: Long,
+    val rangeId: Long,
 )
 
 data class WorkFieldEdit<T>(

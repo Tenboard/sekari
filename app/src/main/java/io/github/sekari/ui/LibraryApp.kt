@@ -22,10 +22,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
+import io.github.sekari.feature.library.ShareRejectionQueue
 import io.github.sekari.feature.settings.navigation.SettingsDestination
 import io.github.sekari.settings.ThemeMode
 import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
+import io.github.sekari.ui.navigation.PendingShare
 import io.github.sekari.ui.navigation.SekariDestination
 import io.github.sekari.ui.navigation.SekariNavHost
 import io.github.sekari.ui.theme.SekariTheme
@@ -43,7 +45,8 @@ internal enum class HomeTab(
 @Composable
 internal fun LibraryApp(
     appModel: AppViewModel,
-    pendingShare: SekariDestination.Registration?,
+    pendingShare: PendingShare?,
+    shareRejections: ShareRejectionQueue,
     onShareHandled: (SekariDestination.Registration) -> Unit,
     onTheme: @Composable (Boolean) -> Unit,
 ) {
@@ -68,6 +71,7 @@ internal fun LibraryApp(
             snackbar = snackbar,
             onMessage = appModel::notify,
             pendingShare = pendingShare,
+            shareRejections = shareRejections,
             onShareHandled = onShareHandled,
         )
     }
@@ -82,7 +86,9 @@ internal fun LibraryShell(
     snackbar: SnackbarHostState,
     content: @Composable (PaddingValues) -> Unit,
 ) {
-    val fullScreen = destination is SekariDestination.Registration || destination is SekariDestination.Detail
+    val fullScreen = destination is SekariDestination.Registration ||
+        destination is SekariDestination.Detail ||
+        destination is SekariDestination.WorkMerge
     val library = destination == SekariDestination.Library
     val settings = destination as? SettingsDestination
     val showBottomNavigation = !fullScreen && (settings?.showBottomNavigation ?: true)

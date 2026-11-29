@@ -463,6 +463,7 @@ class DetailScreenTest {
 
     @Test
     fun showsMissingAuthorAndUnknownCountForAnEditionWithOnlyALink() {
+        var firstRange: Pair<LongRange, LibraryHoldingUnit?>? = null
         val detail = LibraryWorkDetail(
             summary = LibraryCardSummary(workId = 3, title = "달빛", kind = "LIGHT_NOVEL"),
             authorDisplay = null,
@@ -485,6 +486,11 @@ class DetailScreenTest {
                     onUpdateWorkInfo = unexpectedWorkUpdate,
                     onAddPlatform = unexpectedPlatformSave,
                     onAddRange = unexpectedRangeSave,
+                    onAddFirstRange = { editionId, linkId, range, unit ->
+                        assertEquals(detail.unitHoldings.single().id, editionId)
+                        assertEquals(5L, linkId)
+                        firstRange = range to unit
+                    },
                     onOpenLink = { _, _ -> error("No link click") },
                 )
             }
@@ -498,6 +504,53 @@ class DetailScreenTest {
         detailText("https://ridibooks.com/books/1").assertIsDisplayed()
         compose.onNodeWithContentDescription("더보기").performClick()
         compose.onNodeWithText("플랫폼 링크 수정").assertIsEnabled()
+        compose.onNodeWithText("보유 범위 수정").assertIsEnabled().performClick()
+        compose.onNodeWithTag("editRange-empty-5").assertIsSelected()
+        compose.onNodeWithTag("editRangeStart").performScrollTo().performTextReplacement("1")
+        compose.onNodeWithTag("editRangeEnd").performScrollTo().performTextReplacement("3")
+        compose.onNodeWithText("저장").assertIsNotEnabled()
+        compose
+            .onNodeWithTag("editRangeUnit-EPISODE")
+            .performScrollTo()
+            .performClick()
+            .assertIsSelected()
+        compose.onNodeWithText("저장").performClick()
+        compose.runOnIdle { assertEquals(1L..3L to LibraryHoldingUnit.EPISODE, firstRange) }
+    }
+
+    @Test
+    fun unspecifiedUnitMenuAndEditorBothUseTheLinksWithoutRanges() {
+        val legacy = LibraryPlatformHolding(
+            linkId = 5,
+            originalUrl = "https://ridibooks.com/books/1",
+            finalUrl = null,
+            ranges = listOf(LibraryHoldingRange(6, 1L..3L)),
+        )
+        val empty = legacy.copy(linkId = 7, originalUrl = "https://ridibooks.com/books/2", ranges = emptyList())
+        var edition by mutableStateOf(LibraryUnitHoldings(4, null, mapOf("RIDI" to listOf(legacy))))
+        compose.setContent {
+            SekariTheme(darkTheme = true) {
+                DetailScreen(
+                    state = DetailState.Ready(
+                        LibraryWorkDetail(LibraryCardSummary(workId = 3, title = "달빛", kind = "COMIC"), null, listOf(edition)),
+                    ),
+                    savedCoverFile = { error("No saved cover") },
+                    onClose = {},
+                    onUpdateWorkInfo = unexpectedWorkUpdate,
+                    onAddPlatform = unexpectedPlatformSave,
+                    onAddRange = unexpectedRangeSave,
+                    onOpenLink = { _, _ -> error("No link click") },
+                )
+            }
+        }
+
+        compose.onNodeWithContentDescription("더보기").performClick()
+        val edit = compose.onNodeWithText("보유 범위 수정")
+        edit.assertIsNotEnabled()
+        compose.runOnIdle { edition = edition.copy(holdingsByPlatform = mapOf("RIDI" to listOf(legacy, empty))) }
+        edit.assertIsEnabled().performClick()
+        compose.onNodeWithTag("editRange-empty-7").assertIsSelected()
+        compose.onNodeWithTag("editRange-6").assertDoesNotExist()
     }
 
     @Test
@@ -629,7 +682,12 @@ class DetailScreenTest {
         }
 
         compose.onNodeWithText("작품 주소 $first").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("작품 주소 $second").performScrollTo().performClick()
+        compose.onNodeWithText("원본 #", substring = true).assertDoesNotExist()
+        compose
+            .onNodeWithText("작품 주소 $second")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
         compose.onNodeWithTag("detailHolding-20").assertIsSelected()
         compose.onNodeWithTag("detailRangeStart").performScrollTo().performTextReplacement("4")
         compose.onNodeWithTag("detailRangeEnd").performScrollTo().performTextReplacement("4")

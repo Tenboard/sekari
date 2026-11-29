@@ -31,7 +31,6 @@ import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.HoldingRange
 import io.github.sekari.data.PlatformLinkWithRanges
 import io.github.sekari.data.WorkDetailRecord
-import io.github.sekari.feature.library.kindLabel
 import io.github.sekari.feature.library.platformLabel
 import io.github.sekari.ui.component.BookCover
 import java.io.File
@@ -49,22 +48,8 @@ internal fun RegistrationWorkChoiceDialog(
     val multipleWorks = works.size > 1
     var selectedWorkId by rememberSaveable { mutableStateOf<Long?>(null) }
     val targetWorkId = works.singleOrNull()?.work?.id ?: selectedWorkId?.takeIf { id -> works.any { it.work.id == id } }
-    val detailsById = remember(works) {
-        val details = works.associate { record ->
-            val work = record.work
-            val author = work.authorDisplay
-                ?.trim()
-                .orEmpty()
-                .ifBlank { "작가 미상" }
-            work.id to WorkChoiceDetails(
-                subtitle = "$author · ${kindLabel(work.kind)}",
-                holdings = record.holdingLabels().ifEmpty { listOf("등록된 플랫폼 없음") },
-            )
-        }
-        val counts = details.values.groupingBy { it }.eachCount()
-        details.mapValues { (id, detail) ->
-            if (counts.getValue(detail) > 1) detail.copy(subtitle = "${detail.subtitle} · 작품 번호 $id") else detail
-        }
+    val labelsById = remember(works) {
+        works.registrationLabelsByWorkId { it.holdingLabels().ifEmpty { listOf("등록된 플랫폼 없음") } }
     }
     val canSelect = !saving && canAddToExistingWork
 
@@ -97,7 +82,7 @@ internal fun RegistrationWorkChoiceDialog(
                     key = { it.work.id },
                 ) { record ->
                     val work = record.work
-                    val details = detailsById.getValue(work.id)
+                    val labels = labelsById.getValue(work.id)
                     val isSelected = work.id == targetWorkId
                     val selection = if (multipleWorks) {
                         Modifier.selectable(
@@ -137,14 +122,14 @@ internal fun RegistrationWorkChoiceDialog(
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = work.title,
+                                text = labels.title,
                                 style = MaterialTheme.typography.bodyLarge,
                             )
                             Text(
-                                text = details.subtitle,
+                                text = labels.subtitle,
                                 style = MaterialTheme.typography.bodySmall,
                             )
-                            details.holdings.forEach { holding ->
+                            labels.holdings.forEach { holding ->
                                 Text(
                                     text = holding,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -175,11 +160,6 @@ internal fun RegistrationWorkChoiceDialog(
         },
     )
 }
-
-private data class WorkChoiceDetails(
-    val subtitle: String,
-    val holdings: List<String>,
-)
 
 private fun WorkDetailRecord.holdingLabels(): List<String> =
     editions.sortedWith(compareBy({ it.edition.unit?.ordinal ?: Int.MAX_VALUE }, { it.edition.id })).flatMap { (edition, holdings) ->

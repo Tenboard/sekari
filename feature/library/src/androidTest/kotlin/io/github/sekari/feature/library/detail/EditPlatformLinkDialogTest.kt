@@ -35,7 +35,7 @@ class EditPlatformLinkDialogTest {
     fun duplicateOriginalUrlsSubmitTheSelectedLinkAndRestoreItsDraft() {
         val original = "https://link.ridi.com/shared"
         val first = LibraryPlatformHolding(10, original, "https://ridibooks.com/books/10", listOf(LibraryHoldingRange(31, 1L..3L)))
-        val second = LibraryPlatformHolding(20, original, "https://ridibooks.com/books/20", listOf(LibraryHoldingRange(32, 4L..6L)))
+        val second = LibraryPlatformHolding(20, original, "https://ridibooks.com/books/20", listOf(LibraryHoldingRange(32, 1L..3L)))
         val edition = volumes(first, second)
         val shared = "새 공유 제목\nhttps://ridibooks.com/books/200?from=share&tag=a%2Fb"
         val saving = mutableStateOf(false)
@@ -59,8 +59,11 @@ class EditPlatformLinkDialogTest {
 
         val firstChoice = compose.onNodeWithTag("editLinkTarget-10")
         val secondChoice = compose.onNodeWithTag("editLinkTarget-20")
-        firstChoice.assertIsNotSelected().assertTextContains("1~3권", substring = true)
-        secondChoice.assertIsNotSelected().assertTextContains("4~6권", substring = true)
+        firstChoice.assertIsNotSelected().assertTextContains("리디").assertTextContains("1~3권")
+        secondChoice.assertIsNotSelected().assertTextContains("리디").assertTextContains("1~3권")
+        firstChoice.assertTextContains("작품 주소 ${first.finalUrl}")
+        secondChoice.assertTextContains("작품 주소 ${second.finalUrl}")
+        compose.onNodeWithText("원본 #", substring = true).assertDoesNotExist()
         compose.onNodeWithTag("editPlatformLinkInput").assertDoesNotExist()
         secondChoice.performScrollTo().performClick()
         val input = compose.onNodeWithTag("editPlatformLinkInput")
@@ -84,6 +87,44 @@ class EditPlatformLinkDialogTest {
         compose.onNodeWithText("같은 단위에 이미 등록된 링크예요.").assertDoesNotExist()
         compose.onNodeWithText("저장").performClick()
         compose.runOnIdle { assertEquals(listOf(Triple(20L, original, shared), Triple(20L, original, revised)), submissions) }
+    }
+
+    @Test
+    fun matchingOriginalsKeepTheSelectedLinkWhenAnotherLinksRangeChanges() {
+        val url = "https://link.ridi.com/shared"
+        val range = LibraryHoldingRange(31, 1L..3L)
+        val first = LibraryPlatformHolding(10, url, null, listOf(range))
+        val second = first.copy(linkId = 20, finalUrl = url, ranges = listOf(range.copy(rangeId = 32)))
+        val current = mutableStateOf(volumes(first, second))
+        val submissions = mutableListOf<Triple<Long, String?, String>>()
+        compose.setContent {
+            EditPlatformLinkDialog(
+                edition = current.value,
+                unitLabel = "권",
+                saving = false,
+                saveError = null,
+                onSave = { id, expected, raw -> submissions += Triple(id, expected, raw) },
+                onClearSaveError = {},
+                onDismiss = {},
+            )
+        }
+
+        compose.onNodeWithText("작품 주소 $url").assertDoesNotExist()
+        compose.onNodeWithText("리디 · 원본 #10").assertExists()
+        compose.onNodeWithText("리디 · 원본 #20").performScrollTo().performClick()
+        val input = compose.onNodeWithTag("editPlatformLinkInput")
+        val revised = "https://ridibooks.com/books/200"
+        input.performScrollTo().performTextReplacement(revised)
+        compose.onNodeWithText("저장").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(Triple(20L, url, revised)), submissions)
+            current.value = volumes(first.copy(ranges = listOf(range.copy(numbers = 4L..6L))), second)
+        }
+        compose.onNodeWithText("원본 #", substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("editLinkTarget-20").assertIsSelected()
+        input.assertTextContains(revised).performScrollTo().performTextReplacement("$revised/updated")
+        compose.onNodeWithText("저장").performClick()
+        compose.runOnIdle { assertEquals(listOf(Triple(20L, url, revised), Triple(20L, url, "$revised/updated")), submissions) }
     }
 
     @Test

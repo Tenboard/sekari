@@ -126,6 +126,7 @@ internal class DetailViewModel @AssistedInject constructor(
                     library.updateWorkInfo(workId, edit, fileName)
                 }
             }
+            null
         }
     }
 
@@ -166,6 +167,20 @@ internal class DetailViewModel @AssistedInject constructor(
     ) {
         saveDetailChange(DetailEdit.ADD_RANGE, "보유 범위를 저장하지 못했어요. 다시 시도해 주세요.") {
             _recentRangeId.value = library.addHoldingRange(workId, editionId, linkId, range)
+            null
+        }
+    }
+
+    fun addFirstHoldingRange(
+        editionId: Long,
+        linkId: Long,
+        range: LongRange,
+        unit: LibraryHoldingUnit?,
+    ) {
+        saveDetailChange(DetailEdit.EDIT_RANGE, "첫 보유 범위를 저장하지 못했어요. 다시 시도해 주세요.") {
+            val saved = library.addFirstHoldingRange(workId, editionId, linkId, range, unit.toEditionUnit())
+            _recentRangeId.value = saved.rangeId
+            saved.editionId
         }
     }
 
@@ -184,6 +199,7 @@ internal class DetailViewModel @AssistedInject constructor(
                 range = range,
                 recentRangeId = _recentRangeId.value,
             )
+            null
         }
     }
 
@@ -194,12 +210,8 @@ internal class DetailViewModel @AssistedInject constructor(
         range: LongRange?,
     ) {
         saveDetailChange(DetailEdit.PLATFORM, "플랫폼을 추가하지 못했어요. 다시 시도해 주세요.") {
-            val storageUnit = when (unit) {
-                LibraryHoldingUnit.VOLUME -> EditionUnit.VOLUME
-                LibraryHoldingUnit.EPISODE -> EditionUnit.EPISODE
-                null -> null
-            }
-            library.addPlatform(workId, storageUnit, platform, rawInput, range)?.let { _recentRangeId.value = it }
+            library.addPlatform(workId, unit.toEditionUnit(), platform, rawInput, range)?.let { _recentRangeId.value = it }
+            null
         }
     }
 
@@ -211,6 +223,7 @@ internal class DetailViewModel @AssistedInject constructor(
     ) {
         saveDetailChange(DetailEdit.EDIT_LINK, "플랫폼 링크를 수정하지 못했어요. 다시 시도해 주세요.") {
             library.updatePlatformLink(workId, editionId, linkId, expectedUrl, rawInput)
+            null
         }
     }
 
@@ -223,16 +236,16 @@ internal class DetailViewModel @AssistedInject constructor(
     private fun saveDetailChange(
         edit: DetailEdit,
         failureMessage: String,
-        save: suspend () -> Unit,
+        save: suspend () -> Long?,
     ) {
         val state = _saveState.value
         if (state is DetailSaveState.Saving || state is DetailSaveState.Saved) return
         if (!_saveState.compareAndSet(state, DetailSaveState.Saving(edit))) return
         viewModelScope.launch {
             _saveState.value = try {
-                save()
+                val selectedEditionId = save()
                 currentCoroutineContext().ensureActive()
-                DetailSaveState.Saved(edit)
+                DetailSaveState.Saved(edit, selectedEditionId)
             } catch (cancelled: CancellationException) {
                 _saveState.value = DetailSaveState.Idle
                 throw cancelled
@@ -247,6 +260,13 @@ internal class DetailViewModel @AssistedInject constructor(
 
     suspend fun naverSeriesContentId(url: String): String? = naverSeriesLinks.appContentId(url)
 }
+
+private fun LibraryHoldingUnit?.toEditionUnit(): EditionUnit? =
+    when (this) {
+        LibraryHoldingUnit.VOLUME -> EditionUnit.VOLUME
+        LibraryHoldingUnit.EPISODE -> EditionUnit.EPISODE
+        null -> null
+    }
 
 internal fun holdingGroupingFromSetting(name: String?): HoldingGrouping =
     HoldingGrouping.entries.firstOrNull { it.name == name } ?: HoldingGrouping.RANGE

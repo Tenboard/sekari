@@ -90,6 +90,7 @@ import io.github.sekari.feature.library.IncomingShareDialog
 import io.github.sekari.feature.library.WorkDetailHeader
 import io.github.sekari.feature.library.kindLabel
 import io.github.sekari.feature.library.platformLabel
+import io.github.sekari.feature.library.rangeLabel
 import io.github.sekari.settings.PlatformPrioritySettings
 import io.github.sekari.ui.component.BookCover
 import io.github.sekari.ui.icon.AppIcon
@@ -120,6 +121,7 @@ internal fun DetailScreen(
     onUpdateWorkInfo: (edit: WorkInfoEdit, replacementCover: Uri?) -> Unit,
     onOpenLink: suspend (platform: String, url: String) -> Boolean,
     recentRangeId: Long? = null,
+    onAddFirstRange: (editionId: Long, linkId: Long, range: LongRange, unit: LibraryHoldingUnit?) -> Unit = { _, _, _, _ -> },
     onUpdateHoldingRange: (
         editionId: Long,
         linkId: Long,
@@ -135,6 +137,7 @@ internal fun DetailScreen(
     onClearGroupingError: () -> Unit = {},
     hasIncomingShare: Boolean = false,
     onKeepCurrentDraft: () -> Unit = {},
+    onMerge: (() -> Unit)? = null,
 ) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -161,6 +164,7 @@ internal fun DetailScreen(
         if (saveState is DetailSaveState.Saved) {
             if (activeEdit == saveState.edit) {
                 activeEdit = null
+                saveState.selectedEditionId?.let { selectedEditionId = it }
                 if (saveState.edit == DetailEdit.WORK_INFO) {
                     scope.launch { snackbar.showSnackbar(message = "작품 정보를 수정했어요.") }
                 }
@@ -198,11 +202,14 @@ internal fun DetailScreen(
                     },
                     addDescription = if (edition?.unit == null) "보유 범위 추가" else "$unitLabel 추가",
                     canAddRange = canAddRange,
-                    canEditRange = edition?.unit != null && edition.ownedCount > 0,
+                    canEditRange = edition?.holdingsByPlatform?.values?.any { holdings ->
+                        holdings.any(edition::canEditRange)
+                    } == true,
                     canEditLink = hasPlatformItems,
                     hasWork = detail != null,
                     grouping = grouping,
                     onGroupingChange = onGroupingChange,
+                    onMerge = onMerge,
                     onEdit = { edit ->
                         editingWorkId = workId
                         if (edit != DetailEdit.WORK_INFO) {
@@ -325,6 +332,7 @@ internal fun DetailScreen(
                 onDismiss = dismissEditor,
                 onClearSaveError = clearError,
                 onSave = { linkId, originals, range -> onUpdateHoldingRange(edition.id, linkId, originals, range) },
+                onSaveFirstRange = { linkId, range, unit -> onAddFirstRange(edition.id, linkId, range, unit) },
             )
         }
 
@@ -623,11 +631,6 @@ private fun HoldingListItem(
 
 internal fun LibraryPlatformHolding.rangeLabel(unitLabel: String): String = numberRanges.rangeLabel(unitLabel)
 
-private fun List<LongRange>.rangeLabel(unitLabel: String): String =
-    joinToString { range ->
-        if (range.first == range.last) "${range.first}$unitLabel" else "${range.first}~${range.last}$unitLabel"
-    }.ifEmpty { "범위 미입력" }
-
 @Composable
 private fun PlatformLinkDialog(
     links: List<PlatformLinkOption>,
@@ -669,6 +672,7 @@ private fun DetailTopBar(
     grouping: HoldingGrouping,
     onGroupingChange: (HoldingGrouping) -> Unit,
     onEdit: (DetailEdit) -> Unit,
+    onMerge: (() -> Unit)?,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var choosingGrouping by rememberSaveable { mutableStateOf(false) }
@@ -744,6 +748,15 @@ private fun DetailTopBar(
                             choosingGrouping = true
                         },
                     )
+                    if (onMerge != null) {
+                        DropdownMenuItem(
+                            text = { Text(text = "다른 작품과 합치기") },
+                            onClick = {
+                                menuExpanded = false
+                                onMerge()
+                            },
+                        )
+                    }
                 }
             }
         },

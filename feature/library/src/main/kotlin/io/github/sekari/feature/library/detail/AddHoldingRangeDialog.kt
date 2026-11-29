@@ -24,7 +24,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.sekari.domain.model.LibraryPlatformHolding
 import io.github.sekari.domain.model.LibraryUnitHoldings
-import io.github.sekari.feature.library.platformLabel
+import io.github.sekari.feature.library.DisplayedLinkAddress
+import io.github.sekari.feature.library.numberedSourceRows
+import io.github.sekari.feature.library.platformLinkLabel
 
 @Composable
 internal fun AddHoldingRangeDialog(
@@ -88,10 +90,23 @@ internal fun HoldingLinkChoices(
 ) {
     Column(modifier = Modifier.selectableGroup()) {
         edition.holdingsByPlatform.forEach { (platform, holdings) ->
-            val urlCounts = remember(holdings) { holdings.groupingBy { it.originalUrl }.eachCount() }
-            holdings.forEachIndexed { index, holding ->
+            val originalUrlCounts = remember(holdings) { holdings.groupingBy { it.originalUrl }.eachCount() }
+
+            fun addressFor(holding: LibraryPlatformHolding): DisplayedLinkAddress {
+                val repeatedUrl = originalUrlCounts.getValue(holding.originalUrl) > 1
+                return holding.displayedAddress(showFinalUrl = repeatedUrl)
+            }
+
+            val numbered = remember(platform, holdings) {
+                holdings.numberedSourceRows(
+                    linkId = LibraryPlatformHolding::linkId,
+                    platform = { platform },
+                    address = ::addressFor,
+                    ranges = LibraryPlatformHolding::numberRanges,
+                )
+            }
+            holdings.forEach { holding ->
                 val isSelected = selectedId == holding.linkId
-                val repeatedUrl = urlCounts.getValue(holding.originalUrl) > 1
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -112,26 +127,34 @@ internal fun HoldingLinkChoices(
                         enabled = enabled,
                     )
                     Column {
-                        val name = platformLabel(platform)
-                        Text(text = if (repeatedUrl) "$name · 항목 ${index + 1}" else name)
+                        Text(text = platformLinkLabel(platform, holding.linkId, holding in numbered))
                         Text(
                             text = holding.rangeLabel(unitLabel),
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                        Text(
-                            text = holding.originalUrl ?: "링크 없음",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        val finalUrl = holding.finalUrl
-                        if (repeatedUrl && !finalUrl.isNullOrBlank() && finalUrl != holding.originalUrl) {
-                            Text(
-                                text = "작품 주소 $finalUrl",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
+                        HoldingLinkAddress(address = addressFor(holding))
                     }
                 }
             }
         }
+    }
+}
+
+internal fun LibraryPlatformHolding.displayedAddress(showFinalUrl: Boolean): DisplayedLinkAddress {
+    val visibleFinalUrl = finalUrl?.takeIf { it.isNotBlank() && it != originalUrl && (showFinalUrl || originalUrl == null) }
+    return DisplayedLinkAddress(originalUrl, visibleFinalUrl)
+}
+
+@Composable
+internal fun HoldingLinkAddress(address: DisplayedLinkAddress) {
+    Text(
+        text = address.originalUrl ?: "링크 없음",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    address.finalUrl?.let { finalUrl ->
+        Text(
+            text = "작품 주소 $finalUrl",
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }

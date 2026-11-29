@@ -1,7 +1,6 @@
 package io.github.sekari.data
 
 import android.content.Context
-import androidx.room.AutoMigration
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
@@ -109,6 +108,8 @@ data class HoldingRange(
     init {
         require(startNumber in 1..endNumber) { "1 이상의 시작 번호와 그 이상의 끝 번호를 입력해 주세요." }
     }
+
+    internal fun overlaps(numbers: LongRange): Boolean = numbers.first <= endNumber && startNumber <= numbers.last
 }
 
 data class LibraryEntry(
@@ -195,6 +196,14 @@ interface LibraryDao {
         unit: EditionUnit?,
     ): Long?
 
+    @Query(
+        """
+        DELETE FROM editions WHERE id = :editionId AND unit = '$UNSPECIFIED_UNIT'
+          AND NOT EXISTS (SELECT 1 FROM platform_links WHERE editionId = :editionId)
+        """,
+    )
+    suspend fun deleteEmptyUnspecifiedEdition(editionId: Long)
+
     @Query("SELECT * FROM platform_links WHERE editionId = :editionId AND url = :url ORDER BY id LIMIT 1")
     suspend fun findLink(
         editionId: Long,
@@ -249,6 +258,9 @@ interface LibraryDao {
         platform: String,
     ): List<HoldingRange>
 
+    @Query("SELECT EXISTS (SELECT 1 FROM holding_ranges WHERE platformLinkId = :linkId)")
+    suspend fun hasHoldingRanges(linkId: Long): Boolean
+
     @Insert
     suspend fun insertWork(work: Work): Long
 
@@ -269,13 +281,17 @@ interface LibraryDao {
 }
 
 @Database(
-    entities = [Work::class, Edition::class, PlatformLink::class, HoldingRange::class],
-    version = 3,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    entities = [
+        Work::class, Edition::class, PlatformLink::class, HoldingRange::class,
+        WorkMergeCommit::class,
+    ],
+    version = 1,
     exportSchema = true,
 )
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun dao(): LibraryDao
+
+    abstract fun workMergeDao(): WorkMergeDao
 
     companion object {
         fun create(context: Context): LibraryDatabase =
@@ -284,7 +300,6 @@ abstract class LibraryDatabase : RoomDatabase() {
                     context.applicationContext,
                     LibraryDatabase::class.java,
                     "sekari.db",
-                ).addMigrations(MIGRATION_2_3)
-                .build()
+                ).build()
     }
 }

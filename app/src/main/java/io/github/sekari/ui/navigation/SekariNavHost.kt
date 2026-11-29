@@ -22,7 +22,9 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import io.github.sekari.feature.library.LibraryRoute
+import io.github.sekari.feature.library.ShareRejectionQueue
 import io.github.sekari.feature.library.detail.DetailRoute
+import io.github.sekari.feature.library.merge.WorkMergeRoute
 import io.github.sekari.feature.library.registration.RegistrationRoute
 import io.github.sekari.feature.settings.navigation.navigateSettings
 import io.github.sekari.feature.settings.navigation.settingsEntries
@@ -44,7 +46,8 @@ private fun detailPopTransition() = EnterTransition.None togetherWith slideOutHo
 internal fun SekariNavHost(
     snackbar: SnackbarHostState,
     onMessage: (String) -> Unit,
-    pendingShare: SekariDestination.Registration?,
+    pendingShare: PendingShare?,
+    shareRejections: ShareRejectionQueue,
     onShareHandled: (SekariDestination.Registration) -> Unit,
 ) {
     val activityOwner = checkNotNull(LocalViewModelStoreOwner.current)
@@ -53,23 +56,36 @@ internal fun SekariNavHost(
     val onAdd: () -> Unit = { backStack.openRegistration() }
     val top = backStack.lastOrNull()
     val latestShare by rememberUpdatedState(newValue = pendingShare)
+    if (top !is SekariDestination.WorkMerge) {
+        LaunchedEffect(key1 = shareRejections) {
+            shareRejections.deliverTo(onMessage)
+        }
+    }
+
+    fun openShare(share: SekariDestination.Registration) {
+        if (latestShare?.destination == share) {
+            backStack.openSharedRegistration(share)
+            onShareHandled(share)
+        }
+    }
     LaunchedEffect(
         key1 = pendingShare,
         key2 = top,
     ) {
-        if (pendingShare == null || top is SekariDestination.Detail || (top is SekariDestination.Registration && top != pendingShare)) {
+        val share = pendingShare?.destination ?: return@LaunchedEffect
+        if (top is SekariDestination.Detail || top is SekariDestination.WorkMerge ||
+            (top is SekariDestination.Registration && top != share)
+        ) {
             return@LaunchedEffect
         }
-        backStack.openSharedRegistration(pendingShare)
-        onShareHandled(pendingShare)
+        openShare(share)
     }
 
     fun closeDestination(destination: NavKey) {
         if (backStack.lastOrNull() == destination) {
-            val pending = latestShare?.takeUnless { it == destination }
+            val pending = latestShare?.destination?.takeUnless { it == destination }
             if (pending != null) {
-                backStack.openSharedRegistration(pending)
-                onShareHandled(pending)
+                openShare(pending)
             } else {
                 onBack()
             }
@@ -110,7 +126,11 @@ internal fun SekariNavHost(
                     metadata = if (key is SekariDestination.Detail) detailTransitions else emptyMap(),
                 ) { entryKey ->
                     val destination = entryKey as SekariDestination
-                    val replacement = latestShare?.takeIf { it != destination && backStack.lastOrNull() == destination }
+                    val openSharedPreview = destination is SekariDestination.Registration && destination.sharedText != null
+                    val replacement = latestShare
+                        ?.takeUnless { it.waitsForOpenPreview && openSharedPreview }
+                        ?.destination
+                        ?.takeIf { it != destination && backStack.lastOrNull() == destination }
                     val closeEntry: () -> Unit = { closeDestination(destination) }
                     shell(destination) { padding ->
                         when (destination) {
@@ -131,6 +151,35 @@ internal fun SekariNavHost(
                                     onClose = closeEntry,
                                     hasIncomingShare = replacement != null,
                                     onKeepCurrentDraft = { replacement?.let(onShareHandled) },
+                                    onMerge = {
+                                        if (backStack.lastOrNull() == destination) {
+                                            backStack.add(SekariDestination.WorkMerge(destination.workId))
+                                        }
+                                    },
+                                )
+                            }
+
+                            is SekariDestination.WorkMerge -> {
+                                WorkMergeRoute(
+                                    workId = destination.workId,
+                                    operationId = destination.operationId,
+                                    shareRejections = shareRejections,
+                                    incomingShareId = replacement?.id,
+                                    onKeepComparison = { replacement?.let(onShareHandled) },
+                                    onOpenShare = {
+                                        if (backStack.lastOrNull() == destination) replacement?.let(::openShare)
+                                    },
+                                    active = backStack.lastOrNull() == destination,
+                                    onClose = { if (backStack.lastOrNull() == destination) onBack() },
+                                    onOpenWork = { workId ->
+                                        if (backStack.lastOrNull() == destination) {
+                                            backStack.goBack()
+                                            if (backStack.lastOrNull() != SekariDestination.Detail(workId)) {
+                                                backStack.goBack()
+                                                backStack.openWork(workId)
+                                            }
+                                        }
+                                    },
                                 )
                             }
 

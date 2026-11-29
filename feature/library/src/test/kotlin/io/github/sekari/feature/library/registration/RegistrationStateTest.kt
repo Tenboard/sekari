@@ -273,7 +273,7 @@ class RegistrationStateTest {
                 volumes.copy(id = 6, ranges = listOf(RegistrationRange(7, " 1 ", "3"), RegistrationRange(8, "7", "7"))),
             )
 
-        assertEquals("네이버 시리즈 · 리디 6권, 2화", registrationPlatformSummary(items))
+        assertEquals(listOf("네이버 시리즈", "리디 6권, 2화"), registrationPlatformSummaries(items))
     }
 
     @Test
@@ -288,8 +288,8 @@ class RegistrationStateTest {
             )
         val incomplete = listOf(RegistrationItem(7), unknown)
 
-        assertEquals("", registrationPlatformSummary(incomplete))
-        assertEquals("리디", registrationPlatformSummary(incomplete + ridi))
+        assertEquals(emptyList<String>(), registrationPlatformSummaries(incomplete))
+        assertEquals(listOf("리디"), registrationPlatformSummaries(incomplete + ridi))
     }
 
     @Test
@@ -298,7 +298,7 @@ class RegistrationStateTest {
         val volumes = rangeState("1", last).items.single()
         val duplicate = volumes.copy(id = 3, ranges = listOf(RegistrationRange(4, last, last)))
 
-        assertEquals("리디 ${Long.MAX_VALUE}권", registrationPlatformSummary(listOf(volumes, duplicate)))
+        assertEquals(listOf("리디 ${Long.MAX_VALUE}권"), registrationPlatformSummaries(listOf(volumes, duplicate)))
     }
 
     @Test

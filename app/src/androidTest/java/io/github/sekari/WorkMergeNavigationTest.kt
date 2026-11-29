@@ -506,7 +506,7 @@ class WorkMergeNavigationTest {
             compose.onNodeWithTag("range-start-2").performScrollTo().performTextReplacement(range.first.toString())
             compose.onNodeWithTag("range-end-2").performScrollTo().performTextReplacement(range.last.toString())
         }
-        compose.onNodeWithTag("registerBook").performScrollTo().performClick()
+        compose.onNodeWithTag("registerBook").performClick()
         awaitCard(title)
     }
 

@@ -91,6 +91,7 @@ class RegistrationScreenTest {
         field("range-end-${extra.id}").performTextInput("7")
         val beforeCollapse = current()
         click("togglePlatform-${first.id}")
+        compose.onNodeWithTag("togglePlatform-${first.id}").assertTextContains("1~3권, 7~7권 · 링크 입력됨")
         compose.onNodeWithTag("link-${first.id}").assertIsNotDisplayed()
         compose.onNodeWithTag("range-end-${extra.id}").assertIsNotDisplayed()
         assertEquals(beforeCollapse, current())
@@ -101,8 +102,9 @@ class RegistrationScreenTest {
         field("range-start-${extra.id}").assertTextContains("7")
         field("range-end-${extra.id}").assertTextContains("7")
         assertEquals(beforeCollapse, current())
-        click("addPlatform")
+        compose.onNodeWithTag("addPlatform").assertIsDisplayed().performClick()
         val second = current().items.last()
+        compose.onNodeWithTag("togglePlatform-${second.id}").assertIsDisplayed()
         choosePlatform(second.id, Platform.NAVER_SERIES)
         field("link-${second.id}").performTextInput("https://naver.me/5FERtD2Z")
         click("unit-episode-${second.id}")
@@ -126,6 +128,19 @@ class RegistrationScreenTest {
         assertEquals(first.ranges.single().id, remaining.ranges.single().id)
         assertEquals("1", remaining.ranges.single().start)
         assertEquals("3", remaining.ranges.single().end)
+    }
+
+    @Test
+    fun onlyAddingAPlatformExpandsTheSheetAndRevealsTheNewRow() {
+        compose.setContent { Registration(initial = RegistrationUiState(items = emptyList())) }
+        compose.onNodeWithContentDescription("작품 초기화").performClick()
+        assertEquals(1, current().items.size)
+        val sheet = compose.onNodeWithTag("registrationSheet")
+        sheet.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "반쯤 열림"))
+        compose.onNodeWithTag("addPlatform").assertIsDisplayed().performClick()
+        assertEquals(2, current().items.size)
+        sheet.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "펼쳐짐"))
+        compose.onNodeWithTag("togglePlatform-${current().items.last().id}").assertIsDisplayed()
     }
 
     @Test
@@ -158,7 +173,6 @@ class RegistrationScreenTest {
         assertTrue(current().validation.isValid)
         compose
             .onNodeWithTag("registerBook")
-            .performScrollTo()
             .assertIsEnabled()
             .performClick()
         assertEquals(1, registrations)
@@ -217,21 +231,47 @@ class RegistrationScreenTest {
         compose.mainClock.autoAdvance = false
         compose.setContent { Registration(initial = initial) }
         compose.mainClock.advanceTimeBy(400)
-        val tags = listOf("registrationTitle", "registrationAuthor", "pickCover")
-        val firstFrame = tags.associateWith {
+        val tags =
+            listOf("registrationTitleLoading", "registrationAuthorLoading", "registrationCoverLoading", "registrationHeroTitleLoading")
+        val baseline = tags.associateWith { tag ->
             compose
-                .onNodeWithTag(it)
+                .onNodeWithTag(tag, useUnmergedTree = true)
                 .assertIsDisplayed()
                 .captureToImage()
                 .asAndroidBitmap()
         }
-
-        compose.mainClock.advanceTimeBy(480)
-
-        for (tag in tags) {
-            val nextFrame = compose.onNodeWithTag(tag).captureToImage().asAndroidBitmap()
-            assertFalse("$tag should shimmer during lookup", firstFrame.getValue(tag).sameAs(nextFrame))
+        val animated = mutableSetOf<String>()
+        repeat(14) {
+            compose.mainClock.advanceTimeBy(128)
+            for (tag in tags - animated) {
+                val frame = compose.onNodeWithTag(tag, useUnmergedTree = true).captureToImage().asAndroidBitmap()
+                if (!baseline.getValue(tag).sameAs(frame)) animated.add(tag)
+            }
         }
+        assertEquals(tags.toSet(), animated)
+    }
+
+    @Test
+    fun sharedLookupKeepsKnownTitleWhileOnlyMissingFieldsLoad() {
+        val item = populated().items.single()
+        compose.setContent {
+            Registration(
+                initial = populated().copy(
+                    author = "",
+                    metadata = RegistrationMetadataState.Loading(1, item.id, item.rawLink, item.platform),
+                ),
+                shared = true,
+            )
+        }
+        compose.onNodeWithTag("sharedWorkTitle").assertIsDisplayed().assertTextContains("마남 이치")
+        compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
+        compose.onNodeWithTag("registrationTitleLoading", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("registrationAuthorLoading", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("registrationCoverLoading", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("registerBook").assertIsDisplayed().assertIsNotEnabled()
+        click("cancelMetadata")
+        compose.onNodeWithTag("registrationCoverLoading", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("registerBook").assertIsEnabled()
     }
 
     @Test
@@ -321,7 +361,7 @@ class RegistrationScreenTest {
         expand()
         cover.assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(64.dp)
         val small = cover.fetchSemanticsNode().boundsInRoot
-        val heading = compose.onNodeWithText("작품 정보").fetchSemanticsNode().boundsInRoot
+        val heading = compose.onNodeWithText("작품 공통 정보").fetchSemanticsNode().boundsInRoot
         assertEquals(heading.center.y, small.center.y, 1f)
         val expandedY = handle.fetchSemanticsNode().boundsInRoot.top
         val travel = collapsedY - expandedY
@@ -384,11 +424,11 @@ class RegistrationScreenTest {
     fun aTitleWithoutAKindShowsTheReasonAndCannotBeRegistered() {
         compose.setContent { Registration(initial = RegistrationUiState(title = "종류 선택 필요")) }
         expand()
-        compose.onNodeWithTag("registerBook").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("registerBook").assertIsNotEnabled()
         compose.onNodeWithText("작품 종류를 선택해 주세요.").performScrollTo().assertIsDisplayed()
 
         click("kind-COMIC")
-        compose.onNodeWithTag("registerBook").performScrollTo().assertIsEnabled()
+        compose.onNodeWithTag("registerBook").assertIsEnabled()
         assertEquals(RegistrationKind.COMIC, current().kind)
     }
 
@@ -483,7 +523,7 @@ class RegistrationScreenTest {
                 .single { it.id != originalRange.id }
         field("range-start-${added.id}").performTextInput("9")
         field("range-end-${added.id}").performTextInput("10")
-        click("addPlatform")
+        compose.onNodeWithTag("addPlatform").assertIsDisplayed().performClick()
         val second = current().items.single { it.id != originalItem.id }
         choosePlatform(second.id, Platform.KAKAO_PAGE)
         field("link-${second.id}").performTextInput("https://page.kakao.com/content/52742170/")
@@ -534,7 +574,6 @@ class RegistrationScreenTest {
         field("range-end-${range.id}").assertIsDisplayed().assertTextContains("12")
         compose
             .onNodeWithTag("registerBook")
-            .performScrollTo()
             .assertIsDisplayed()
             .assertIsEnabled()
         compose.onNodeWithContentDescription("작품 추가 닫기").assertIsDisplayed().performClick()
@@ -603,6 +642,7 @@ class RegistrationScreenTest {
     private fun Registration(
         initial: RegistrationUiState = RegistrationUiState(),
         dark: Boolean = false,
+        shared: Boolean = false,
         coverReadyForSave: Boolean = true,
         saving: Boolean = false,
     ) {
@@ -622,6 +662,7 @@ class RegistrationScreenTest {
                 coverLoading = false,
                 snackbar = remember { SnackbarHostState() },
                 onPickCover = { pickedCovers++ },
+                onCloseSharedDraft = if (shared) ({}) else null,
                 coverReadyForSave = coverReadyForSave,
                 saving = saving,
                 onRegister = { registrations++ },

@@ -76,11 +76,10 @@ class PlatformPriorityIntegrationTest {
             compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
             compose.onNodeWithTag("kind-COMIC").performScrollTo().performClick()
             enterPlatform(1, 2, "RIDI", ridiUrl)
-            compose.onNodeWithTag("addPlatform").performScrollTo().performClick()
+            compose.onNodeWithTag("addPlatform").performClick()
             enterPlatform(3, 4, "KAKAO_PAGE", kakaoUrl)
             compose
                 .onNodeWithTag("registerBook")
-                .performScrollTo()
                 .assertIsEnabled()
                 .performClick()
             openWork()

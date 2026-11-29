@@ -165,7 +165,7 @@ private fun LibraryGrid(
         key2 = search,
     ) { items.orEmpty().filter { it.title.contains(search, ignoreCase = true) } }
     val titleLines = if (LocalDensity.current.fontScale >= 1.5f) 3 else 2
-    val shimmer = if (shelf is LibraryShelfState.Loading && items == null) rememberShelfShimmer() else null
+    val shimmer = if (shelf is LibraryShelfState.Loading && items == null) rememberSkeletonProgress() else null
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
         modifier = Modifier
@@ -189,7 +189,7 @@ private fun LibraryGrid(
                         modifier = Modifier.semantics { heading() },
                     )
                     if (shimmer != null) {
-                        ShelfSkeletonBlock(
+                        SkeletonBlock(
                             progress = shimmer,
                             modifier = Modifier
                                 .size(width = 36.dp, height = 18.dp)

@@ -228,7 +228,6 @@ class RegistrationMetadataIntegrationTest {
             compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             compose
                 .onNodeWithTag("registerBook")
-                .performScrollTo()
                 .assertIsEnabled()
                 .performClick()
             compose.waitUntil(5_000) { session.model.closed.value }
@@ -462,7 +461,6 @@ class RegistrationMetadataIntegrationTest {
                 compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
                 compose
                     .onNodeWithTag("registerBook")
-                    .performScrollTo()
                     .assertIsEnabled()
                     .performClick()
                 compose.waitUntil(5_000) { session.model.closed.value }
@@ -630,7 +628,6 @@ class RegistrationMetadataIntegrationTest {
                 compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
                 compose
                     .onNodeWithTag("registerBook")
-                    .performScrollTo()
                     .assertIsEnabled()
                     .performClick()
                 compose.waitUntil(5_000) { session.model.closed.value }
@@ -659,7 +656,7 @@ class RegistrationMetadataIntegrationTest {
             val title = "표지 없는 작품"
             compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
             compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
-            val button = compose.onNodeWithTag("registerBook").performScrollTo().assertIsEnabled()
+            val button = compose.onNodeWithTag("registerBook").assertIsEnabled()
             try {
                 button.performSemanticsAction(SemanticsActions.OnClick) { click ->
                     click()
@@ -696,7 +693,7 @@ class RegistrationMetadataIntegrationTest {
             compose.onNodeWithTag("unit-volume-1").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             compose.onNodeWithTag("range-start-2").performScrollTo().performTextReplacement("2")
             compose.onNodeWithTag("range-end-2").performScrollTo().performTextReplacement("4")
-            compose.onNodeWithTag("registerBook").performScrollTo().performClick()
+            compose.onNodeWithTag("registerBook").performClick()
 
             compose.waitUntil(5_000) {
                 session.model.workChoice.value != null && !session.model.saving.value
@@ -764,7 +761,6 @@ class RegistrationMetadataIntegrationTest {
             compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             compose
                 .onNodeWithTag("registerBook")
-                .performScrollTo()
                 .assertIsEnabled()
                 .performSemanticsAction(SemanticsActions.OnClick)
 
@@ -805,7 +801,6 @@ class RegistrationMetadataIntegrationTest {
                 compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
                 compose
                     .onNodeWithTag("registerBook")
-                    .performScrollTo()
                     .assertIsEnabled()
                     .performSemanticsAction(SemanticsActions.OnClick)
 
@@ -841,7 +836,6 @@ class RegistrationMetadataIntegrationTest {
             compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             compose
                 .onNodeWithTag("registerBook")
-                .performScrollTo()
                 .assertIsEnabled()
                 .performSemanticsAction(SemanticsActions.OnClick)
 
@@ -871,7 +865,6 @@ class RegistrationMetadataIntegrationTest {
             compose.onNodeWithTag("link-1").performScrollTo().performTextReplacement(url)
             compose
                 .onNodeWithTag("registerBook")
-                .performScrollTo()
                 .assertIsEnabled()
                 .performSemanticsAction(SemanticsActions.OnClick)
             compose.waitUntil(5_000) {
@@ -916,7 +909,6 @@ class RegistrationMetadataIntegrationTest {
                 compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
                 compose
                     .onNodeWithTag("registerBook")
-                    .performScrollTo()
                     .assertIsEnabled()
                     .performClick()
                 compose.waitUntil(5_000) { committed.isCompleted }
@@ -959,7 +951,7 @@ class RegistrationMetadataIntegrationTest {
                 val previousNames = savedDirectory.list().orEmpty().toSet()
                 preview.writeBytes(byteArrayOf())
 
-                val button = compose.onNodeWithTag("registerBook").performScrollTo().assertIsEnabled()
+                val button = compose.onNodeWithTag("registerBook").assertIsEnabled()
                 button.performClick()
                 compose.waitUntil(5_000) { session.messages.isNotEmpty() && !session.model.saving.value }
                 assertEquals("표지 파일이 비어 있습니다.", session.messages.single())
@@ -972,7 +964,7 @@ class RegistrationMetadataIntegrationTest {
 
                 val replacement = selectManualCover(session, Color.BLUE)
                 val expectedBytes = replacement.readBytes()
-                button.performScrollTo().performClick()
+                button.performClick()
                 compose.waitUntil(5_000) { session.model.closed.value }
                 val name = requireNotNull(library.coverNames(title).single())
                 assertEquals(draft.toNewWorkRequest().copy(coverFileName = name), requests.single())
@@ -1001,7 +993,7 @@ class RegistrationMetadataIntegrationTest {
                 val preview = selectManualCover(session)
                 val expected = preview.readBytes()
                 compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
-                val button = compose.onNodeWithTag("registerBook").performScrollTo().assertIsEnabled()
+                val button = compose.onNodeWithTag("registerBook").assertIsEnabled()
                 button.performClick()
                 compose.waitUntil(5_000) { attempts.size == 1 && !session.model.saving.value }
                 assertTrue(library.coverNames(title).isEmpty())

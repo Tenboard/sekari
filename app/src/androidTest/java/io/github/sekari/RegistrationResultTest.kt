@@ -113,7 +113,7 @@ class RegistrationResultTest {
             compose.onNodeWithText("링크 정보 사용").performClick()
             compose.onNodeWithTag("kind-UNKNOWN").performScrollTo().assertIsSelected()
             compose.onNodeWithTag("link-1").performScrollTo().assertTextContains(sharedUrl, substring = true)
-            compose.onNodeWithTag("registerBook").performScrollTo().assertIsNotEnabled()
+            compose.onNodeWithTag("registerBook").assertIsNotEnabled()
             compose.onNodeWithTag("cancelSharedDraft").performClick()
             compose.waitUntil(timeoutMillis = 5.seconds.inWholeMilliseconds) {
                 compose.onAllNodesWithTag("tab-LIBRARY").fetchSemanticsNodes().isNotEmpty()
@@ -541,10 +541,10 @@ class RegistrationResultTest {
         compose.onNodeWithTag("kind-COMIC").performScrollTo().performClick()
         enterHolding(1, 2, "RIDI", "volume", volumeUrl, "3")
         if (includeEpisode) {
-            compose.onNodeWithTag("addPlatform").performScrollTo().performClick()
+            compose.onNodeWithTag("addPlatform").performClick()
             enterHolding(3, 4, "NAVER_SERIES", "episode", episodeUrl, "12")
         }
-        compose.onNodeWithTag("registerBook").performScrollTo().performClick()
+        compose.onNodeWithTag("registerBook").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(title, substring = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
@@ -680,7 +680,7 @@ class RegistrationResultTest {
         compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
         compose.onNodeWithTag("kind-COMIC").performScrollTo().performClick()
         pickCover(Color.RED)
-        compose.onNodeWithTag("registerBook").performScrollTo().performClick()
+        compose.onNodeWithTag("registerBook").performClick()
 
         awaitShelfCover { pixel -> Color.red(pixel) > 240 && Color.green(pixel) < 10 && Color.blue(pixel) < 10 }
     }
@@ -767,13 +767,13 @@ class RegistrationResultTest {
         assertTrue(firstPreview.delete())
 
         val register = compose.onNodeWithTag("registerBook")
-        register.performScrollTo().assertIsEnabled().performClick()
+        register.assertIsDisplayed().assertIsEnabled().performClick()
         val copyFailure = "선택한 표지 파일을 찾을 수 없습니다."
         assertSnackbar(copyFailure)
-        register.performScrollTo()
+        register.assertIsDisplayed()
         val buttonBounds = register.fetchSemanticsNode().boundsInRoot
         val errorBounds = compose.onNodeWithText(copyFailure).fetchSemanticsNode().boundsInRoot
-        assertTrue("실패 안내가 등록 버튼을 가립니다.", buttonBounds.bottom <= errorBounds.top)
+        assertTrue("실패 안내가 등록 버튼을 가립니다.", errorBounds.bottom <= buttonBounds.top)
         compose.onNodeWithTag("tab-LIBRARY").assertDoesNotExist()
         compose.onNodeWithTag("registrationTitle").assertTextContains(title)
         compose.onNodeWithTag("registrationAuthor").assertTextContains(author)
@@ -785,7 +785,7 @@ class RegistrationResultTest {
 
         val replacement = pickCover(Color.BLUE).readBytes()
         assertFalse(firstBytes.contentEquals(replacement))
-        register.performScrollTo().assertIsEnabled().performClick()
+        register.assertIsDisplayed().assertIsEnabled().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("tab-LIBRARY").fetchSemanticsNodes().isNotEmpty() }
         assertSnackbar("새 작품을 등록했어요.")
         compose.onNodeWithTag("tab-LIBRARY").assertIsDisplayed()

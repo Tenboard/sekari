@@ -1,31 +1,22 @@
 package io.github.sekari.feature.library.registration
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetScaffold
@@ -33,7 +24,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,33 +37,24 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.sekari.data.model.Platform
 import io.github.sekari.domain.model.countDistinctOwnedNumbers
+import io.github.sekari.feature.library.rememberSkeletonProgress
 import io.github.sekari.ui.theme.SekariTheme
 import kotlinx.coroutines.launch
 import java.io.File
@@ -94,12 +75,34 @@ internal fun RegistrationScreen(
     onCloseSharedDraft: (() -> Unit)? = null,
     onAction: (RegistrationAction) -> Unit,
 ) {
+    val shimmer = if (state.lookingUp) rememberSkeletonProgress() else null
+    val validation = remember(state) { state.validation }
+    val enabled = !state.inputLocked && !saving
+    var commonExpanded by rememberSaveable { mutableStateOf(true) }
+    var requestedPlatformId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(key1 = state.lookingUp) {
+        if (state.lookingUp) commonExpanded = true
+    }
+    val actions: @Composable () -> Unit = {
+        RegistrationActions(
+            snackbar = snackbar,
+            canAdd = enabled,
+            canSave = enabled && !coverLoading && coverReadyForSave && validation.isValid,
+            saving = saving,
+            onAdd = {
+                requestedPlatformId = state.nextId
+                onAction(RegistrationAction.AddItem)
+            },
+            onSave = onRegister,
+        )
+    }
     val coverPicker: @Composable (Modifier) -> Unit = { coverModifier ->
         RegistrationCoverPicker(
             file = coverFile,
             title = state.title,
             preview = coverPreview,
             inputLocked = state.inputLocked,
+            shimmer = shimmer,
             coverLoading = coverLoading,
             enabled = !saving,
             onPickCover = onPickCover,
@@ -111,10 +114,13 @@ internal fun RegistrationScreen(
         SharedWorkPreviewScreen(
             state = state,
             coverLoading = coverLoading,
-            coverReadyForSave = coverReadyForSave,
+            validation = validation,
+            shimmer = shimmer,
+            commonExpanded = commonExpanded,
+            requestedPlatformId = requestedPlatformId,
+            onToggleCommon = { commonExpanded = !commonExpanded },
+            actions = actions,
             saving = saving,
-            snackbar = snackbar,
-            onRegister = onRegister,
             onAction = onAction,
             onClose = onCloseSharedDraft,
             cover = coverPicker,
@@ -156,7 +162,11 @@ internal fun RegistrationScreen(
                 },
                 actions = {
                     TextButton(
-                        onClick = { onAction(RegistrationAction.Reset) },
+                        onClick = {
+                            commonExpanded = true
+                            requestedPlatformId = null
+                            onAction(RegistrationAction.Reset)
+                        },
                         enabled = !saving,
                         modifier = Modifier
                             .padding(end = 8.dp)
@@ -173,13 +183,7 @@ internal fun RegistrationScreen(
                 },
             )
         },
-        bottomBar = {
-            SnackbarHost(
-                hostState = snackbar,
-                modifier = Modifier
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)),
-            )
-        },
+        bottomBar = actions,
     ) { outerPadding ->
         var contentCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
         BoxWithConstraints(
@@ -206,6 +210,7 @@ internal fun RegistrationScreen(
             BottomSheetScaffold(
                 scaffoldState = scaffoldState,
                 sheetPeekHeight = peekHeight,
+                sheetContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                 sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                 // The sheet's drag handler otherwise consumes taps while it is animating.
                 sheetSwipeEnabled = !sheetState.isAnimationRunning,
@@ -242,9 +247,9 @@ internal fun RegistrationScreen(
                                 .heightIn(min = 64.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = "작품 정보",
-                                style = MaterialTheme.typography.titleLarge,
+                            RegistrationCommonHeader(
+                                expanded = commonExpanded,
+                                onToggle = { commonExpanded = !commonExpanded },
                                 modifier = Modifier.weight(1f),
                             )
                             Spacer(
@@ -257,43 +262,27 @@ internal fun RegistrationScreen(
                         RegistrationForm(
                             state = state,
                             fetchEnabled = !coverLoading,
-                            coverReadyForSave = coverReadyForSave && !coverLoading,
+                            validation = validation,
+                            shimmer = shimmer,
+                            commonExpanded = commonExpanded,
+                            requestedPlatformId = requestedPlatformId,
+                            onPlatformAdded = { if (!compactWindow && sheetState.hasExpandedState) sheetState.expand() },
                             saving = saving,
-                            onRegister = onRegister,
                             onAction = onAction,
                             modifier = Modifier.weight(1f),
                         )
                     }
                 },
             ) {
-                Row(
+                RegistrationHero(
+                    state = state,
+                    emptyTitle = "새 작품",
+                    shimmer = shimmer,
                     modifier = Modifier
-                        .fillMaxWidth()
                         .onSizeChanged { coverAreaHeight = it.height }
-                        .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp)
-                        .testTag("coverArea"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
-                ) {
-                    Column(modifier = Modifier.weight(1f, fill = false)) {
-                        Text(text = state.title.ifEmpty { "작품을 등록해주세요" })
-                        val platformSummary = registrationPlatformSummary(state.items)
-                        if (platformSummary.isNotEmpty()) {
-                            Text(
-                                text = platformSummary,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-
-                    Spacer(
-                        modifier = Modifier
-                            .size(80.dp, 120.dp)
-                            .coverAnchor(contentCoordinates) { largeCoverBounds = it },
-                    )
+                        .padding(start = horizontalPadding, end = horizontalPadding, top = 4.dp, bottom = 8.dp),
+                ) { modifier ->
+                    Spacer(modifier = modifier.coverAnchor(contentCoordinates) { largeCoverBounds = it })
                 }
             }
             coverPicker(
@@ -327,46 +316,18 @@ internal fun RegistrationScreen(
     }
 }
 
-internal fun registrationPlatformSummary(items: List<RegistrationItem>): String =
+internal fun registrationPlatformSummaries(items: List<RegistrationItem>): List<String> =
     items
         .filter { it.platform != Platform.UNKNOWN }
         .groupBy { it.platform }
         .entries
-        .joinToString(" · ") { (platform, platformItems) ->
+        .map { (platform, platformItems) ->
             val counts = RegistrationUnit.entries.mapNotNull { unit ->
                 val ranges = platformItems.filter { it.unit == unit }.flatMap { it.ranges }.mapNotNull { it.toNumberRange() }
                 if (ranges.isEmpty()) null else "${ranges.countDistinctOwnedNumbers()}${unit.label}"
             }
             if (counts.isEmpty()) platform.label else "${platform.label} ${counts.joinToString(", ")}"
         }
-
-@Composable
-internal fun RegistrationSkeleton(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "Registration shimmer")
-    val progress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(animation = tween(durationMillis = 1000, easing = LinearEasing)),
-        label = "Band position",
-    )
-    val surface = MaterialTheme.colorScheme.surfaceContainerHighest
-    val base = lerp(surface, MaterialTheme.colorScheme.onSurface, 0.08f)
-    val highlight = lerp(surface, Color.White, 0.18f)
-    Box(
-        modifier = modifier
-            .clip(MaterialTheme.shapes.small)
-            .background(base)
-            .drawWithCache {
-                val band = Size(size.width * 0.65f, size.height)
-                val brush = Brush.horizontalGradient(listOf(base, highlight, base))
-                onDrawBehind {
-                    translate(left = (size.width + band.width) * progress - band.width) {
-                        drawRect(brush = brush, size = band)
-                    }
-                }
-            }.clearAndSetSemantics {},
-    )
-}
 
 @Preview(name = "표지 중심 등록", widthDp = 360, heightDp = 800, showBackground = true)
 @Composable

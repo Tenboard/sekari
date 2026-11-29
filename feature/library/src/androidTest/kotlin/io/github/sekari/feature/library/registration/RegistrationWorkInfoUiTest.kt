@@ -255,7 +255,7 @@ class RegistrationWorkInfoUiTest {
                 val temporary = requireNotNull(session.model.coverFile.value)
                 compose.runOnIdle { session.snackbar.currentSnackbarData?.dismiss() }
                 enterEpisodeRange()
-                compose.onNodeWithTag("registerBook").performScrollTo().performClick()
+                compose.onNodeWithTag("registerBook").performClick()
                 compose.onNodeWithTag("matchingWorkDialog").assertIsDisplayed()
                 assertEquals(
                     1,
@@ -314,7 +314,7 @@ class RegistrationWorkInfoUiTest {
                 val temporary = requireNotNull(session.model.coverFile.value)
                 compose.runOnIdle { session.snackbar.currentSnackbarData?.dismiss() }
                 enterEpisodeRange()
-                compose.onNodeWithTag("registerBook").performScrollTo().performClick()
+                compose.onNodeWithTag("registerBook").performClick()
                 compose.onNodeWithTag("saveAsNewWork").assertIsEnabled().performClick()
                 awaitSaved(session)
 
@@ -374,7 +374,7 @@ class RegistrationWorkInfoUiTest {
                 compose.waitUntil(timeoutMillis = timeout) {
                     session.model.state.value.kind == RegistrationKind.UNKNOWN && session.model.coverFile.value == null
                 }
-                compose.onNodeWithTag("registerBook").performScrollTo().assertIsNotEnabled()
+                compose.onNodeWithTag("registerBook").assertIsNotEnabled()
                 assertEquals(
                     2,
                     library.repository.works
@@ -383,7 +383,7 @@ class RegistrationWorkInfoUiTest {
                 )
                 compose.onNodeWithTag("kind-LIGHT_NOVEL").performScrollTo().performClick()
                 enterEpisodeRange()
-                compose.onNodeWithTag("registerBook").performScrollTo().performClick()
+                compose.onNodeWithTag("registerBook").performClick()
                 compose.onNodeWithTag("matchingWork-$novel").assertIsDisplayed()
                 compose.onNodeWithTag("matchingWork-$comic").assertDoesNotExist()
                 compose.onNodeWithTag("saveAsNewWork").performClick()
@@ -448,7 +448,7 @@ class RegistrationWorkInfoUiTest {
                 awaitAction(session)
                 compose.runOnIdle { session.snackbar.currentSnackbarData?.dismiss() }
                 compose.onNodeWithTag("unit-episode-1").performScrollTo().performClick()
-                compose.onNodeWithTag("registerBook").performScrollTo().performClick()
+                compose.onNodeWithTag("registerBook").performClick()
                 compose.onNodeWithTag("matchingWorkDialog").assertIsDisplayed()
                 compose.onNodeWithTag("addToExistingWork").assertIsEnabled()
                 compose.onNodeWithTag("saveAsNewWork").assertIsEnabled()
@@ -483,7 +483,7 @@ class RegistrationWorkInfoUiTest {
                 }
                 compose.onNodeWithText("링크 정보 사용").performClick()
                 compose.waitUntil(timeoutMillis = timeout) { session.model.state.value.kind == RegistrationKind.UNKNOWN }
-                compose.onNodeWithTag("registerBook").performScrollTo().assertIsNotEnabled()
+                compose.onNodeWithTag("registerBook").assertIsNotEnabled()
                 compose.runOnIdle {
                     assertEquals("", session.model.state.value.author)
                     assertEquals(2, session.lookups)
@@ -653,7 +653,6 @@ class RegistrationWorkInfoUiTest {
                     .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "표지를 불러오지 못했어요"))
                 compose
                     .onNodeWithTag("registerBook")
-                    .performScrollTo()
                     .assertIsEnabled()
                     .performClick()
                 awaitSaved(session)

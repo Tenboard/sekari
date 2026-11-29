@@ -682,8 +682,12 @@ class DetailScreenTest {
         }
 
         compose.onNodeWithText("작품 주소 $first").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("작품 주소 $second").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("리디 · 원본 #20").performScrollTo().performClick()
+        compose.onNodeWithText("원본 #", substring = true).assertDoesNotExist()
+        compose
+            .onNodeWithText("작품 주소 $second")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
         compose.onNodeWithTag("detailHolding-20").assertIsSelected()
         compose.onNodeWithTag("detailRangeStart").performScrollTo().performTextReplacement("4")
         compose.onNodeWithTag("detailRangeEnd").performScrollTo().performTextReplacement("4")

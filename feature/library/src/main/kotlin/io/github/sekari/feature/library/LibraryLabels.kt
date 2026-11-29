@@ -19,6 +19,42 @@ internal fun List<LongRange>.rangeLabel(unitLabel: String): String =
 internal fun platformLinkLabel(
     platform: String,
     linkId: Long,
-): String = "${platformLabel(platform)} · 원본 #$linkId"
+    showSourceNumber: Boolean,
+): String = if (showSourceNumber) "${platformLabel(platform)} · 원본 #$linkId" else platformLabel(platform)
+
+internal data class DisplayedLinkAddress(
+    val originalUrl: String?,
+    val finalUrl: String?,
+)
+
+private data class SourceLinkDescription(
+    val platform: String,
+    val address: DisplayedLinkAddress?,
+    val unit: String?,
+    val ranges: List<LongRange>,
+)
+
+internal fun <T> List<T>.numberedSourceRows(
+    linkId: (T) -> Long,
+    platform: (T) -> String,
+    address: (T) -> DisplayedLinkAddress?,
+    ranges: (T) -> List<LongRange>,
+    unit: (T) -> String? = { null },
+): Set<T> {
+    val matches = groupBy { row ->
+        SourceLinkDescription(
+            platform = platform(row),
+            address = address(row),
+            unit = unit(row),
+            ranges = ranges(row).sortedWith(compareBy(LongRange::first, LongRange::last)),
+        )
+    }
+    return buildSet {
+        for (rows in matches.values) {
+            val firstId = linkId(rows.first())
+            if (rows.any { linkId(it) != firstId }) addAll(rows)
+        }
+    }
+}
 
 internal fun workIdLabel(workId: Long): String = "작품 #$workId"

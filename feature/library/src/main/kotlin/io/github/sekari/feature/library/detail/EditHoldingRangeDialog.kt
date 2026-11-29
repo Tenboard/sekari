@@ -30,7 +30,10 @@ import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.domain.model.LibraryPlatformHolding
 import io.github.sekari.domain.model.LibraryUnitHoldings
 import io.github.sekari.domain.model.editableRanges
+import io.github.sekari.feature.library.DisplayedLinkAddress
+import io.github.sekari.feature.library.numberedSourceRows
 import io.github.sekari.feature.library.platformLinkLabel
+import io.github.sekari.feature.library.rangeLabel
 
 @Composable
 internal fun EditHoldingRangeDialog(
@@ -45,6 +48,14 @@ internal fun EditHoldingRangeDialog(
     onSaveFirstRange: (linkId: Long, range: LongRange, unit: LibraryHoldingUnit?) -> Unit,
 ) {
     val choices = remember(edition, recentRangeId) { edition.editChoices(recentRangeId) }
+    val numbered = remember(choices) {
+        choices.numberedSourceRows(
+            linkId = EditRangeChoice::linkId,
+            platform = EditRangeChoice::platform,
+            address = EditRangeChoice::address,
+            ranges = EditRangeChoice::numbers,
+        )
+    }
     val initial = choices.firstOrNull { it.isRecent } ?: choices.singleOrNull()
     var snapshot by rememberSaveable(edition.id) { mutableStateOf(initial?.snapshot) }
     var selectedUnit by rememberSaveable(edition.id) { mutableStateOf<LibraryHoldingUnit?>(null) }
@@ -124,22 +135,9 @@ internal fun EditHoldingRangeDialog(
                         onClick = null,
                     )
                     Column {
-                        val label = choice.range?.numbers?.let { numbers ->
-                            if (numbers.first ==
-                                numbers.last
-                            ) {
-                                "${numbers.first}$unitLabel"
-                            } else {
-                                "${numbers.first}~${numbers.last}$unitLabel"
-                            }
-                        } ?: "범위 미입력"
-                        Text(text = "${platformLinkLabel(choice.platform, choice.linkId)} · $label")
-                        choice.linkLabel?.let {
-                            Text(
-                                text = it,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
+                        val title = platformLinkLabel(choice.platform, choice.linkId, choice in numbered)
+                        Text(text = "$title · ${choice.numbers.rangeLabel(unitLabel)}")
+                        choice.address?.let { HoldingLinkAddress(address = it) }
                         if (choice.isRecent) {
                             Text(
                                 text = "방금 추가한 범위예요",
@@ -181,10 +179,11 @@ internal fun EditHoldingRangeDialog(
 private class EditRangeChoice(
     val linkId: Long,
     val platform: String,
-    val linkLabel: String?,
+    val address: DisplayedLinkAddress?,
     val range: EditableHoldingRange?,
     val isRecent: Boolean,
 ) {
+    val numbers = listOfNotNull(range?.numbers)
     val testTag = range?.originals?.first()?.let { "editRange-${it.rangeId}" } ?: "editRange-empty-$linkId"
 
     // A Room emission can change a grouped choice while the editor is open.
@@ -205,14 +204,14 @@ private fun LibraryUnitHoldings.editChoices(recentRangeId: Long?): List<EditRang
         for ((platform, holdings) in holdingsByPlatform) {
             for (holding in holdings) {
                 if (!canEditRange(holding)) continue
-                val multipleLinks = holdings.size > 1
+                val address = if (holdings.size > 1) holding.displayedAddress(showFinalUrl = true) else null
                 val ranges = if (holding.ranges.isEmpty()) listOf(null) else holding.editableRanges(recentRangeId)
                 for (range in ranges) {
                     add(
                         EditRangeChoice(
                             linkId = holding.linkId,
                             platform = platform,
-                            linkLabel = if (multipleLinks) holding.finalUrl ?: holding.originalUrl ?: "링크 없음" else null,
+                            address = address,
                             range = range,
                             isRecent = recentRangeId != null && range?.originals?.singleOrNull()?.rangeId == recentRangeId,
                         ),

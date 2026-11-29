@@ -102,7 +102,7 @@ class EditHoldingRangeDialogTest {
         compose.onNodeWithTag("editRange-42").assertDoesNotExist()
         compose.onNodeWithText("방금 추가한 범위예요", useUnmergedTree = true).assertDoesNotExist()
         val group = compose.onNodeWithTag("editRange-91")
-        group.assertTextContains("리디 · 원본 #7 · 1~8권").performScrollTo().performClick()
+        group.assertTextContains("리디 · 1~8권").performScrollTo().performClick()
         val end = compose.onNodeWithTag("editRangeEnd")
         end.performScrollTo().performTextReplacement("7")
         compose.runOnIdle {
@@ -119,12 +119,17 @@ class EditHoldingRangeDialogTest {
 
     @Test
     fun matchingUrlsAndRangesSubmitTheLinkNamedOnTheSelectedRow() {
-        val firstLink = link.copy(linkId = 2, ranges = listOf(first))
-        val secondLink = firstLink.copy(linkId = 7, ranges = listOf(first.copy(rangeId = 42)))
+        val extra = LibraryHoldingRange(99, 9L..10L)
+        val finalUrl = "https://ridibooks.com/books/final"
+        val firstLink = link.copy(linkId = 2, finalUrl = finalUrl, ranges = listOf(first, extra))
+        val secondLink = link.copy(linkId = 7, finalUrl = finalUrl, ranges = listOf(first.copy(rangeId = 42)))
+        val differentAddress = other.copy(finalUrl = finalUrl, ranges = listOf(first.copy(rangeId = 35)))
+        val differentFinal = link.copy(linkId = 12, finalUrl = "$finalUrl/other", ranges = listOf(first.copy(rangeId = 80)))
+        val holdings = listOf(firstLink, secondLink, differentAddress, differentFinal)
         var submitted: Triple<Long, List<LibraryHoldingRange>, LongRange>? = null
         compose.setContent {
             EditHoldingRangeDialog(
-                edition = edition.copy(holdingsByPlatform = mapOf("RIDI" to listOf(firstLink, secondLink))),
+                edition = edition.copy(holdingsByPlatform = mapOf("RIDI" to holdings)),
                 unitLabel = "권",
                 recentRangeId = null,
                 saving = false,
@@ -136,6 +141,9 @@ class EditHoldingRangeDialogTest {
             )
         }
         compose.onNodeWithText("리디 · 원본 #7 · 1~3권").assertExists()
+        compose.onNodeWithTag("editRange-99").assertTextContains("리디 · 9~10권")
+        compose.onNodeWithTag("editRange-35").assertTextContains("리디 · 1~3권").assertTextContains(requireNotNull(other.originalUrl))
+        compose.onNodeWithTag("editRange-80").assertTextContains("리디 · 1~3권").assertTextContains("작품 주소 ${differentFinal.finalUrl}")
         compose.onNodeWithText("리디 · 원본 #2 · 1~3권").performScrollTo().performClick()
         compose.onNodeWithTag("editRangeEnd").performScrollTo().performTextReplacement("4")
         compose.onNodeWithTag("editRangeStart").performScrollTo().performTextReplacement("4")
@@ -145,11 +153,12 @@ class EditHoldingRangeDialogTest {
 
     @Test
     fun savesTheFirstRangeOnTheSelectedLinkInAKnownUnit() {
-        val empty = link.copy(ranges = emptyList())
+        val empty = link.copy(originalUrl = null, finalUrl = link.originalUrl, ranges = emptyList())
+        val differentFinalUrl = empty.copy(linkId = 13, finalUrl = other.originalUrl)
         var submitted: Triple<Long, LongRange, LibraryHoldingUnit?>? = null
         compose.setContent {
             EditHoldingRangeDialog(
-                edition = edition.copy(holdingsByPlatform = mapOf("RIDI" to listOf(empty, other))),
+                edition = edition.copy(holdingsByPlatform = mapOf("RIDI" to listOf(empty, differentFinalUrl, other))),
                 unitLabel = "권",
                 recentRangeId = null,
                 saving = false,
@@ -161,8 +170,11 @@ class EditHoldingRangeDialogTest {
             )
         }
         compose.onNodeWithTag("editRange-35").performScrollTo().performClick()
+        compose.onNodeWithTag("editRange-empty-13").assertTextContains("리디 · 범위 미입력").assertTextContains("작품 주소 ${other.originalUrl}")
         compose
             .onNodeWithTag("editRange-empty-7")
+            .assertTextContains("리디 · 범위 미입력")
+            .assertTextContains("작품 주소 ${link.originalUrl}")
             .performScrollTo()
             .performClick()
             .assertIsSelected()

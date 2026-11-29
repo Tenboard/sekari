@@ -41,7 +41,9 @@ import io.github.sekari.data.repository.MergeSnapshot
 import io.github.sekari.data.repository.merged
 import io.github.sekari.domain.model.countDistinctOwnedNumbers
 import io.github.sekari.domain.model.summarizeOwnedRanges
+import io.github.sekari.feature.library.DisplayedLinkAddress
 import io.github.sekari.feature.library.kindLabel
+import io.github.sekari.feature.library.numberedSourceRows
 import io.github.sekari.feature.library.platformLabel
 import io.github.sekari.feature.library.platformLinkLabel
 import io.github.sekari.feature.library.rangeLabel
@@ -59,6 +61,7 @@ internal fun CompareWorks(
     onMerge: () -> Unit,
 ) {
     val works = pair.snapshot.works.sortedBy { it.id != pair.firstId }
+    val numberedLinkIds = remember(pair.snapshot) { pair.snapshot.numberedLinkIds() }
     val problem = pair.problem
     val plan = remember(pair, choice) {
         try {
@@ -76,6 +79,7 @@ internal fun CompareWorks(
                 snapshot = pair.snapshot.forWork(work.id),
                 missingCovers = pair.missingCovers,
                 savedCoverFile = savedCoverFile,
+                numberedLinkIds = numberedLinkIds,
             )
         }
         if (problem == null) {
@@ -132,6 +136,7 @@ internal fun CompareWorks(
                     snapshot = preview,
                     missingCovers = pair.missingCovers,
                     savedCoverFile = savedCoverFile,
+                    numberedLinkIds = numberedLinkIds,
                 )
             }
             Text(text = "합치면 두 작품을 다시 분리할 수 없어요.")
@@ -148,6 +153,7 @@ internal fun MergeSnapshotView(
     snapshot: MergeSnapshot,
     missingCovers: Set<String>,
     savedCoverFile: (String) -> File?,
+    numberedLinkIds: Set<Long> = remember(snapshot) { snapshot.numberedLinkIds() },
 ) {
     for (work in snapshot.works) {
         androidx.compose.runtime.key(work.id) {
@@ -178,6 +184,7 @@ internal fun MergeSnapshotView(
                             edition = edition,
                             links = linksByEdition[edition.id].orEmpty(),
                             rangesByLink = rangesByLink,
+                            numberedLinkIds = numberedLinkIds,
                         )
                     }
                 }
@@ -186,11 +193,28 @@ internal fun MergeSnapshotView(
     }
 }
 
+private val PlatformLink.displayedAddress: DisplayedLinkAddress
+    get() = DisplayedLinkAddress(originalUrl = url, finalUrl = finalUrl)
+
+private fun MergeSnapshot.numberedLinkIds(): Set<Long> {
+    val units = editions.associate { it.id to it.unit }
+    val rangesByLink = ranges.groupBy(HoldingRange::platformLinkId, HoldingRange::numbers)
+    val numbered = links.numberedSourceRows(
+        linkId = PlatformLink::id,
+        platform = PlatformLink::platform,
+        address = PlatformLink::displayedAddress,
+        ranges = { rangesByLink[it.id].orEmpty() },
+        unit = { units.getValue(it.editionId)?.name },
+    )
+    return numbered.mapTo(mutableSetOf(), PlatformLink::id)
+}
+
 @Composable
 private fun UnitOverview(
     edition: Edition,
     links: List<PlatformLink>,
     rangesByLink: Map<Long, List<LongRange>>,
+    numberedLinkIds: Set<Long>,
 ) {
     var expanded by rememberSaveable(edition.id) { mutableStateOf(false) }
     val unit = edition.unit
@@ -222,11 +246,12 @@ private fun UnitOverview(
                 for (link in links) {
                     Column {
                         Text(
-                            text = platformLinkLabel(link.platform, link.id),
+                            text = platformLinkLabel(link.platform, link.id, link.id in numberedLinkIds),
                             style = MaterialTheme.typography.titleSmall,
                         )
-                        Text(text = link.url ?: "원본 링크 없음")
-                        link.finalUrl?.let { Text(text = "최종 주소 · $it") }
+                        val address = link.displayedAddress
+                        Text(text = address.originalUrl ?: "원본 링크 없음")
+                        address.finalUrl?.let { Text(text = "최종 주소 · $it") }
                         link.urlSource?.let { Text(text = "링크 출처 · ${it.sourceLabel()}") }
                         link.platformSource?.let { Text(text = "플랫폼 출처 · ${it.sourceLabel()}") }
                         link.rawInput?.let { Text(text = "공유 원문\n$it") }

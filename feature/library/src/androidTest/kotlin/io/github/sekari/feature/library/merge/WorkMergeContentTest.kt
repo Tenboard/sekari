@@ -8,10 +8,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -180,28 +183,71 @@ class WorkMergeContentTest {
     }
 
     @Test
-    fun mergedOriginalsWithTheSameUrlAndRangeShowTheirStoredLinkIds() {
-        val url = "https://ridibooks.com/books/100"
-        val first = PlatformLink(id = 2, editionId = 11, platform = "RIDI", url = url, rawInput = "처음 공유\n$url")
+    fun previewAndResultNumberOnlyOriginalsWithTheSamePlatformAddressAndRanges() {
+        val url = "https://link.ridi.com/shared"
+        val finalUrl = "https://ridibooks.com/books/100"
+        val differentFinal = "https://ridibooks.com/books/200"
+        val first = PlatformLink(id = 2, editionId = 11, platform = "RIDI", url = url, finalUrl = finalUrl, rawInput = "처음 공유\n$url")
         val second = first.copy(id = 7, editionId = 12, rawInput = "상대 공유\n$url")
-        val snapshot = before.copy(
-            editions = listOf(Edition(11, source.id, EditionUnit.VOLUME), Edition(12, target.id, EditionUnit.VOLUME)),
-            links = listOf(first, second),
-            ranges = listOf(HoldingRange(31, first.id, 1, 3), HoldingRange(32, second.id, 1, 3)),
+        val links = listOf(
+            first,
+            second,
+            second.copy(id = 8),
+            second.copy(id = 9, url = "$url/other"),
+            second.copy(id = 10, platform = "NAVER_SERIES"),
+            second.copy(id = 11, editionId = 13),
+            second.copy(id = 12, finalUrl = differentFinal),
         )
-        val result = pair.copy(snapshot = snapshot).merged(choice)
+        val snapshot = before.copy(
+            editions = listOf(
+                Edition(11, source.id, EditionUnit.VOLUME),
+                Edition(12, target.id, EditionUnit.VOLUME),
+                Edition(13, target.id, EditionUnit.EPISODE),
+            ),
+            links = links,
+            ranges = links.flatMap { link ->
+                val low = HoldingRange(link.id * 10, link.id, 1, 3)
+                val highStart = if (link.id == 8L) 8L else 7L
+                val high = HoldingRange(link.id * 10 + 1, link.id, highStart, highStart + 1)
+                if (link.id == second.id) listOf(high, low) else listOf(low, high)
+            },
+        )
+        val comparison = pair.copy(snapshot = snapshot)
+        var merged by mutableStateOf(false)
         compose.setContent {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                MergeSnapshotView(
-                    snapshot = result,
-                    missingCovers = emptySet(),
-                    savedCoverFile = { null },
-                )
+                if (merged) {
+                    MergeSnapshotView(
+                        snapshot = comparison.merged(choice),
+                        missingCovers = emptySet(),
+                        savedCoverFile = { null },
+                    )
+                } else {
+                    CompareWorks(
+                        pair = comparison,
+                        enabled = true,
+                        savedCoverFile = { null },
+                        choice = choice,
+                        onChoice = {},
+                        onMerge = { merged = true },
+                    )
+                }
             }
         }
-        compose.onNodeWithText("상대 · 작품 #2").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("원래 링크·범위 보기").performScrollTo().performClick()
-        compose.onNodeWithText("리디 · 원본 #2").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("리디 · 원본 #7").performScrollTo().assertIsDisplayed()
+
+        fun assertOriginals(copies: Int) {
+            val collapsed = compose.onAllNodesWithText("원래 링크·범위 보기")
+            repeat(collapsed.fetchSemanticsNodes().size) { collapsed.onFirst().performScrollTo().performClick() }
+            compose.onAllNodesWithText("리디 · 원본 #2").assertCountEquals(copies)
+            compose.onAllNodesWithText("리디 · 원본 #7").assertCountEquals(copies)
+            compose.onAllNodesWithText("원본 #", substring = true).assertCountEquals(2 * copies)
+            compose.onAllNodesWithText("$url/other").assertCountEquals(copies)
+            compose.onAllNodesWithText("최종 주소 · $differentFinal").assertCountEquals(copies)
+            compose.onAllNodesWithText("1~3화, 7~8화").assertCountEquals(copies)
+        }
+
+        assertOriginals(copies = 2)
+        compose.onNodeWithText("이 내용으로 합치기").performScrollTo().performClick()
+        assertOriginals(copies = 1)
     }
 }

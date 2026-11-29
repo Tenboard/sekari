@@ -166,6 +166,40 @@ class WorkMergeNavigationTest {
         }
 
     @Test
+    fun editsOnlyTheSelectedMergedLinkWithAndWithoutSourceNumbers() {
+        launch().use {
+            register(source, 1..3)
+            register(target, 1..3)
+            val first = savedLinks(source).single()
+            val second = savedLinks(target).single()
+            openCard(source)
+            searchTarget()
+            mergeText("이 내용으로 합치기").performClick()
+            awaitText("한 작품으로 합쳤어요")
+            mergeText("작품 정보 보기").performClick()
+            awaitText("총 3권 보유")
+
+            selectMenu("보유 범위 수정")
+            compose.onNodeWithText("리디 · 원본 #${second.linkId} · 1~3권").assertExists()
+            compose.onNodeWithText("리디 · 원본 #${first.linkId} · 1~3권").performScrollTo().performClick()
+            compose.onNodeWithTag("editRangeEnd").performScrollTo().performTextReplacement("7")
+            compose.onNodeWithTag("editRangeStart").performScrollTo().performTextReplacement("5")
+            compose.onNodeWithText("저장").performClick()
+            awaitText("총 6권 보유")
+
+            selectMenu("플랫폼 링크 수정")
+            compose.onNodeWithText("원본 #", substring = true).assertDoesNotExist()
+            val originalRange = hasAnyAncestor(isDialog()) and hasText("1~3권") and hasClickAction()
+            compose.onNode(originalRange).performScrollTo().performClick()
+            val url = "https://ridibooks.com/books/1019109406"
+            compose.onNodeWithTag("editPlatformLinkInput").performScrollTo().performTextReplacement(url)
+            compose.onNodeWithText("저장").performClick()
+            awaitText(url)
+            assertEquals(setOf(first.copy(range = 5L..7L), second.copy(url = url)), savedLinks(target).toSet())
+        }
+    }
+
+    @Test
     fun comparisonCanBeKeptAndBufferedSharesOpenInOrder() {
         launch().use { scenario ->
             register(source)

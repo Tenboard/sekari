@@ -26,6 +26,11 @@ internal class WorkMergeRepositoryImpl @Inject constructor(
 
     override suspend fun completedWorkId(operationId: String) = dao.commit(operationId)?.keptWorkId
 
+    override suspend fun loadWork(workId: Long): MergeWorkData? =
+        database.withTransaction {
+            readWorks(listOf(workId)).takeIf { it.snapshot.works.isNotEmpty() }
+        }
+
     override suspend fun pair(
         firstId: Long,
         secondId: Long,
@@ -83,12 +88,21 @@ internal class WorkMergeRepositoryImpl @Inject constructor(
         firstId: Long,
         secondId: Long,
     ): MergePair {
-        val ids = listOf(firstId, secondId).distinct()
-        val before = MergeSnapshot(dao.works(ids), dao.editions(ids), dao.links(ids), dao.ranges(ids))
-        val missing = withContext(Dispatchers.IO) {
-            before.works.mapNotNull(Work::coverFileName).filterTo(mutableSetOf()) { covers.savedFileFor(it)?.isFile != true }
+        val data = readWorks(listOf(firstId, secondId))
+        return MergePair(firstId, secondId, data.snapshot, data.missingCovers)
+    }
+
+    private suspend fun readWorks(workIds: List<Long>): MergeWorkData {
+        val snapshot = MergeSnapshot(
+            works = dao.works(workIds),
+            editions = dao.editions(workIds),
+            links = dao.links(workIds),
+            ranges = dao.ranges(workIds),
+        )
+        val missingCovers = withContext(Dispatchers.IO) {
+            snapshot.works.mapNotNull(Work::coverFileName).filterTo(mutableSetOf()) { covers.savedFileFor(it)?.isFile != true }
         }
-        return MergePair(firstId, secondId, before, missing)
+        return MergeWorkData(snapshot, missingCovers)
     }
 }
 

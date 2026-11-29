@@ -10,6 +10,7 @@ import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.sekari.data.repository.MergeChoice
 import io.github.sekari.data.repository.MergePair
+import io.github.sekari.data.repository.MergeWorkData
 import io.github.sekari.data.repository.WorkMergeRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -29,7 +30,7 @@ internal sealed interface MergePage {
     data object Opening : MergePage
 
     data class Choose(
-        val source: MergePair,
+        val source: MergeWorkData,
         val notice: String? = null,
     ) : MergePage
 
@@ -40,7 +41,7 @@ internal sealed interface MergePage {
 
     data class Merged(
         val keptWorkId: Long,
-        val result: MergePair? = null,
+        val result: MergeWorkData? = null,
     ) : MergePage
 }
 
@@ -96,8 +97,7 @@ internal class WorkMergeViewModel @AssistedInject constructor(
         }
 
     private suspend fun choosePage(notice: String? = null): MergePage.Choose {
-        val source = repository.pair(workId, workId)
-        require(source.snapshot.works.isNotEmpty()) { "현재 작품을 찾을 수 없어요." }
+        val source = requireNotNull(repository.loadWork(workId)) { "현재 작품을 찾을 수 없어요." }
         return MergePage.Choose(source, notice)
     }
 
@@ -155,7 +155,8 @@ internal class WorkMergeViewModel @AssistedInject constructor(
         savedState.remove<Bundle>("comparison")
         val completed = MergePage.Merged(keptId)
         _uiState.value = _uiState.value.copy(page = completed)
-        return completed.copy(result = repository.pair(keptId, keptId))
+        val result = requireNotNull(repository.loadWork(keptId)) { "남긴 작품을 찾을 수 없어요." }
+        return completed.copy(result = result)
     }
 
     fun ifIdle(

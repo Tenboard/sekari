@@ -156,7 +156,7 @@ internal fun MergeIncomingShare(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun WorkMergeScreen(
+internal fun WorkMergeScreen(
     workId: Long,
     state: MergeUiState,
     snackbarHost: @Composable () -> Unit,

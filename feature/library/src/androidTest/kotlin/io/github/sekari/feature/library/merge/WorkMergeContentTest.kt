@@ -43,6 +43,44 @@ class WorkMergeContentTest {
     private val choice = MergeChoice(2, 1, 2)
 
     @Test
+    fun failedResultOffersRetryAndOpensTheKeptWorkById() {
+        var retries = 0
+        var openedWorkId: Long? = null
+        val state = MergeUiState(
+            page = MergePage.Merged(keptWorkId = target.id),
+            error = MergeFailure("결과 조회 실패") { retries++ },
+        )
+        compose.setContent {
+            WorkMergeScreen(
+                workId = source.id,
+                state = state,
+                snackbarHost = {},
+                candidates = null,
+                onRetryCandidates = {},
+                savedCoverFile = { null },
+                onBack = {},
+                onCancel = {},
+                onSelect = {},
+                onChoice = {},
+                onMerge = { error("완료된 합치기를 다시 실행했습니다.") },
+                onOpenWork = { openedWorkId = it },
+            )
+        }
+
+        compose.onNodeWithText("결과 조회 실패").assertIsDisplayed()
+        compose.onNodeWithText("현재 내용 다시 확인").assertIsEnabled().performClick()
+        compose
+            .onNodeWithText("작품 정보 보기")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
+        compose.runOnIdle {
+            assertEquals(1, retries)
+            assertEquals(target.id, openedWorkId)
+        }
+    }
+
+    @Test
     fun pendingShareWaitsThroughReadFailureAndRetryUntilComparisonIsConfirmed() {
         var state by mutableStateOf(MergeUiState(error = MergeFailure("읽기 실패") {}))
         var opened = 0

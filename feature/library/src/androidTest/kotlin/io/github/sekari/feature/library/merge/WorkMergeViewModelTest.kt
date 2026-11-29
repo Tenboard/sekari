@@ -9,6 +9,7 @@ import io.github.sekari.data.Work
 import io.github.sekari.data.repository.MergeChoice
 import io.github.sekari.data.repository.MergePair
 import io.github.sekari.data.repository.MergeSnapshot
+import io.github.sekari.data.repository.MergeWorkData
 import io.github.sekari.data.repository.WorkMergeRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -103,7 +104,7 @@ class WorkMergeViewModelTest {
         runBlocking {
             val model = start()
             select(model)
-            repository.failPair = true
+            repository.failLoadWork = true
             var closed = false
             onMain {
                 model.back(onClose = { error("후보 목록으로 돌아가는 중입니다") }, onOpenWork = { error("합치기 전입니다") })
@@ -152,19 +153,48 @@ class WorkMergeViewModelTest {
         }
 
     @Test
-    fun resultReadFailureKeepsTheCommittedWorkAndRetryDoesNotMergeAgain() =
+    fun failedResultLoadAfterMergeRetriesOnlyTheKeptWork() =
+        runBlocking {
+            val model = start()
+            select(model)
+            repository.failLoadWork = true
+            onMain {
+                model.chooseInfo(choice.copy(keptWorkId = target.id))
+                model.merge()
+            }
+
+            val failed = model.await { it.error != null }
+            assertEquals(MergePage.Merged(target.id), failed.page)
+            assertEquals(listOf(source.id, target.id), repository.loadedWorkIds)
+            assertEquals(1, repository.writes)
+
+            val updatedTarget = target.copy(title = "재시도 전에 수정한 제목")
+            repository.entries = listOf(updatedTarget)
+            repository.failLoadWork = false
+            onMain { requireNotNull(failed.error).retry() }
+            val state = model.await { (it.page as? MergePage.Merged)?.result != null }
+            val result = requireNotNull((state.page as MergePage.Merged).result)
+            assertEquals(listOf(updatedTarget), result.snapshot.works)
+            assertEquals(listOf(source.id, target.id, target.id), repository.loadedWorkIds)
+            assertEquals(listOf(source.id to target.id), repository.comparedWorkIds)
+            assertEquals(1, repository.writes)
+        }
+
+    @Test
+    fun resultLoadFailureOnReopenStillOpensTheKeptWorkDetail() =
         runBlocking {
             repository.committed = target.id
-            repository.failPair = true
+            repository.failLoadWork = true
             val model = start()
             val failed = model.await { it.error != null }
-            assertEquals(target.id, (failed.page as MergePage.Merged).keptWorkId)
+            assertEquals(MergePage.Merged(target.id), failed.page)
+            var openedWorkId: Long? = null
             onMain {
-                model.back(onClose = { error("이미 합쳤습니다") }, onOpenWork = { assertEquals(target.id, it) })
-                repository.failPair = false
-                requireNotNull(failed.error).retry()
+                model.back(onClose = { error("이미 합쳤습니다") }, onOpenWork = { openedWorkId = it })
             }
-            model.await { !it.busy && (it.page as? MergePage.Merged)?.result != null }
+            assertEquals(target.id, openedWorkId)
+            assertEquals(listOf(target.id), repository.loadedWorkIds)
+            assertTrue(repository.comparedWorkIds.isEmpty())
             assertEquals(0, repository.writes)
         }
 
@@ -191,14 +221,17 @@ class WorkMergeViewModelTest {
     private inner class TestRepository : WorkMergeRepository {
         var entries = listOf(source, target)
         var committed: Long? = null
-        var reads = 0
+        val loadedWorkIds = mutableListOf<Long>()
+        val comparedWorkIds = mutableListOf<Pair<Long, Long>>()
+        private var commitReads = 0
+        val reads get() = loadedWorkIds.size + comparedWorkIds.size + commitReads + candidateReads
         var writes = 0
         var candidateReads = 0
         var failCandidates = false
         var failPair = false
+        var failLoadWork = false
         var commitGate: CompletableDeferred<Unit>? = null
         override val works = flow {
-            reads++
             candidateReads++
             if (failCandidates) throw SQLiteException("목록 읽기 실패")
             emit(entries)
@@ -207,19 +240,28 @@ class WorkMergeViewModelTest {
         override fun savedCoverFile(fileName: String) = null
 
         override suspend fun completedWorkId(operationId: String): Long? {
-            reads++
+            commitReads++
             return committed
+        }
+
+        override suspend fun loadWork(workId: Long): MergeWorkData? {
+            loadedWorkIds += workId
+            if (failLoadWork) throw SQLiteException("작품 읽기 실패")
+            val work = entries.find { it.id == workId } ?: return null
+            return MergeWorkData(snapshot(listOf(work)), emptySet())
         }
 
         override suspend fun pair(
             firstId: Long,
             secondId: Long,
         ): MergePair {
-            reads++
+            comparedWorkIds += firstId to secondId
             check(!failPair)
-            val before = MergeSnapshot(entries.filter { it.id == firstId || it.id == secondId }, emptyList(), emptyList(), emptyList())
+            val before = snapshot(entries.filter { it.id == firstId || it.id == secondId })
             return MergePair(firstId, secondId, before, emptySet())
         }
+
+        private fun snapshot(works: List<Work>) = MergeSnapshot(works, emptyList(), emptyList(), emptyList())
 
         override suspend fun merge(
             operationId: String,

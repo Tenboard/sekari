@@ -40,11 +40,30 @@ class WorkMergeRepositoryTest {
     }
 
     @Test
+    fun loadWorkReturnsOnlyItsRecordsAndMissingCoversFromTheComparison() =
+        runBlocking {
+            val (source, target) = seed().snapshot.works
+            val missingCover = "${UUID.randomUUID()}.jpg"
+            dao.updateWork(source.copy(coverFileName = missingCover))
+            val pair = merge.pair(source.id, target.id)
+
+            val loadedSource = requireNotNull(merge.loadWork(source.id))
+            assertEquals(pair.snapshot.forWork(source.id), loadedSource.snapshot)
+            assertEquals(setOf(missingCover), pair.missingCovers)
+            assertEquals(pair.missingCovers, loadedSource.missingCovers)
+
+            val loadedTarget = requireNotNull(merge.loadWork(target.id))
+            assertEquals(pair.snapshot.forWork(target.id), loadedTarget.snapshot)
+            assertTrue(loadedTarget.missingCovers.isEmpty())
+            assertNull(merge.loadWork(-1))
+        }
+
+    @Test
     fun duplicateRequestsPreserveOriginalLinksRangesAndReturnTheSameWorkAfterReopen() =
         runBlocking {
             val pair = seed()
             val other = dao.insertWork(Work(title = "다른 작품", kind = "COMIC"))
-            val otherBefore = merge.pair(other, other).snapshot
+            val otherBefore = requireNotNull(merge.loadWork(other))
             val choice = MergeChoice(pair.secondId, authorWorkId = pair.firstId)
             val results = coroutineScope {
                 val one = async { merge.merge("same", pair, choice) }
@@ -55,7 +74,7 @@ class WorkMergeRepositoryTest {
             val keptId = results.first()
             assertEquals(pair.secondId, keptId)
             val merged = pair.merged(choice)
-            assertEquals(merged, merge.pair(pair.secondId, pair.firstId).snapshot)
+            assertEquals(merged, merge.loadWork(keptId)?.snapshot)
             assertEquals(merged.works.single(), dao.findWork(keptId))
             assertNull(dao.findWork(pair.firstId))
             val originals = pair.snapshot.links.filter { it.url == SHARED_URL }
@@ -80,8 +99,8 @@ class WorkMergeRepositoryTest {
             database = openDatabase()
             assertEquals(keptId, merge.completedWorkId("same"))
             assertEquals(keptId, merge.merge("same", pair, choice))
-            assertEquals(merged, merge.pair(keptId, keptId).snapshot)
-            assertEquals(otherBefore, merge.pair(other, other).snapshot)
+            assertEquals(merged, merge.loadWork(keptId)?.snapshot)
+            assertEquals(otherBefore, merge.loadWork(other))
             expectFailure<IllegalArgumentException> {
                 merge.merge("same", merge.pair(other, keptId), MergeChoice(keptId))
             }
@@ -149,7 +168,7 @@ class WorkMergeRepositoryTest {
             assertEquals(fresh, merge.pair(original.firstId, original.secondId))
             sql("DROP TRIGGER stop_merge")
             assertEquals(fresh.secondId, merge.merge("retry", fresh, choice))
-            assertEquals(fresh.merged(choice), merge.pair(fresh.secondId, fresh.secondId).snapshot)
+            assertEquals(fresh.merged(choice), merge.loadWork(fresh.secondId)?.snapshot)
         }
 
     @Test

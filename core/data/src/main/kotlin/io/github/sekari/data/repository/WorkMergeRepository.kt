@@ -11,6 +11,9 @@ interface WorkMergeRepository {
 
     suspend fun completedWorkId(operationId: String): Long?
 
+    /** Returns null if the work no longer exists. Read failures propagate to the caller. */
+    suspend fun loadWork(workId: Long): MergeWorkData?
+
     suspend fun pair(
         firstId: Long,
         secondId: Long,
@@ -22,3 +25,8 @@ interface WorkMergeRepository {
         choice: MergeChoice,
     ): Long
 }
+
+data class MergeWorkData(
+    val snapshot: MergeSnapshot,
+    val missingCovers: Set<String>,
+)

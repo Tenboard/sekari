@@ -110,8 +110,8 @@ class RegistrationWorkInfoUiTest {
                 val session = show(library.repository, sharedText = "$title\n$url")
                 awaitCandidates(session)
                 compose.onNodeWithTag("applyWorkInfo").assertIsNotEnabled()
-                compose.onNodeWithTag("workInfoCandidate-$comic").assertTextContains(title).assertTextContains("만화")
-                compose.onNodeWithTag("workInfoCandidate-$novel").assertTextContains(title).assertTextContains("라이트노벨")
+                compose.onNodeWithTag("workInfoCandidate-$comic").assertTextContains(title).assertTextContains("만화 작가 · 만화")
+                compose.onNodeWithTag("workInfoCandidate-$novel").assertTextContains(title).assertTextContains("소설 작가 · 라이트노벨")
                 compose.onNodeWithTag("workInfoCandidateCover-$comic", useUnmergedTree = true).assertIsDisplayed()
                 compose.onNodeWithTag("workInfoCandidateCover-$novel", useUnmergedTree = true).assertIsDisplayed()
                 compose.runOnIdle {
@@ -137,6 +137,59 @@ class RegistrationWorkInfoUiTest {
                 assertEquals(before, listOf(comic, novel).map { library.repository.observeWorkDetail(it).first() })
             }
         }
+
+    @Test
+    fun sameTitleAndKindCandidatesShowTheirAuthorsAndApplyTheChosenAuthor() {
+        runBlocking {
+            InMemoryLibrary(instrumentation.targetContext).use { library ->
+                library.repository.saveNewWork(NewWorkRequest(title, "COMIC", "김도윤"))
+                library.repository.saveNewWork(NewWorkRequest(title, "COMIC", "이서현"))
+                val session = show(library.repository, sharedText = url)
+                awaitCandidates(session)
+
+                compose.onNodeWithText("이서현 · 만화").assertIsDisplayed()
+                compose.onNodeWithText("작품 #", substring = true).assertDoesNotExist()
+                compose.onNodeWithText("김도윤 · 만화").performClick().assertIsSelected()
+                compose.onNodeWithTag("applyWorkInfo").performClick()
+                awaitAction(session)
+
+                compose.onNodeWithTag("registrationAuthor").performScrollTo().assertTextContains("김도윤")
+            }
+        }
+    }
+
+    @Test
+    fun onlyIdenticalWorkInfoLabelsShowNumbersAndSubmitTheChosenWorkId() {
+        val candidates = RegistrationWorkInfoCandidates(
+            requestId = 1,
+            itemId = 1,
+            originalUrl = url,
+            works = listOf(
+                Work(2, title, "COMIC"),
+                Work(7, title, "COMIC", authorDisplay = "  "),
+                Work(9, "다른 제목", "COMIC"),
+            ).map { WorkDetailRecord(it, emptyList()) },
+        )
+        var selected: Long? = null
+        compose.setContent {
+            RegistrationWorkInfoDialog(
+                candidates = candidates,
+                onDismiss = {},
+                onSelect = { selected = it },
+            )
+        }
+
+        compose.onNodeWithTag("workInfoCandidate-9").assertTextContains("작가 미상 · 만화")
+        for (id in listOf(2L, 7L)) {
+            compose
+                .onNodeWithText("작가 미상 · 만화 · 작품 #$id")
+                .performScrollTo()
+                .performClick()
+                .assertIsSelected()
+            compose.onNodeWithTag("applyWorkInfo").performClick()
+            compose.runOnIdle { assertEquals(id, selected) }
+        }
+    }
 
     @Test
     fun manualSnackbarActionClearsMissingAuthorAndCoverAndRestoresTheOriginalKind() =
@@ -518,6 +571,7 @@ class RegistrationWorkInfoUiTest {
 
     @Test
     fun longTitlesInDarkThemeRemainScrollableAtTheConfiguredFontScale() {
+        val author = "글 이서현 · 그림 김도윤 · 원작 정다은"
         val candidates = RegistrationWorkInfoCandidates(
             requestId = 1,
             itemId = 1,
@@ -534,6 +588,7 @@ class RegistrationWorkInfoUiTest {
                         } else {
                             "COMIC"
                         },
+                        authorDisplay = author,
                     ),
                     emptyList(),
                 )
@@ -559,6 +614,7 @@ class RegistrationWorkInfoUiTest {
             .performScrollToNode(hasTestTag("workInfoCandidate-12"))
         compose
             .onNodeWithTag("workInfoCandidate-12")
+            .assertTextContains("$author · 라이트노벨")
             .performClick()
             .assertIsSelected()
         compose

@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import io.github.sekari.feature.library.kindLabel
 import io.github.sekari.ui.component.BookCover
 
 @Composable
@@ -37,6 +36,7 @@ internal fun RegistrationWorkInfoDialog(
 ) {
     var selectedWorkId by remember(candidates.requestId) { mutableStateOf<Long?>(null) }
     val selected = selectedWorkId?.takeIf { id -> candidates.works.any { it.work.id == id } }
+    val labelsById = remember(candidates.works) { candidates.works.registrationLabelsByWorkId() }
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("workInfoCandidateDialog"),
@@ -58,6 +58,7 @@ internal fun RegistrationWorkInfoDialog(
                     key = { it.work.id },
                 ) { record ->
                     val work = record.work
+                    val labels = labelsById.getValue(work.id)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -87,11 +88,11 @@ internal fun RegistrationWorkInfoDialog(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                text = work.title,
+                                text = labels.title,
                                 style = MaterialTheme.typography.bodyLarge,
                             )
                             Text(
-                                text = kindLabel(work.kind),
+                                text = labels.subtitle,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

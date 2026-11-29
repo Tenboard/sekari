@@ -261,7 +261,7 @@ class WorkMergeNavigationTest {
                 sourceChoice.assertIsSelected()
                 compose.onNode(isDialog()).assertDoesNotExist()
 
-                shareOverLimit(scenario)
+                shareOverLimitAndAwaitDelivery(scenario)
                 compose.onNodeWithText(emptyReason).assertIsDisplayed()
                 compose.onNodeWithText(lengthReason).assertDoesNotExist()
                 restoreLauncherIntent()
@@ -281,7 +281,7 @@ class WorkMergeNavigationTest {
 
                 shareText(scenario, " ")
                 awaitText(emptyReason)
-                shareOverLimit(scenario)
+                shareOverLimitAndAwaitDelivery(scenario)
                 val back = compose.onNodeWithContentDescription("뒤로 가기")
                 back.performClick()
                 compose.waitUntil(5.seconds.inWholeMilliseconds) {
@@ -377,11 +377,16 @@ class WorkMergeNavigationTest {
         name: String,
     ) = shareText(scenario, "https://example.org/$name")
 
-    private fun shareOverLimit(scenario: ActivityScenario<MainActivity>) {
-        shareText(scenario, "가".repeat(MAX_SHARE_LENGTH + 1))
-        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-        scenario.onActivity {
-            assertEquals(MAX_SHARE_LENGTH + 1, it.intent.getStringExtra(Intent.EXTRA_TEXT)?.length)
+    private fun shareOverLimitAndAwaitDelivery(scenario: ActivityScenario<MainActivity>) {
+        val text = UUID.randomUUID().toString().padEnd(MAX_SHARE_LENGTH + 1, '가')
+        shareText(scenario, text)
+        compose.waitUntil(5.seconds.inWholeMilliseconds) {
+            var received = false
+            scenario.onActivity { activity ->
+                val intent = activity.intent
+                received = intent.action == Intent.ACTION_SEND && intent.getStringExtra(Intent.EXTRA_TEXT) == text
+            }
+            received
         }
     }
 

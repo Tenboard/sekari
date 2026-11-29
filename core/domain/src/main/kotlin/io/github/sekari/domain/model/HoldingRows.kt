@@ -39,10 +39,7 @@ private fun LibraryUnitHoldings.platformRows(numbered: Boolean): Sequence<Holdin
             if (matching.isNotEmpty()) {
                 yield(
                     HoldingRow(
-                        ranges = matching
-                            .flatMap { holding -> holding.editableRanges(recentRangeId = null) }
-                            .map(EditableHoldingRange::numbers)
-                            .sortedBy { it.first },
+                        ranges = matching.flatMap(LibraryPlatformHolding::numberRanges).summarizeOwnedRanges().ranges,
                         sources = matching.map { HoldingSource(platform, it) },
                     ),
                 )

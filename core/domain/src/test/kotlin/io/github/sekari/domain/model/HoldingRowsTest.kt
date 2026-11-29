@@ -131,7 +131,7 @@ class HoldingRowsTest {
             1L..1L to listOf(ridiEpisodes),
         )
         val ridiPlatformRow = episodes.holdingRows(HoldingGrouping.PLATFORM).single { it.sources.first().platform == ridi.platform }
-        assertEquals(listOf(1L..5L, 4L..7L), ridiPlatformRow.ranges)
+        assertEquals(listOf(1L..7L), ridiPlatformRow.ranges)
         assertEquals(listOf(ridiEpisodes, otherRidi), ridiPlatformRow.sources)
         val ranges = episodes.holdingRows(HoldingGrouping.RANGE)
         val numbers = episodes.holdingRows(HoldingGrouping.INDIVIDUAL)

@@ -90,6 +90,7 @@ import io.github.sekari.feature.library.IncomingShareDialog
 import io.github.sekari.feature.library.WorkDetailHeader
 import io.github.sekari.feature.library.kindLabel
 import io.github.sekari.feature.library.platformLabel
+import io.github.sekari.feature.library.rangeLabel
 import io.github.sekari.settings.PlatformPrioritySettings
 import io.github.sekari.ui.component.BookCover
 import io.github.sekari.ui.icon.AppIcon
@@ -629,11 +630,6 @@ private fun HoldingListItem(
 }
 
 internal fun LibraryPlatformHolding.rangeLabel(unitLabel: String): String = numberRanges.rangeLabel(unitLabel)
-
-private fun List<LongRange>.rangeLabel(unitLabel: String): String =
-    joinToString { range ->
-        if (range.first == range.last) "${range.first}$unitLabel" else "${range.first}~${range.last}$unitLabel"
-    }.ifEmpty { "범위 미입력" }
 
 @Composable
 private fun PlatformLinkDialog(

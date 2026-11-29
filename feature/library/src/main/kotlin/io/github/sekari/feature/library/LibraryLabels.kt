@@ -11,6 +11,11 @@ internal fun kindLabel(kind: String) =
 
 internal fun platformLabel(value: String) = Platform.entries.firstOrNull { it.name == value }?.label ?: "링크"
 
+internal fun List<LongRange>.rangeLabel(unitLabel: String): String =
+    joinToString { range ->
+        if (range.first == range.last) "${range.first}$unitLabel" else "${range.first}~${range.last}$unitLabel"
+    }.ifEmpty { "범위 미입력" }
+
 internal fun platformLinkLabel(
     platform: String,
     linkId: Long,

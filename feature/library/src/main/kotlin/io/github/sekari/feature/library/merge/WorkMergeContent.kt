@@ -40,9 +40,11 @@ import io.github.sekari.data.repository.MergePair
 import io.github.sekari.data.repository.MergeSnapshot
 import io.github.sekari.data.repository.merged
 import io.github.sekari.domain.model.countDistinctOwnedNumbers
+import io.github.sekari.domain.model.summarizeOwnedRanges
 import io.github.sekari.feature.library.kindLabel
 import io.github.sekari.feature.library.platformLabel
 import io.github.sekari.feature.library.platformLinkLabel
+import io.github.sekari.feature.library.rangeLabel
 import io.github.sekari.feature.library.workIdLabel
 import io.github.sekari.ui.component.BookCover
 import java.io.File
@@ -150,7 +152,7 @@ internal fun MergeSnapshotView(
     for (work in snapshot.works) {
         androidx.compose.runtime.key(work.id) {
             val graph = remember(snapshot, work.id) { snapshot.forWork(work.id) }
-            val rangesByLink = remember(graph) { graph.ranges.groupBy(HoldingRange::platformLinkId) }
+            val rangesByLink = remember(graph) { graph.ranges.groupBy(HoldingRange::platformLinkId, HoldingRange::numbers) }
             val linksByEdition = remember(graph) { graph.links.groupBy(PlatformLink::editionId) }
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
@@ -188,20 +190,25 @@ internal fun MergeSnapshotView(
 private fun UnitOverview(
     edition: Edition,
     links: List<PlatformLink>,
-    rangesByLink: Map<Long, List<HoldingRange>>,
+    rangesByLink: Map<Long, List<LongRange>>,
 ) {
     var expanded by rememberSaveable(edition.id) { mutableStateOf(false) }
     val unit = edition.unit
-    val ranges = remember(links, rangesByLink) {
-        links.flatMap { link -> rangesByLink[link.id].orEmpty().map(HoldingRange::numbers) }
+    val unitLabel = unit.counter()
+    val ownershipByPlatform = remember(links, rangesByLink) {
+        links.groupBy(PlatformLink::platform).mapValues { (_, platformLinks) ->
+            platformLinks.flatMap { link -> rangesByLink[link.id].orEmpty() }.summarizeOwnedRanges()
+        }
     }
-    val ownership = if (ranges.isEmpty()) "보유 범위 미입력" else "${ranges.countDistinctOwnedNumbers()}${unit.counter()}"
+    val ownedCount = remember(ownershipByPlatform) {
+        ownershipByPlatform.values.flatMap { it.ranges }.countDistinctOwnedNumbers()
+    }
+    val ownership = if (ownedCount == 0L) "보유 범위 미입력" else "$ownedCount$unitLabel"
     MergeHeading(text = "${unit.mergeLabel()} · $ownership")
     if (links.isEmpty()) Text(text = "등록된 플랫폼 항목이 없어요.")
-    for ((platform, platformLinks) in links.groupBy(PlatformLink::platform)) {
-        val platformRanges = platformLinks.flatMap { link -> rangesByLink[link.id].orEmpty().map(HoldingRange::numbers) }
-        val label = "${platformLabel(platform)} · ${platformRanges.displayUnion(unit)}"
-        val count = if (platformRanges.isEmpty()) "" else " · ${platformRanges.countDistinctOwnedNumbers()}개"
+    for ((platform, summary) in ownershipByPlatform) {
+        val label = "${platformLabel(platform)} · ${summary.ranges.rangeLabel(unitLabel)}"
+        val count = if (summary.count == 0L) "" else " · ${summary.count}개"
         Text(text = label + count)
     }
     if (links.isNotEmpty()) {
@@ -223,7 +230,8 @@ private fun UnitOverview(
                         link.urlSource?.let { Text(text = "링크 출처 · ${it.sourceLabel()}") }
                         link.platformSource?.let { Text(text = "플랫폼 출처 · ${it.sourceLabel()}") }
                         link.rawInput?.let { Text(text = "공유 원문\n$it") }
-                        Text(text = rangesByLink[link.id].orEmpty().map(HoldingRange::numbers).displayRanges(unit))
+                        val originals = rangesByLink[link.id].orEmpty().sortedBy(LongRange::first)
+                        Text(text = originals.rangeLabel(unitLabel))
                     }
                 }
             }
@@ -326,25 +334,6 @@ private fun EditionUnit?.counter(): String =
     }
 
 private fun HoldingRange.numbers(): LongRange = startNumber..endNumber
-
-private fun List<LongRange>.displayUnion(unit: EditionUnit?): String {
-    val merged = mutableListOf<LongRange>()
-    for (range in sortedBy(LongRange::first)) {
-        val previous = merged.lastOrNull()
-        if (previous != null && range.first - 1 <= previous.last) {
-            merged[merged.lastIndex] = previous.first..maxOf(previous.last, range.last)
-        } else {
-            merged.add(range)
-        }
-    }
-    return merged.displayRanges(unit)
-}
-
-private fun List<LongRange>.displayRanges(unit: EditionUnit?): String =
-    sortedBy(LongRange::first)
-        .joinToString { range ->
-            if (range.first == range.last) "${range.first}${unit.counter()}" else "${range.first}~${range.last}${unit.counter()}"
-        }.ifEmpty { "범위 미입력" }
 
 private fun String.sourceLabel(): String =
     when (this) {

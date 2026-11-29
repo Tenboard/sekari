@@ -37,6 +37,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.CoverStorage
 import io.github.sekari.data.validation.MAX_SHARE_LENGTH
+import io.github.sekari.settings.HoldingGroupingSettingsRepository
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -114,6 +117,52 @@ class WorkMergeNavigationTest {
             assertEquals(3L..7L, savedLinks(target).single().range)
         }
     }
+
+    @Test
+    fun platformSummaryMatchesTheMergeAndEditingOneOriginalLeavesTheOtherIntact() =
+        runBlocking {
+            val settings = HoldingGroupingSettingsRepository(context)
+            val previousGrouping = settings.groupingName.first()
+            try {
+                launch().use {
+                    register(source, 1..3)
+                    register(target, 3..7)
+                    val first = savedLinks(source).single()
+                    val second = savedLinks(target).single()
+                    openCard(source)
+                    searchTarget()
+                    val union = "리디 · 1~7권 · 7개"
+                    mergeText(union).assertIsDisplayed()
+                    mergeText("이 내용으로 합치기").performClick()
+                    awaitText("한 작품으로 합쳤어요")
+                    mergeText(union).assertIsDisplayed()
+                    mergeText("원래 링크·범위 보기").performClick()
+                    mergeText("1~3권").assertIsDisplayed()
+                    mergeText("3~7권").assertIsDisplayed()
+                    mergeText("작품 정보 보기").performClick()
+                    awaitText("총 7권 보유")
+
+                    selectMenu("묶음 정렬")
+                    compose.onNodeWithText("플랫폼별 묶음").performClick()
+                    val list = compose.onNodeWithTag("detailList")
+                    list.performScrollToNode(hasText("리디"))
+                    awaitText("1~7권")
+                    compose.onNodeWithText("1~7권").performScrollTo().assertIsDisplayed()
+                    selectMenu("보유 범위 수정")
+                    compose.onNodeWithTag("editRange-${second.rangeId}").assertTextContains("3~7권", substring = true)
+                    compose.onNodeWithTag("editRange-${first.rangeId}").performScrollTo().performClick()
+                    compose.onNodeWithTag("editRangeEnd").performScrollTo().performTextReplacement("1")
+                    compose.onNodeWithText("저장").performClick()
+
+                    awaitText("총 6권 보유")
+                    list.performScrollToNode(hasText("1권, 3~7권"))
+                    compose.onNodeWithText("1권, 3~7권").assertIsDisplayed()
+                    assertEquals(setOf(first.copy(range = 1L..1L), second), savedLinks(target).toSet())
+                }
+            } finally {
+                settings.setGroupingName(previousGrouping)
+            }
+        }
 
     @Test
     fun comparisonCanBeKeptAndBufferedSharesOpenInOrder() {

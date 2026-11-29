@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -73,10 +74,15 @@ class PlatformPriorityIntegrationTest {
             returnToLibrary()
             compose.onNodeWithTag("addBook").performClick()
             compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+            compose.onNodeWithTag("kind-COMIC").performScrollTo().performClick()
             enterPlatform(1, 2, "RIDI", ridiUrl)
             compose.onNodeWithTag("addPlatform").performScrollTo().performClick()
             enterPlatform(3, 4, "KAKAO_PAGE", kakaoUrl)
-            compose.onNodeWithTag("registerBook").performScrollTo().performClick()
+            compose
+                .onNodeWithTag("registerBook")
+                .performScrollTo()
+                .assertIsEnabled()
+                .performClick()
             openWork()
             chooseManually()
             pressBack()

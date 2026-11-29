@@ -48,7 +48,9 @@ internal data class MergeUiState(
     val page: MergePage = MergePage.Opening,
     val busy: Boolean = false,
     val error: MergeFailure? = null,
-)
+) {
+    val canCancelComparison: Boolean get() = page is MergePage.Compare && !busy
+}
 
 internal data class MergeFailure(
     val message: String,
@@ -162,6 +164,10 @@ internal class WorkMergeViewModel @AssistedInject constructor(
     ) {
         val state = _uiState.value
         if (!state.busy && (expectedPage == null || state.page == expectedPage)) action()
+    }
+
+    fun cancelComparison(onClose: () -> Unit) {
+        if (_uiState.value.canCancelComparison) onClose()
     }
 
     fun back(

@@ -98,7 +98,7 @@ fun WorkMergeRoute(
         onRetryCandidates = model::retryCandidates,
         savedCoverFile = model::savedCoverFile,
         onBack = back,
-        onCancel = { model.ifIdle(action = onClose) },
+        onCancel = { model.cancelComparison(onClose) },
         onSelect = model::select,
         onMerge = model::merge,
         onChoice = model::chooseInfo,
@@ -292,11 +292,16 @@ private fun WorkMergeScreen(
                                     pair = page.pair,
                                     enabled = enabled && state.error == null,
                                     savedCoverFile = savedCoverFile,
-                                    onCancel = onCancel,
                                     choice = page.choice,
                                     onChoice = onChoice,
                                     onMerge = onMerge,
                                 )
+                            }
+                            item {
+                                TextButton(
+                                    onClick = onCancel,
+                                    enabled = state.canCancelComparison,
+                                ) { Text(text = "취소") }
                             }
                         }
 

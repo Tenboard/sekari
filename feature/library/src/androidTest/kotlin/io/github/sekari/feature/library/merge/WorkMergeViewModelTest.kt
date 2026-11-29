@@ -99,6 +99,25 @@ class WorkMergeViewModelTest {
         }
 
     @Test
+    fun cancelAfterPickerReadFailureClosesWithoutAnotherRepositoryRead() =
+        runBlocking {
+            val model = start()
+            select(model)
+            repository.failPair = true
+            var closed = false
+            onMain {
+                model.back(onClose = { error("후보 목록으로 돌아가는 중입니다") }, onOpenWork = { error("합치기 전입니다") })
+            }
+            val failed = model.await { it.error != null }
+            assertTrue(failed.canCancelComparison)
+            val readsBeforeCancel = repository.reads
+            onMain { model.cancelComparison { closed = true } }
+            assertTrue(closed)
+            assertEquals(readsBeforeCancel, repository.reads)
+            assertEquals(0, repository.writes)
+        }
+
+    @Test
     fun duplicateTapAndNavigationWaitForTheCommitAndRecreationOpensTheResult() =
         runBlocking {
             val gate = CompletableDeferred<Unit>()
@@ -113,15 +132,18 @@ class WorkMergeViewModelTest {
                 model.chooseInfo(choice)
                 model.merge()
                 model.merge()
-                model.ifIdle { left = true }
+                model.cancelComparison { left = true }
                 model.back(onClose = { left = true }, onOpenWork = { left = true })
                 model.select(source.id)
                 model.chooseInfo(MergeChoice(target.id))
             }
             assertFalse(left)
             assertTrue(model.uiState.value.busy)
+            assertFalse(model.uiState.value.canCancelComparison)
             gate.complete(Unit)
             model.await { it.page is MergePage.Merged && !it.busy }
+            onMain { model.cancelComparison { left = true } }
+            assertFalse(left)
             val reopened = start(restoredHandle(handle))
             val page = reopened.await { it.page is MergePage.Merged && !it.busy }.page as MergePage.Merged
             assertEquals(source.id, page.keptWorkId)
@@ -169,12 +191,14 @@ class WorkMergeViewModelTest {
     private inner class TestRepository : WorkMergeRepository {
         var entries = listOf(source, target)
         var committed: Long? = null
+        var reads = 0
         var writes = 0
         var candidateReads = 0
         var failCandidates = false
         var failPair = false
         var commitGate: CompletableDeferred<Unit>? = null
         override val works = flow {
+            reads++
             candidateReads++
             if (failCandidates) throw SQLiteException("목록 읽기 실패")
             emit(entries)
@@ -182,12 +206,16 @@ class WorkMergeViewModelTest {
 
         override fun savedCoverFile(fileName: String) = null
 
-        override suspend fun completedWorkId(operationId: String) = committed
+        override suspend fun completedWorkId(operationId: String): Long? {
+            reads++
+            return committed
+        }
 
         override suspend fun pair(
             firstId: Long,
             secondId: Long,
         ): MergePair {
+            reads++
             check(!failPair)
             val before = MergeSnapshot(entries.filter { it.id == firstId || it.id == secondId }, emptyList(), emptyList(), emptyList())
             return MergePair(firstId, secondId, before, emptySet())

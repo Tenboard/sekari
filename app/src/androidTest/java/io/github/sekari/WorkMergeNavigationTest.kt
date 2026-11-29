@@ -8,6 +8,8 @@ import android.graphics.Bitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
@@ -89,6 +91,27 @@ class WorkMergeNavigationTest {
             compose.onNodeWithContentDescription("더보기").performClick()
             compose.onNodeWithText("다른 작품과 합치기").assertIsDisplayed()
             compose.onNodeWithText("합치기 기록").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun cancelAfterStalePreviewReturnsDirectlyToTheOriginalWorkDetail() {
+        launch().use {
+            register(source, 1..3)
+            register(target, 3..6)
+            openCard(source)
+            searchTarget()
+            setTargetRangeEnd(6, 7)
+            mergeText("이 내용으로 합치기").performClick()
+            awaitText("작품 내용이 바뀌었어요. 현재 내용을 다시 확인해 주세요.")
+
+            mergeText("이 내용으로 합치기").assertIsNotEnabled()
+            mergeText("취소").assertIsEnabled().performClick()
+            awaitText("총 3권 보유")
+            compose.onNodeWithTag("detailContent").assertIsDisplayed()
+            compose.onNodeWithText(source).assertIsDisplayed()
+            assertEquals(1L..3L, savedLinks(source).single().range)
+            assertEquals(3L..7L, savedLinks(target).single().range)
         }
     }
 
@@ -346,6 +369,32 @@ class WorkMergeNavigationTest {
                 }
         }
     }
+
+    private data class SavedLink(
+        val linkId: Long,
+        val url: String?,
+        val rangeId: Long,
+        val range: LongRange,
+    )
+
+    private fun savedLinks(title: String): List<SavedLink> =
+        SQLiteDatabase.openDatabase(context.getDatabasePath("sekari.db").path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            val query =
+                """
+                SELECT l.id, l.url, r.id, r.startNumber, r.endNumber FROM works w
+                JOIN editions e ON e.workId = w.id
+                JOIN platform_links l ON l.editionId = e.id
+                JOIN holding_ranges r ON r.platformLinkId = l.id
+                WHERE w.title = ?
+                """.trimIndent()
+            db.rawQuery(query, arrayOf(title)).use { rows ->
+                buildList {
+                    while (rows.moveToNext()) {
+                        add(SavedLink(rows.getLong(0), rows.getString(1), rows.getLong(2), rows.getLong(3)..rows.getLong(4)))
+                    }
+                }
+            }
+        }
 
     private fun register(
         title: String,

@@ -52,7 +52,6 @@ internal fun CompareWorks(
     pair: MergePair,
     enabled: Boolean,
     savedCoverFile: (String) -> File?,
-    onCancel: () -> Unit,
     choice: MergeChoice,
     onChoice: (MergeChoice) -> Unit,
     onMerge: () -> Unit,
@@ -139,10 +138,6 @@ internal fun CompareWorks(
                 enabled = enabled && preview != null,
             ) { Text(text = "이 내용으로 합치기") }
         }
-        TextButton(
-            onClick = onCancel,
-            enabled = enabled,
-        ) { Text(text = "취소") }
     }
 }
 

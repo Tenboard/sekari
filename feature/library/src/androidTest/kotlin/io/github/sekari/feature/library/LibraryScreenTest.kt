@@ -2,12 +2,17 @@ package io.github.sekari.feature.library
 
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -16,6 +21,7 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -27,6 +33,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sekari.data.Edition
 import io.github.sekari.data.EditionUnit
@@ -43,6 +51,7 @@ import io.github.sekari.ui.theme.SekariTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,6 +60,80 @@ import org.junit.runner.RunWith
 class LibraryScreenTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun narrowShelfKeepsThreeFullWidthCoversAtNormalAndLargeFontSizes() {
+        var fontScale by mutableStateOf(1f)
+        val fourCards = cards + cards.map { it.copy(workId = it.workId + 2) }
+        compose.setContent {
+            val density = Density(LocalDensity.current.density, fontScale)
+            CompositionLocalProvider(LocalDensity provides density) {
+                Box(modifier = Modifier.width(320.dp)) {
+                    TestLibrary(items = fourCards)
+                }
+            }
+        }
+
+        for (scale in listOf(1f, 2f)) {
+            compose.runOnIdle { fontScale = scale }
+            val grid = compose.onNodeWithTag("libraryGrid").getUnclippedBoundsInRoot()
+            val (first, second, third, fourth) = fourCards.map {
+                compose.onNodeWithTag("book-${it.workId}").getUnclippedBoundsInRoot()
+            }
+            assertEquals(first.top, second.top)
+            assertEquals(first.top, third.top)
+            assertEquals(first.left, fourth.left)
+            assertTrue(fourth.top > first.bottom)
+            assertEquals(8f, (first.left - grid.left).value, 1f)
+            assertEquals(4f, (second.left - first.right).value, 1f)
+            assertEquals(4f, (third.left - second.right).value, 1f)
+            assertEquals(8f, (grid.right - third.right).value, 1f)
+        }
+    }
+
+    @Test
+    fun loadingAndFailureNeverReportAnEmptyShelfOrAnInventedCount() {
+        var loading by mutableStateOf(true)
+        var error by mutableStateOf<String?>(null)
+        var added = false
+        compose.setContent {
+            TestLibrary(items = emptyList(), loading = loading, error = error, onAdd = { added = true })
+        }
+
+        compose.onAllNodesWithContentDescription("서재 불러오는 중").assertCountEquals(1)
+        compose.onNodeWithText("0작품").assertDoesNotExist()
+        compose.onNodeWithText("서재를 채워 보세요").assertDoesNotExist()
+
+        val failure = "서재를 불러오지 못했어요"
+        compose.runOnIdle {
+            loading = false
+            error = failure
+        }
+        compose.onNodeWithText(failure).assertIsDisplayed()
+        compose.onNodeWithText("앱을 다시 연 뒤 서재를 확인해 주세요.").assertIsDisplayed()
+        compose.onNodeWithContentDescription("서재 불러오는 중").assertDoesNotExist()
+        compose.onNodeWithText("0작품").assertDoesNotExist()
+        compose.onNodeWithText("서재를 채워 보세요").assertDoesNotExist()
+
+        compose.runOnIdle { error = null }
+        compose.onNodeWithText("0작품").assertIsDisplayed()
+        compose.onNodeWithText("서재를 채워 보세요").assertIsDisplayed()
+        compose.onNodeWithText("작품 추가").performClick()
+        compose.runOnIdle { assertTrue(added) }
+    }
+
+    @Test
+    fun clearingAnEmptySearchShowsAllWorksInPlace() {
+        compose.setContent { TestLibrary() }
+        compose.onNodeWithContentDescription("서재 검색").performClick()
+        searchInput().performTextInput("없는 작품")
+        compose.onNodeWithText("검색 결과가 없어요").assertIsDisplayed()
+        compose.onNodeWithText("0작품").assertIsDisplayed()
+        compose.onNodeWithText("검색어 지우기").performClick()
+        compose.onNodeWithText("2작품").assertIsDisplayed()
+        compose.onNodeWithTag("book-1").assertIsDisplayed()
+        searchInput().assertIsDisplayed()
+    }
 
     @Test
     fun searchingFiltersTitlesAndKeepsAddAndMoreActions() {
@@ -144,7 +227,7 @@ class LibraryScreenTest {
                 }
 
                 val description = "${request.title}, 만화"
-                compose.onNodeWithText("2").assertIsDisplayed()
+                compose.onNodeWithText("2작품").assertIsDisplayed()
                 compose.onAllNodesWithContentDescription(description).assertCountEquals(2)
                 for (workId in listOf(withEditionsId, titleOnlyId)) {
                     compose
@@ -197,6 +280,8 @@ class LibraryScreenTest {
     @Composable
     private fun TestLibrary(
         items: List<LibraryCardSummary> = cards,
+        loading: Boolean = false,
+        error: String? = null,
         onAdd: () -> Unit = {},
         onOpenWork: (Long) -> Unit = {},
     ) {
@@ -205,8 +290,8 @@ class LibraryScreenTest {
             LibraryScreen(
                 items = items,
                 search = query,
-                loading = false,
-                error = null,
+                loading = loading,
+                error = error,
                 padding = PaddingValues(),
                 onSearch = { query = it },
                 savedCoverFile = { null },

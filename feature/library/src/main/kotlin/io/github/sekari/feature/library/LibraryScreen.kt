@@ -9,18 +9,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.progressSemantics
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
@@ -39,10 +40,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -50,8 +53,6 @@ import androidx.compose.ui.unit.dp
 import io.github.sekari.domain.model.LibraryCardSummary
 import io.github.sekari.ui.component.BookCover
 import io.github.sekari.ui.component.EmptyState
-import io.github.sekari.ui.component.ErrorState
-import io.github.sekari.ui.component.LoadingState
 import io.github.sekari.ui.component.SearchableTopAppBar
 import io.github.sekari.ui.component.screenPadding
 import io.github.sekari.ui.icon.AppIcon
@@ -157,9 +158,10 @@ private fun LibraryGrid(
         key1 = libraryItems,
         key2 = search,
     ) { libraryItems.filter { it.title.contains(search, ignoreCase = true) } }
-    val fontScale = LocalDensity.current.fontScale
+    val titleLines = if (LocalDensity.current.fontScale >= 1.5f) 3 else 2
+    val shimmer = if (loading && error == null) rememberShelfShimmer() else null
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(if (fontScale > 1.5f) 160.dp else 128.dp),
+        columns = GridCells.Fixed(3),
         modifier = Modifier
             .fillMaxSize()
             .background(color = MaterialTheme.colorScheme.background)
@@ -170,51 +172,86 @@ private fun LibraryGrid(
             horizontal = 8,
         ),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (search.isEmpty()) "전체" else "검색 결과",
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.semantics { heading() },
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = MaterialTheme.shapes.small,
+        if (error == null) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "${visible.size}",
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelMedium,
+                        text = if (search.isEmpty()) "전체 작품" else "검색 결과",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics { heading() },
                     )
+                    if (shimmer != null) {
+                        ShelfSkeletonBlock(
+                            progress = shimmer,
+                            modifier = Modifier
+                                .size(width = 36.dp, height = 18.dp)
+                                .progressSemantics()
+                                .semantics { contentDescription = "서재 불러오는 중" },
+                        )
+                    } else {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = CircleShape,
+                        ) {
+                            Text(
+                                text = "${visible.size}작품",
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
                 }
             }
         }
         when {
-            loading -> {
-                item(span = { GridItemSpan(maxLineSpan) }) { LoadingState(label = "서재 불러오는 중") }
+            error != null -> {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Surface(
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        contentColor = MaterialTheme.colorScheme.error,
+                    ) {
+                        EmptyState(
+                            symbol = AppSymbol.LIBRARY,
+                            title = error,
+                            description = "앱을 다시 연 뒤 서재를 확인해 주세요.",
+                        )
+                    }
+                }
             }
 
-            error != null -> {
-                item(span = { GridItemSpan(maxLineSpan) }) { ErrorState(message = error) }
+            shimmer != null -> {
+                items(count = 6) { index ->
+                    ShelfSkeletonBook(
+                        progress = shimmer,
+                        index = index,
+                    )
+                }
             }
 
             visible.isEmpty() -> {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    EmptyState(
-                        symbol = AppSymbol.LIBRARY,
-                        title = if (search.isEmpty()) "서재를 채워 보세요" else "검색 결과가 없어요",
-                        description = if (search.isEmpty()) "좋아하는 작품을 추가하면 여기에 표지로 모아 볼 수 있어요." else "다른 제목으로 검색해 주세요.",
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
-                        if (search.isEmpty()) {
-                            TextButton(onClick = onAdd) { Text(text = "작품 추가") }
-                        } else {
-                            TextButton(onClick = { onSearch("") }) { Text(text = "검색어 지우기") }
+                        EmptyState(
+                            symbol = if (search.isEmpty()) AppSymbol.LIBRARY else AppSymbol.SEARCH,
+                            title = if (search.isEmpty()) "서재를 채워 보세요" else "검색 결과가 없어요",
+                            description = if (search.isEmpty()) "좋아하는 작품을 추가하면 여기에 표지가 모여요." else "제목의 일부나 다른 제목으로 검색해 보세요.",
+                        ) {
+                            if (search.isEmpty()) {
+                                TextButton(onClick = onAdd) { Text(text = "작품 추가") }
+                            } else {
+                                TextButton(onClick = { onSearch("") }) { Text(text = "검색어 지우기") }
+                            }
                         }
                     }
                 }
@@ -233,17 +270,19 @@ private fun LibraryGrid(
                             .semantics {
                                 contentDescription = "${card.title}, $kind"
                             }.testTag("book-${card.workId}"),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         BookCover(
                             file = card.coverFileName?.let(savedCoverFile),
                             title = card.title,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 4.dp),
                         )
                         Text(
                             text = card.title,
                             style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
+                            maxLines = titleLines,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.clearAndSetSemantics {},
                         )

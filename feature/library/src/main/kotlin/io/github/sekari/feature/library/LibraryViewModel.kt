@@ -35,7 +35,7 @@ internal class LibraryViewModel @Inject constructor(
             .onEach { _loading.value = false }
             .catch {
                 _loading.value = false
-                _loadError.value = "서재를 불러오지 못했습니다. 앱을 다시 열어 주세요."
+                _loadError.value = "서재를 불러오지 못했어요"
             }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     fun savedCoverFile(fileName: String): File? = covers.savedFileFor(fileName)

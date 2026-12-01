@@ -6,7 +6,6 @@ import kotlinx.serialization.Serializable
 sealed interface SettingsDestination : NavKey {
     val title: String
     val navigateUpLabel: String
-    val showBottomNavigation: Boolean get() = false
 
     @Serializable
     data object Home : SettingsDestination {

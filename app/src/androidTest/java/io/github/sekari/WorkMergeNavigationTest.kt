@@ -498,7 +498,11 @@ class WorkMergeNavigationTest {
     ) {
         compose.onNodeWithTag("addBook").performClick()
         compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
-        compose.onNodeWithTag("kind-COMIC").performScrollTo().performClick()
+        compose
+            .onNodeWithTag("kind-COMIC")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+            .assertIsSelected()
         if (range != null) {
             compose.onNodeWithTag("platform-1").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             compose.onNodeWithTag("platform-1-RIDI").performClick()

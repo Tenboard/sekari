@@ -1,13 +1,26 @@
 package io.github.sekari.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -18,8 +31,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
 import io.github.sekari.feature.library.ShareRejectionQueue
@@ -86,67 +101,105 @@ internal fun LibraryShell(
     snackbar: SnackbarHostState,
     content: @Composable (PaddingValues) -> Unit,
 ) {
-    val fullScreen = destination is SekariDestination.Registration ||
-        destination is SekariDestination.Detail ||
-        destination is SekariDestination.WorkMerge
-    val library = destination == SekariDestination.Library
+    val tab = HomeTab.entries.firstOrNull { it.destination == destination }
     val settings = destination as? SettingsDestination
-    val showBottomNavigation = !fullScreen && (settings?.showBottomNavigation ?: true)
-    val tab =
-        when (destination) {
-            SekariDestination.History -> HomeTab.HISTORY
-            SekariDestination.More, is SettingsDestination -> HomeTab.MORE
-            else -> HomeTab.LIBRARY
+    val topBarTitle = settings?.title ?: tab?.takeUnless { it == HomeTab.LIBRARY }?.label
+    val useRail = tab != null && LocalWindowInfo.current.containerDpSize.width >= 600.dp
+    val shellInsets = when {
+        topBarTitle != null -> WindowInsets.safeDrawing
+        useRail -> WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+        else -> WindowInsets(0, 0, 0, 0)
+    }
+    Row(modifier = Modifier.fillMaxSize()) {
+        if (useRail) {
+            HomeNavigationRail(
+                tab = tab,
+                onSelectTab = onSelectTab,
+            )
         }
-    Scaffold(
-        contentWindowInsets = if (fullScreen || library) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
-        topBar = {
-            if (!fullScreen && !library) {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = settings?.title ?: tab.label,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    navigationIcon = {
-                        if (settings != null) {
-                            IconButton(onClick = onBack) {
-                                AppIcon(
-                                    symbol = AppSymbol.BACK,
-                                    description = settings.navigateUpLabel,
-                                )
+        Scaffold(
+            modifier = if (useRail) Modifier.consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.Start)) else Modifier,
+            contentWindowInsets = shellInsets,
+            topBar = {
+                if (topBarTitle != null) {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                text = topBarTitle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        navigationIcon = {
+                            if (settings != null) {
+                                IconButton(onClick = onBack) {
+                                    AppIcon(
+                                        symbol = AppSymbol.BACK,
+                                        description = settings.navigateUpLabel,
+                                    )
+                                }
                             }
+                        },
+                    )
+                }
+            },
+            bottomBar = {
+                if (!useRail && tab != null) {
+                    NavigationBar {
+                        HomeTab.entries.forEach { target ->
+                            val selected = tab == target
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { onSelectTab(target.destination) },
+                                icon = { target.Icon(selected = selected) },
+                                label = { Text(text = target.label) },
+                                modifier = Modifier.testTag("tab-${target.name}"),
+                            )
                         }
-                    },
-                )
-            }
-        },
-        bottomBar = {
-            if (showBottomNavigation) {
-                NavigationBar {
-                    HomeTab.entries.forEach { target ->
-                        val selected = tab == target
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { onSelectTab(target.destination) },
-                            icon = {
-                                AppIcon(
-                                    symbol = target.symbol,
-                                    filled = selected,
-                                )
-                            },
-                            label = { Text(text = target.label) },
-                            modifier = Modifier.testTag("tab-${target.name}"),
-                        )
                     }
                 }
+            },
+            snackbarHost = {
+                if (tab != null || settings != null) SnackbarHost(hostState = snackbar)
+            },
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun HomeNavigationRail(
+    tab: HomeTab,
+    onSelectTab: (SekariDestination) -> Unit,
+) {
+    NavigationRail(
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical),
+    ) {
+        Column(
+            modifier = Modifier
+                .width(80.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            HomeTab.entries.forEach { target ->
+                val selected = tab == target
+                NavigationRailItem(
+                    selected = selected,
+                    onClick = { onSelectTab(target.destination) },
+                    icon = { target.Icon(selected = selected) },
+                    label = { Text(text = target.label) },
+                    modifier = Modifier.testTag("tab-${target.name}"),
+                )
             }
-        },
-        snackbarHost = {
-            if (!fullScreen) SnackbarHost(hostState = snackbar)
-        },
-        content = content,
+        }
+    }
+}
+
+@Composable
+private fun HomeTab.Icon(selected: Boolean) {
+    AppIcon(
+        symbol = symbol,
+        filled = selected,
     )
 }

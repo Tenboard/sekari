@@ -597,7 +597,11 @@ class RegistrationResultTest {
         }
         compose.onNodeWithTag("addBook").performClick()
         compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
-        compose.onNodeWithTag("kind-COMIC").performScrollTo().performClick()
+        compose
+            .onNodeWithTag("kind-COMIC")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+            .assertIsSelected()
         enterHolding(1, 2, "RIDI", "volume", volumeUrl, "3")
         if (includeEpisode) {
             compose.onNodeWithTag("addPlatform").performClick()

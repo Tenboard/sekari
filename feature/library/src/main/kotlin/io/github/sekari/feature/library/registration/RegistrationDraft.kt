@@ -21,14 +21,10 @@ private val Platform.draftCode: Char
 
 private fun platformFromDraftCode(code: Char): Platform = requireNotNull(Platform.entries.firstOrNull { it.draftCode == code })
 
-internal fun registrationDraftFitsSavedState(values: List<String>): Boolean {
-    var estimatedBytes = 0L
-    for (value in values) {
-        estimatedBytes += value.length * 2L + 16L
-        if (estimatedBytes > MAX_DRAFT_ESTIMATED_BYTES) return false
-    }
-    return true
-}
+internal fun estimatedRegistrationDraftBytes(values: List<String>): Long = values.sumOf { it.length * 2L + 16L }
+
+internal fun registrationDraftFitsSavedState(values: List<String>): Boolean =
+    estimatedRegistrationDraftBytes(values) <= MAX_DRAFT_ESTIMATED_BYTES
 
 internal fun RegistrationUiState.toSavedValues(): ArrayList<String> =
     arrayListOf<String>().apply {

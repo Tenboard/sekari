@@ -9,7 +9,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.CoverStorage
 import io.github.sekari.data.EditionUnit
-import io.github.sekari.data.Work
 import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.data.metadata.MetadataCandidate
 import io.github.sekari.data.metadata.MetadataLookupResult
@@ -26,7 +25,6 @@ import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.InMemoryLibrary
 import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.data.repository.WorkMetadataRepository
-import io.github.sekari.data.validation.MAX_SHARE_LENGTH
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -519,7 +517,7 @@ class RegistrationWorkInfoViewModelTest {
                     val comic = library.repository.saveNewWork(NewWorkRequest("같은 제목", "COMIC", "DB 작가"))
                     if (multipleCandidates) library.repository.saveNewWork(NewWorkRequest("같은 제목", "LIGHT_NOVEL", "DB 작가"))
                     val work = requireNotNull(library.repository.observeWorkDetail(comic).first()).work
-                    val initial = draftAtSavedLimit(work)
+                    val initial = workInfoDraftAtSavedLimit(work, url)
                     val model = model(
                         library.repository,
                         saved = SavedStateHandle(mapOf("registrationDraft" to initial.toSavedValues())),
@@ -535,6 +533,22 @@ class RegistrationWorkInfoViewModelTest {
 
                     onMain { model.onAction(RegistrationAction.TitleChanged(changedTitle)) }
                     assertEquals(before, model.state.value)
+                    assertEquals(action, model.linkInfoAction.value)
+                    assertEquals(candidates, model.workInfoCandidates.value)
+
+                    val draft = before.textValues()
+                    val rangeStart = RegistrationTextKey.Start(1, 2)
+                    val otherLink = RegistrationTextKey.Link(before.items.last().id)
+                    val shorterLink = draft.getValue(otherLink).dropLast(2)
+                    val values = draft + mapOf(
+                        RegistrationTextKey.Title to "가".repeat(65_536),
+                        rangeStart to "10",
+                        otherLink to shorterLink,
+                    )
+                    onMain { model.onFormAction(RegistrationAction.FetchMetadata(1), RegistrationFormInput(draft, values)) }
+                    assertEquals(before.title, model.state.value.title)
+                    assertEquals("10", model.state.value.textValue(rangeStart))
+                    assertEquals(shorterLink, model.state.value.textValue(otherLink))
                     assertEquals(action, model.linkInfoAction.value)
                     assertEquals(candidates, model.workInfoCandidates.value)
                     if (candidates != null) {
@@ -684,35 +698,6 @@ class RegistrationWorkInfoViewModelTest {
                 onMain { assertNull(snapshot.get<ArrayList<String>>("registrationDraft")) }
             }
         }
-
-    private fun draftAtSavedLimit(work: Work): RegistrationUiState {
-        val paddedItems = (3L..7L).map { id ->
-            RegistrationItem(
-                id,
-                Platform.NAVER_SERIES,
-                "https://series.naver.com/comic/detail.series?productNo=99$id&padding=" + "a".repeat(15_000),
-            )
-        }
-        val initial = RegistrationUiState(
-            items = listOf(RegistrationItem(1, Platform.NAVER_SERIES, url, ranges = listOf(RegistrationRange(2)))) + paddedItems,
-            nextId = 8,
-        )
-        val applied = reduceRegistration(initial, RegistrationAction.ApplyWorkInfo(1, url, work))
-        val prefix = "https://series.naver.com/comic/detail.series?productNo=997&padding="
-
-        fun padded(length: Int) =
-            applied.copy(
-                items =
-                    applied.items.dropLast(1) + applied.items.last().copy(rawLink = prefix + "a".repeat(length)),
-            )
-        var minimum = 0
-        var maximum = MAX_SHARE_LENGTH - prefix.length
-        while (minimum < maximum) {
-            val middle = (minimum + maximum + 1) / 2
-            if (registrationDraftFitsSavedState(padded(middle).toSavedValues())) minimum = middle else maximum = middle - 1
-        }
-        return padded(minimum)
-    }
 
     private fun model(
         library: LibraryRepository,

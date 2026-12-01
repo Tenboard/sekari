@@ -316,8 +316,7 @@ internal class RegistrationViewModel @Inject constructor(
         if (_saving.value || _closing.value || _workChoice.value != null) return
         val edits = input?.editsFor(before).orEmpty()
         if (edits.isNotEmpty() && !before.inputLocked) {
-            val updated = edits.fold(before, ::reduceRegistration)
-            val allEditsAccepted = publishState(updated, clearWorkInfo = edits.any { invalidatesWorkInfo(it, before) })
+            val allEditsAccepted = publishFormEdits(before, edits)
             if (!allEditsAccepted && (action == RegistrationAction.Register || action is RegistrationAction.FetchMetadata)) return
         }
         when (action) {
@@ -360,6 +359,32 @@ internal class RegistrationViewModel @Inject constructor(
             }
         val clearWorkInfo = updated != current && invalidatesWorkInfo(action, current)
         if (publishState(updated, clearWorkInfo = clearWorkInfo) && updated.closeRequested) closeRegistration()
+    }
+
+    private fun publishFormEdits(
+        before: RegistrationUiState,
+        edits: List<RegistrationAction>,
+    ): Boolean {
+        val updated = edits.fold(before, ::reduceRegistration)
+        if (publishState(updated, clearWorkInfo = edits.any { invalidatesWorkInfo(it, before) })) return true
+        if (edits.size == 1) return false
+
+        // Replacing a source URL can shrink the saved draft even when the new URL is longer.
+        val editsBySavedSize = edits
+            .map { edit ->
+                val savedValues = reduceRegistration(before, edit).toSavedValues()
+                edit to estimatedRegistrationDraftBytes(savedValues)
+            }.sortedBy { (_, bytes) -> bytes }
+        var accepted = before
+        var clearWorkInfo = false
+        for ((edit, _) in editsBySavedSize) {
+            val candidate = reduceRegistration(accepted, edit)
+            if (!registrationDraftFitsSavedState(candidate.toSavedValues())) continue
+            accepted = candidate
+            clearWorkInfo = clearWorkInfo || invalidatesWorkInfo(edit, before)
+        }
+        if (accepted != before) publishState(accepted, clearWorkInfo = clearWorkInfo)
+        return false
     }
 
     private fun invalidatesWorkInfo(

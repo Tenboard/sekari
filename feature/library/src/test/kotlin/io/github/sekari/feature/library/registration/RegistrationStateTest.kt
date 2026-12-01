@@ -20,6 +20,24 @@ class RegistrationStateTest {
     private val kakaoUrl = "https://link-page.kakao.com/open/content?utm_source=sh_more&series_id=52742170"
 
     @Test
+    fun pendingInputPreservesAnUpdatedTitleAndIgnoresRemovedPlatformFields() {
+        val displayed = linkedState()
+        val draft = displayed.textValues()
+        val input = RegistrationFormInput(
+            draft = draft,
+            values = draft + mapOf(
+                RegistrationTextKey.Title to "이전 화면의 제목",
+                RegistrationTextKey.Author to "방금 입력한 작가",
+                RegistrationTextKey.Link(displayed.items.single().id) to naverUrl,
+            ),
+        )
+        val current = displayed.copy(title = "조회한 제목", titleEdited = false, items = emptyList())
+        val edited = input.editsFor(current).fold(current, ::reduceRegistration)
+        assertEquals(current.copy(author = "방금 입력한 작가"), edited)
+        assertTrue(input.editsFor(edited).isEmpty())
+    }
+
+    @Test
     fun shareInputsKeepExactUrlsWithoutGuessingShortLinkPlatformsOrTitles() {
         assertEquals(RegistrationLinkInfo(), parseRegistrationLink(" \n "))
         assertNotNull(parseRegistrationLink(" ".repeat(MAX_SHARE_LENGTH + 1)).error)

@@ -1,5 +1,6 @@
 package io.github.sekari.feature.library.registration
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,34 +19,40 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -61,147 +68,125 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.sekari.data.model.Platform
 import io.github.sekari.feature.library.SkeletonBlock
-import io.github.sekari.feature.library.rememberSkeletonProgress
 import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
 import io.github.sekari.ui.theme.SekariTheme
 import androidx.compose.ui.semantics.error as semanticsError
 
 @Composable
-internal fun RegistrationForm(
+internal fun RegistrationCommonFields(
     state: RegistrationUiState,
+    validation: RegistrationValidation,
+    commonExpanded: Boolean,
+    enabled: Boolean,
+    shimmer: State<Float>?,
+    fields: RegistrationFormFields,
     onAction: (RegistrationAction) -> Unit,
-    modifier: Modifier = Modifier,
-    fetchEnabled: Boolean = true,
-    validation: RegistrationValidation = state.validation,
-    commonExpanded: Boolean = true,
-    requestedPlatformId: Long? = null,
-    shimmer: State<Float>? = if (state.lookingUp) rememberSkeletonProgress() else null,
-    onPlatformAdded: suspend () -> Unit = {},
-    saving: Boolean = false,
-    header: @Composable () -> Unit = {},
 ) {
-    val enabled = !state.inputLocked && !saving
-    val scroll = rememberScrollState()
-    val lastHeader = remember { BringIntoViewRequester() }
-    val addedItemId = state.items
-        .lastOrNull()
-        ?.id
-        ?.takeIf { requestedPlatformId != null && it >= requestedPlatformId }
-    LaunchedEffect(key1 = addedItemId) {
-        if (addedItemId != null) {
-            onPlatformAdded()
-            lastHeader.bringIntoView()
-        }
-    }
-    LaunchedEffect(key1 = state.lookingUp) {
-        if (state.lookingUp) scroll.scrollTo(0)
-    }
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .verticalScroll(
-                state = scroll,
-                overscrollEffect = null,
-            ).testTag("registrationForm")
-            .padding(top = 8.dp, bottom = 22.dp),
-    ) {
-        header()
-        if (shimmer != null) {
-            LoadingBanner(onAction = onAction)
-        } else {
-            LookupResult(
-                metadata = state.metadata,
-                items = state.items,
+    val titleField = fields.rememberField(
+        id = RegistrationTextKey.Title,
+        value = state.title,
+    )
+    val authorField = fields.rememberField(
+        id = RegistrationTextKey.Author,
+        value = state.author,
+    )
+    if (commonExpanded) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            RegistrationField(
+                field = titleField,
+                label = "제목 · 필수",
+                placeholder = "작품 제목",
+                enabled = enabled,
+                shimmer = shimmer,
+                error = validation.titleError.takeIf { state.titleEdited },
+                tag = "registrationTitle",
             )
-        }
-        if (commonExpanded) {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                RegistrationField(
-                    value = state.title,
-                    onValueChange = { onAction(RegistrationAction.TitleChanged(it)) },
-                    label = "제목 · 필수",
-                    placeholder = "작품 제목",
-                    enabled = enabled,
-                    shimmer = shimmer,
-                    error = validation.titleError.takeIf { state.titleEdited },
-                    tag = "registrationTitle",
-                )
-                RegistrationField(
-                    value = state.author,
-                    onValueChange = { onAction(RegistrationAction.AuthorChanged(it)) },
-                    label = "작가 표시 · 선택",
-                    placeholder = "작가 이름",
-                    enabled = enabled,
-                    shimmer = shimmer,
-                    error = validation.authorError,
-                    tag = "registrationAuthor",
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    FieldLabel(label = "작품 종류 · 필수")
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        RegistrationKind.entries.forEach { kind ->
-                            ChoiceButton(
-                                label = kind.label,
-                                selected = state.kind == kind,
-                                enabled = enabled,
-                                onClick = { onAction(RegistrationAction.KindChanged(kind)) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("kind-${kind.name}"),
-                            )
-                        }
-                    }
-                    if (!state.lookingUp && (state.titleEdited || state.hasInput)) {
-                        validation.kindError?.let { InputError(message = it) }
+            RegistrationField(
+                field = authorField,
+                label = "작가 표시 · 선택",
+                placeholder = "작가 이름",
+                enabled = enabled,
+                shimmer = shimmer,
+                error = validation.authorError,
+                tag = "registrationAuthor",
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                FieldLabel(label = "작품 종류 · 필수")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RegistrationKind.entries.forEach { kind ->
+                        ChoiceButton(
+                            label = kind.label,
+                            selected = state.kind == kind,
+                            enabled = enabled,
+                            onClick = { onAction(RegistrationAction.KindChanged(kind)) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("kind-${kind.name}"),
+                        )
                     }
                 }
+                if (!state.lookingUp && (state.titleEdited || state.hasInput)) {
+                    validation.kindError?.let { InputError(message = it) }
+                }
             }
-        } else {
-            listOfNotNull(validation.titleError, validation.authorError, validation.kindError).forEach { InputError(message = it) }
         }
-        Row(
+    } else {
+        listOfNotNull(validation.titleError, validation.authorError, validation.kindError).forEach { InputError(message = it) }
+    }
+}
+
+@Composable
+internal fun RegistrationPlatformFields(
+    state: RegistrationUiState,
+    validation: RegistrationValidation,
+    enabled: Boolean,
+    fetchEnabled: Boolean,
+    lastHeader: BringIntoViewRequester,
+    fields: RegistrationFormFields,
+    onAction: (RegistrationAction) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "플랫폼 연결 · 보유 범위",
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Text(
+            text = "${state.items.size}개 항목",
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = if (commonExpanded) 22.dp else 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = "플랫폼 연결 · 보유 범위",
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.titleMedium,
+                .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(50))
+                .padding(horizontal = 10.dp, vertical = 3.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+    }
+    state.items.forEachIndexed { index, item ->
+        key(item.id) {
+            PlatformRegistration(
+                item = item,
+                number = index + 1,
+                headerModifier = if (index == state.items.lastIndex) Modifier.bringIntoViewRequester(lastHeader) else Modifier,
+                errors = validation.items[item.id],
+                metadata = state.metadata,
+                enabled = enabled,
+                fetchEnabled = enabled && fetchEnabled,
+                fields = fields,
+                onAction = onAction,
             )
-            Text(
-                text = "${state.items.size}개 항목",
-                modifier = Modifier
-                    .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(50))
-                    .padding(horizontal = 10.dp, vertical = 3.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-        }
-        state.items.forEachIndexed { index, item ->
-            key(item.id) {
-                PlatformRegistration(
-                    item = item,
-                    number = index + 1,
-                    headerModifier = if (index == state.items.lastIndex) Modifier.bringIntoViewRequester(lastHeader) else Modifier,
-                    errors = validation.items[item.id],
-                    metadata = state.metadata,
-                    enabled = enabled,
-                    fetchEnabled = enabled && fetchEnabled,
-                    onAction = onAction,
-                )
-            }
         }
     }
 }
 
 @Composable
 private fun RegistrationField(
-    value: String,
-    onValueChange: (String) -> Unit,
+    field: TextFieldState,
     label: String,
     enabled: Boolean,
     tag: String,
@@ -214,6 +199,22 @@ private fun RegistrationField(
     placeholder: String? = null,
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val fieldFocus = LocalRegistrationFieldFocus.current
+    val requester = remember { FocusRequester() }
+    val activity = LocalActivity.current
+
+    fun recordFocus(focused: Boolean) {
+        // The old window can emit a blur before the navigation entry finishes saving its state.
+        if (activity?.isChangingConfigurations != true) fieldFocus.onFocusChanged(tag, requester, focused)
+    }
+    DisposableEffect(fieldFocus, tag, requester) {
+        onDispose { recordFocus(false) }
+    }
+    val restoreFocus = if (enabled && fieldFocus.pendingTag == tag) {
+        Modifier.onGloballyPositioned { fieldFocus.restoreIfPending(tag, requester) }
+    } else {
+        Modifier
+    }
 
     Column(
         modifier = modifier,
@@ -221,13 +222,18 @@ private fun RegistrationField(
     ) {
         FieldLabel(label = label)
         BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
+            state = field,
             enabled = enabled,
-            singleLine = minLines == 1,
-            minLines = minLines,
-            maxLines = if (minLines == 1) 1 else 5,
-            keyboardOptions = keyboardOptions,
+            lineLimits = if (minLines == 1) {
+                TextFieldLineLimits.SingleLine
+            } else {
+                TextFieldLineLimits.MultiLine(minHeightInLines = minLines, maxHeightInLines = 5)
+            },
+            keyboardOptions = if (fieldFocus.keepKeyboardHiddenFor == tag) {
+                keyboardOptions.copy(showKeyboardOnFocus = false)
+            } else {
+                keyboardOptions
+            },
             textStyle =
                 MaterialTheme.typography.bodyLarge.copy(
                     fontSize = 16.sp,
@@ -254,12 +260,15 @@ private fun RegistrationField(
                     },
                     RoundedCornerShape(8.dp),
                 ).padding(12.dp)
+                .focusRequester(requester)
+                .then(restoreFocus)
                 .onFocusChanged { focusState ->
                     isFocused = focusState.isFocused
+                    recordFocus(focusState.isFocused)
                 },
-            decorationBox = { innerTextField ->
+            decorator = { innerTextField ->
                 Box(contentAlignment = Alignment.CenterStart) {
-                    if (shimmer != null && value.isBlank()) {
+                    if (shimmer != null && field.text.isBlank()) {
                         SkeletonBlock(
                             progress = shimmer,
                             modifier = Modifier
@@ -267,7 +276,7 @@ private fun RegistrationField(
                                 .height(16.dp)
                                 .testTag("${tag}Loading"),
                         )
-                    } else if (value.isEmpty() && placeholder != null && !isFocused) {
+                    } else if (field.text.isEmpty() && placeholder != null && !isFocused) {
                         Text(
                             text = placeholder,
                             style =
@@ -356,9 +365,15 @@ private fun PlatformRegistration(
     metadata: RegistrationMetadataState,
     enabled: Boolean,
     fetchEnabled: Boolean,
+    fields: RegistrationFormFields,
     onAction: (RegistrationAction) -> Unit,
 ) {
     var expanded by rememberSaveable(item.id) { mutableStateOf(true) }
+    val rangeState = rememberSaveableStateHolder()
+    val linkField = fields.rememberField(
+        id = RegistrationTextKey.Link(item.id),
+        value = item.rawLink,
+    )
     val findingPlatform = item.platform == Platform.UNKNOWN && metadata is RegistrationMetadataState.Loading && metadata.itemId == item.id
     val platformError = errors?.platformError.takeUnless { findingPlatform }
     val shape = RoundedCornerShape(14.dp)
@@ -431,8 +446,7 @@ private fun PlatformRegistration(
                 )
                 platformError?.let { InputError(message = it) }
                 RegistrationField(
-                    value = item.rawLink,
-                    onValueChange = { onAction(RegistrationAction.LinkChanged(item.id, it)) },
+                    field = linkField,
                     label = "이 플랫폼의 작품 링크 · 선택",
                     enabled = enabled,
                     tag = "link-${item.id}",
@@ -478,7 +492,7 @@ private fun PlatformRegistration(
                             .testTag("openLink-${item.id}"),
                     ) { Text(text = "링크 열기") }
                     TextButton(
-                        onClick = { onAction(RegistrationAction.LinkChanged(item.id, "")) },
+                        onClick = { linkField.clearText() },
                         enabled = enabled && item.rawLink.isNotEmpty(),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
@@ -519,15 +533,18 @@ private fun PlatformRegistration(
                 }
                 Column {
                     FieldLabel(label = "보유 범위")
-                    item.ranges.forEach { range ->
-                        key(range.id) {
-                            OwnershipRange(
-                                item = item,
-                                range = range,
-                                error = errors?.ranges?.get(range.id),
-                                enabled = enabled,
-                                onAction = onAction,
-                            )
+                    rangeState.SaveableStateProvider(key = "ranges") {
+                        item.ranges.forEach { range ->
+                            key(range.id) {
+                                OwnershipRange(
+                                    item = item,
+                                    range = range,
+                                    error = errors?.ranges?.get(range.id),
+                                    enabled = enabled,
+                                    fields = fields,
+                                    onAction = onAction,
+                                )
+                            }
                         }
                     }
                     Row(
@@ -634,17 +651,22 @@ private fun PlatformPicker(
 }
 
 @Composable
-private fun LookupResult(
-    metadata: RegistrationMetadataState,
-    items: List<RegistrationItem>,
+internal fun RegistrationLookupStatus(
+    state: RegistrationUiState,
+    onAction: (RegistrationAction) -> Unit,
 ) {
+    if (state.lookingUp) {
+        LoadingBanner(onAction = onAction)
+        return
+    }
+    val metadata = state.metadata
     val message = when (metadata) {
         is RegistrationMetadataState.Failed -> {
             "${metadata.message} 직접 입력할 수 있어요."
         }
 
         is RegistrationMetadataState.Succeeded -> {
-            val item = items.firstOrNull { it.id == metadata.itemId } ?: return
+            val item = state.items.firstOrNull { it.id == metadata.itemId } ?: return
             "${item.platform.label} 작품 정보를 반영했어요."
         }
 
@@ -679,6 +701,7 @@ private fun OwnershipRange(
     range: RegistrationRange,
     error: String?,
     enabled: Boolean,
+    fields: RegistrationFormFields,
     onAction: (RegistrationAction) -> Unit,
 ) {
     Column(
@@ -690,16 +713,10 @@ private fun OwnershipRange(
             verticalAlignment = Alignment.Bottom,
         ) {
             RegistrationField(
-                value = range.start,
-                onValueChange = {
-                    onAction(
-                        RegistrationAction.RangeStartChanged(
-                            item.id,
-                            range.id,
-                            it,
-                        ),
-                    )
-                },
+                field = fields.rememberField(
+                    id = RegistrationTextKey.Start(item.id, range.id),
+                    value = range.start,
+                ),
                 label = "시작 번호",
                 enabled = enabled,
                 tag = "range-start-${range.id}",
@@ -715,16 +732,10 @@ private fun OwnershipRange(
                 fontSize = 16.sp,
             )
             RegistrationField(
-                value = range.end,
-                onValueChange = {
-                    onAction(
-                        RegistrationAction.RangeEndChanged(
-                            item.id,
-                            range.id,
-                            it,
-                        ),
-                    )
-                },
+                field = fields.rememberField(
+                    id = RegistrationTextKey.End(item.id, range.id),
+                    value = range.end,
+                ),
                 label = "끝 번호",
                 enabled = enabled,
                 tag = "range-end-${range.id}",
@@ -874,10 +885,16 @@ private fun InputError(message: String) {
 )
 @Composable
 private fun RegistrationFormPreview() {
+    val state = RegistrationUiState()
     SekariTheme(darkTheme = false) {
-        RegistrationForm(
-            state = RegistrationUiState(),
-            onAction = {},
+        RegistrationScreen(
+            state = state,
+            coverFile = null,
+            coverLoading = false,
+            snackbar = remember { SnackbarHostState() },
+            onPickCover = {},
+            onFieldEdit = { state.textValue(it.key) },
+            onAction = { _, _ -> null },
         )
     }
 }
@@ -896,9 +913,14 @@ private fun RegistrationLoadingPreview() {
                 ),
         )
     SekariTheme(darkTheme = false) {
-        RegistrationForm(
+        RegistrationScreen(
             state = state,
-            onAction = {},
+            coverFile = null,
+            coverLoading = false,
+            snackbar = remember { SnackbarHostState() },
+            onPickCover = {},
+            onFieldEdit = { state.textValue(it.key) },
+            onAction = { _, _ -> null },
         )
     }
 }
@@ -909,9 +931,14 @@ private fun RegistrationFailurePreview() {
     val state =
         RegistrationUiState(metadata = RegistrationMetadataState.Failed(1, "작품 정보를 확인하지 못했어요."))
     SekariTheme(darkTheme = true) {
-        RegistrationForm(
+        RegistrationScreen(
             state = state,
-            onAction = {},
+            coverFile = null,
+            coverLoading = false,
+            snackbar = remember { SnackbarHostState() },
+            onPickCover = {},
+            onFieldEdit = { state.textValue(it.key) },
+            onAction = { _, _ -> null },
         )
     }
 }

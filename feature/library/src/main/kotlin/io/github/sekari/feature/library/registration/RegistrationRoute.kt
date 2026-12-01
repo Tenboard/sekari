@@ -2,6 +2,7 @@ package io.github.sekari.feature.library.registration
 
 import android.content.ActivityNotFoundException
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -88,6 +89,7 @@ internal fun RegistrationContent(
     val linkInfoAction by model.linkInfoAction.collectAsStateWithLifecycle()
     val metadataRequest by model.metadataWebViewRequest.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val activity = LocalActivity.current
     val hasManualInput = sharedText == null && (state.hasInput || coverFile != null || coverLoading)
     val canReplaceDraft = hasIncomingShare && !hasManualInput && !saving
     LaunchedEffect(key1 = canReplaceDraft) {
@@ -102,14 +104,19 @@ internal fun RegistrationContent(
     DisposableEffect(
         key1 = lifecycleOwner,
         key2 = model,
+        key3 = activity,
     ) {
+        fun cancelOnExit() {
+            // A fold can recreate the Activity while the same registration and request are still active.
+            if (activity?.isChangingConfigurations != true) model.cancelMetadata()
+        }
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) model.cancelMetadata()
+            if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) cancelOnExit()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            model.cancelMetadata()
+            cancelOnExit()
         }
     }
     val canShowWorkInfo = !hasIncomingShare && !saving && !state.inputLocked && !state.showDiscardConfirmation && workChoice == null
@@ -153,6 +160,7 @@ internal fun RegistrationContent(
         ) {
             RegistrationScreen(
                 state = state,
+                hinge = registrationWindowHinge(),
                 coverFile = coverFile,
                 coverPreview = coverPreview,
                 onCoverPreviewDecoded = model::onCoverPreviewDecoded,
@@ -160,7 +168,6 @@ internal fun RegistrationContent(
                 coverReadyForSave = coverReadyForSave,
                 saving = saving,
                 onCloseSharedDraft = if (sharedText != null) model::closeRegistration else null,
-                onRegister = model::registerNewWork,
                 snackbar = snackbar,
                 onPickCover = {
                     try {
@@ -169,7 +176,8 @@ internal fun RegistrationContent(
                         model.notify("이미지를 선택할 앱이 없습니다.")
                     }
                 },
-                onAction = model::onAction,
+                onFieldEdit = model::onFieldEdit,
+                onAction = model::onFormAction,
             )
         }
     }

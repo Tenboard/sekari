@@ -203,9 +203,9 @@ internal class RegistrationViewModel @Inject constructor(
             }
     }
 
-    fun createNewWorkRequest(): NewWorkRequest {
+    fun createNewWorkRequest(form: RegistrationUiState = _state.value): NewWorkRequest {
         check(!_closing.value) { "등록 화면을 닫고 있어요." }
-        return _state.value.toNewWorkRequest(metadataCache)
+        return form.toNewWorkRequest(metadataCache)
     }
 
     suspend fun persistCurrentCover(): String? {
@@ -245,7 +245,7 @@ internal class RegistrationViewModel @Inject constructor(
         viewModelScope.launch {
             var uncommittedCover: String? = null
             try {
-                val request = createNewWorkRequest()
+                val request = createNewWorkRequest(form)
                 if (checkMatchingWorks) {
                     val matches = library.findMatchingWorks(request.title, request.kind)
                     if (matches.isNotEmpty()) {
@@ -289,10 +289,44 @@ internal class RegistrationViewModel @Inject constructor(
         }
     }
 
-    fun onAction(action: RegistrationAction) {
+    fun onAction(action: RegistrationAction) = handleAction(action, input = null)
+
+    fun onFieldEdit(edit: RegistrationFieldEdit): String? {
+        val state = _state.value
+        val current = state.textValue(edit.key)
+        if (state.inputLocked) return current
+        val action = edit.actionIfCurrent(current) ?: return current
+        onAction(action)
+        return _state.value.textValue(edit.key)
+    }
+
+    fun onFormAction(
+        action: RegistrationAction,
+        input: RegistrationFormInput?,
+    ): RegistrationTextValues? {
+        handleAction(action, input)
+        return if (input != null || action == RegistrationAction.Reset) _state.value.textValues() else null
+    }
+
+    private fun handleAction(
+        action: RegistrationAction,
+        input: RegistrationFormInput?,
+    ) {
+        val before = _state.value
         if (_saving.value || _closing.value || _workChoice.value != null) return
+        val edits = input?.editsFor(before).orEmpty()
+        if (edits.isNotEmpty() && !before.inputLocked) {
+            val updated = edits.fold(before, ::reduceRegistration)
+            val allEditsAccepted = publishState(updated, clearWorkInfo = edits.any { invalidatesWorkInfo(it, before) })
+            if (!allEditsAccepted && (action == RegistrationAction.Register || action is RegistrationAction.FetchMetadata)) return
+        }
         when (action) {
             is RegistrationAction.ApplyWorkInfo, is RegistrationAction.UseLinkInfo -> {
+                return
+            }
+
+            RegistrationAction.Register -> {
+                registerNewWork()
                 return
             }
 
@@ -317,14 +351,14 @@ internal class RegistrationViewModel @Inject constructor(
 
             else -> {}
         }
-        val before = _state.value
+        val current = _state.value
         val updated =
             if (action == RegistrationAction.RequestClose && (coverFileName.value != null || _coverLoading.value)) {
-                before.copy(showDiscardConfirmation = true)
+                current.copy(showDiscardConfirmation = true)
             } else {
-                reduceRegistration(before, action)
+                reduceRegistration(current, action)
             }
-        val clearWorkInfo = updated != before && invalidatesWorkInfo(action, before)
+        val clearWorkInfo = updated != current && invalidatesWorkInfo(action, current)
         if (publishState(updated, clearWorkInfo = clearWorkInfo) && updated.closeRequested) closeRegistration()
     }
 

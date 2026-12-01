@@ -234,6 +234,8 @@ private fun validateRegistration(state: RegistrationUiState): RegistrationValida
 }
 
 internal sealed interface RegistrationAction {
+    data object Register : RegistrationAction
+
     data class ApplyWorkInfo(
         val itemId: Long,
         val originalUrl: String,
@@ -356,7 +358,7 @@ internal fun reduceRegistration(
             }
         }
 
-        is RegistrationAction.FetchMetadata -> {
+        RegistrationAction.Register, is RegistrationAction.FetchMetadata -> {
             return state
         }
 

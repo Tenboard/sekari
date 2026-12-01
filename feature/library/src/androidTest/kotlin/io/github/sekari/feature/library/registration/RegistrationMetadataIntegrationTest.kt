@@ -9,6 +9,7 @@ import android.view.View
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +30,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
@@ -41,10 +43,14 @@ import io.github.sekari.data.CoverStorage
 import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.metadata.KakaoPageTarget
 import io.github.sekari.data.metadata.LocalMetadataServer
+import io.github.sekari.data.metadata.MetadataCandidate
 import io.github.sekari.data.metadata.MetadataLookupResult
+import io.github.sekari.data.metadata.WorkMetadata
+import io.github.sekari.data.metadata.WorkMetadataResult
 import io.github.sekari.data.model.NewWorkItem
 import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
+import io.github.sekari.data.model.ValueSource
 import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.InMemoryLibrary
 import io.github.sekari.data.repository.LibraryRepository
@@ -1120,6 +1126,82 @@ class RegistrationMetadataIntegrationTest {
     }
 
     @Test
+    fun rejectedPasteAndImmediateResetKeepTheFieldAndSavedDraftInSync() {
+        val saved = SavedStateHandle()
+        val session = showRegistration(saved = saved)
+        val title = compose.onNodeWithTag("registrationTitle").performScrollTo()
+        title.performTextReplacement("유지할 제목")
+        val setTitle = setTextAction("registrationTitle")
+        val setAuthor = setTextAction("registrationAuthor")
+        compose.runOnIdle {
+            setTitle(AnnotatedString("가".repeat(65_536)))
+            setAuthor(AnnotatedString("같은 순간에 입력한 작가"))
+        }
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { session.messages.any { it.contains("작성 내용이 너무 길어요") } }
+        assertEquals("유지할 제목", title.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        val savedDraft = requireNotNull(saved.get<ArrayList<String>>("registrationDraft"))
+        val restored = requireNotNull(registrationStateFromSavedValues(savedDraft))
+        assertEquals("유지할 제목", restored.title)
+        assertEquals("같은 순간에 입력한 작가", restored.author)
+        compose.onNodeWithTag("registrationAuthor").assertTextContains(restored.author)
+
+        compose.onNodeWithContentDescription("작품 초기화").performClick()
+        val reset = requireNotNull(
+            compose
+                .onNodeWithContentDescription("작품 초기화")
+                .fetchSemanticsNode()
+                .config[SemanticsActions.OnClick]
+                .action,
+        )
+        compose.runOnIdle {
+            setTitle(AnnotatedString("초기화 직전 입력"))
+            reset()
+        }
+        assertEquals("", title.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        assertEquals("", session.model.state.value.title)
+    }
+
+    @Test
+    fun recreatingTheActivityContinuesTheSameSharedLookup() {
+        val response = CompletableDeferred<MetadataLookupResult>()
+        val session = showRegistration(sharedText = ORIGINAL_URL) { response.await() }
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { session.resolvedUrls.isNotEmpty() }
+        val pending = session.model.state.value.metadata
+        assertTrue(pending is RegistrationMetadataState.Loading)
+
+        compose.activityRule.scenario.recreate()
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                SekariTheme(darkTheme = false) {
+                    RegistrationContent(
+                        model = session.model,
+                        snackbar = remember { SnackbarHostState() },
+                        onMessage = {},
+                        onClose = {},
+                        sharedText = ORIGINAL_URL,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("metadataStatus").assertIsDisplayed()
+        assertEquals(pending, session.model.state.value.metadata)
+        response.complete(
+            MetadataLookupResult.Success(
+                WorkMetadataResult(
+                    originalUrl = ORIGINAL_URL,
+                    finalUrl = TARGET_URL,
+                    resolvedPlatform = Platform.KAKAO_PAGE,
+                    metadata = WorkMetadata(title = MetadataCandidate("다시 펼친 작품", ValueSource.HTML)),
+                ),
+            ),
+        )
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { !session.model.state.value.lookingUp }
+        compose.onNodeWithTag("registrationTitle").assertTextContains("다시 펼친 작품")
+        assertFalse(session.model.state.value.titleEdited)
+        assertEquals(listOf(ORIGINAL_URL), session.resolvedUrls)
+    }
+
+    @Test
     fun stoppingTheScreenCancelsTheHttpPhaseBeforeAWebViewExists() {
         val cancelled = AtomicBoolean(false)
         val session = showRegistration {
@@ -1299,6 +1381,11 @@ class RegistrationMetadataIntegrationTest {
     private fun startFetch(rawLink: String = ORIGINAL_URL) {
         compose.onNodeWithTag("link-1").performScrollTo().performTextReplacement(rawLink)
         clickFetchButton()
+    }
+
+    private fun setTextAction(tag: String): (AnnotatedString) -> Boolean {
+        val node = compose.onNodeWithTag(tag).fetchSemanticsNode()
+        return requireNotNull(node.config[SemanticsActions.SetText].action)
     }
 
     private fun clickFetchButton() {

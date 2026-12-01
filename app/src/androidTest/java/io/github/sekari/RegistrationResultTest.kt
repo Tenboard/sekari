@@ -18,7 +18,9 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
@@ -38,7 +40,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -64,6 +69,7 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 29)
@@ -88,6 +94,59 @@ class RegistrationResultTest {
         }
         compose.onNodeWithTag("detailList").performScrollToNode(hasText(text))
         return compose.onNodeWithText(text)
+    }
+
+    @Test
+    fun directTitleCanKeepTypingAtTheSameCursorAfterActivityRecreation() {
+        compose.onNodeWithTag("addBook").performClick()
+        val field = compose.onNodeWithTag("registrationTitle")
+        compose.activityRule.scenario.recreate()
+        field.assertIsNotFocused()
+        field.performScrollTo().performClick()
+        field.performTextReplacement("입력하던 제목")
+        field.performSemanticsAction(SemanticsActions.SetSelection) { it(5, 5, false) }
+        field.assertIsFocused()
+
+        compose.activityRule.scenario.recreate()
+
+        field.assertIsFocused().performTextInput("새 ")
+        field.assertTextContains("입력하던 새 제목")
+    }
+
+    @Test
+    fun recreatedTitleKeepsTheKeyboardHiddenUntilTappedAndRemembersReopeningIt() {
+        compose.onNodeWithTag("addBook").performClick()
+        val field = compose.onNodeWithTag("registrationTitle")
+        field.performScrollTo().performClick()
+        field.performTextReplacement("입력하던 제목")
+        field.performSemanticsAction(SemanticsActions.SetSelection) { it(5, 5, false) }
+        waitForKeyboard(visible = true)
+        pressBack()
+        waitForKeyboard(visible = false)
+        field.assertIsFocused()
+
+        compose.activityRule.scenario.recreate()
+        field.assertIsFocused()
+        // A new window can initially report a hidden IME while a show request is still in flight.
+        val restored = TimeSource.Monotonic.markNow()
+        compose.waitUntil(5.seconds.inWholeMilliseconds) {
+            assertEquals(false, keyboardVisible())
+            restored.elapsedNow() >= 1.seconds
+        }
+        field.performTextInput("새 ")
+        field.assertTextContains("입력하던 새 제목")
+        field.performScrollTo().performClick()
+        waitForKeyboard(visible = true)
+        compose.activityRule.scenario.recreate()
+        field.assertIsFocused()
+        waitForKeyboard(visible = true)
+    }
+
+    private fun keyboardVisible(): Boolean? =
+        ViewCompat.getRootWindowInsets(compose.activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime())
+
+    private fun waitForKeyboard(visible: Boolean) {
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { keyboardVisible() == visible }
     }
 
     @Test

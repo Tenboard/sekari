@@ -12,6 +12,7 @@ import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import io.github.sekari.ui.component.BOOK_COVER_ASPECT_RATIO
 
 @Composable
 internal fun ShelfSkeletonBook(
@@ -26,7 +27,7 @@ internal fun ShelfSkeletonBook(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 4.dp)
-                .aspectRatio(2f / 3f),
+                .aspectRatio(BOOK_COVER_ASPECT_RATIO),
         )
         SkeletonBlock(
             progress = progress,

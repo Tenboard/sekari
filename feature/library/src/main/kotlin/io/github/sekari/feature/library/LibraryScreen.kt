@@ -1,7 +1,6 @@
 package io.github.sekari.feature.library
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -16,10 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
@@ -32,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -164,144 +160,161 @@ private fun LibraryGrid(
         key1 = items,
         key2 = search,
     ) { items.orEmpty().filter { it.title.contains(search, ignoreCase = true) } }
-    val titleLines = if (LocalDensity.current.fontScale >= 1.5f) 3 else 2
     val shimmer = if (shelf is LibraryShelfState.Loading && items == null) rememberSkeletonProgress() else null
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
-        modifier = Modifier
-            .fillMaxSize()
-            .background(color = MaterialTheme.colorScheme.background)
-            .testTag("libraryGrid"),
-        contentPadding = PaddingValues(start = 8.dp, top = 12.dp, end = 8.dp, bottom = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+    val hasMessage = shelf is LibraryShelfState.Failed || (shimmer == null && visible.isEmpty())
+    ShelfGrid(
+        works = items?.let { visible },
+        shimmer = shimmer,
+        heading = if (shimmer != null || items != null) {
+            {
+                ShelfHeading(
+                    search = search,
+                    count = visible.size,
+                    shimmer = shimmer,
+                )
+            }
+        } else {
+            null
+        },
+        message = if (hasMessage) {
+            {
+                ShelfMessage(
+                    shelf = shelf,
+                    search = search,
+                    onSearch = onSearch,
+                    onRefresh = onRefresh,
+                    onAdd = onAdd,
+                )
+            }
+        } else {
+            null
+        },
+    ) { card ->
+        ShelfBook(
+            card = card,
+            coverFile = card.coverFileName?.let(savedCoverFile),
+            onOpenWork = onOpenWork,
+        )
+    }
+}
+
+@Composable
+private fun ShelfHeading(
+    search: String,
+    count: Int,
+    shimmer: State<Float>?,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (shimmer != null || items != null) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = if (search.isEmpty()) "전체 작품" else "검색 결과",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    if (shimmer != null) {
-                        SkeletonBlock(
-                            progress = shimmer,
-                            modifier = Modifier
-                                .size(width = 36.dp, height = 18.dp)
-                                .progressSemantics()
-                                .semantics { contentDescription = "서재 불러오는 중" },
-                        )
-                    } else {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = CircleShape,
-                        ) {
-                            Text(
-                                text = "${visible.size}작품",
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        }
-                    }
+        Text(
+            text = if (search.isEmpty()) "전체 작품" else "검색 결과",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
+        if (shimmer != null) {
+            SkeletonBlock(
+                progress = shimmer,
+                modifier = Modifier
+                    .size(width = 36.dp, height = 18.dp)
+                    .progressSemantics()
+                    .semantics { contentDescription = "서재 불러오는 중" },
+            )
+        } else {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = CircleShape,
+            ) {
+                Text(
+                    text = "${count}작품",
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShelfMessage(
+    shelf: LibraryShelfState,
+    search: String,
+    onSearch: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onAdd: () -> Unit,
+) {
+    if (shelf is LibraryShelfState.Failed) {
+        val firstLoad = shelf.items == null
+        Surface(
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.error,
+        ) {
+            EmptyState(
+                symbol = AppSymbol.LIBRARY,
+                title = if (firstLoad) "서재를 불러오지 못했어요" else "서재를 새로고침하지 못했어요",
+                description = if (firstLoad) "목록 맨 위에서 아래로 당겨 다시 불러오세요." else "이전에 불러온 목록입니다.\n맨 위에서 아래로 당겨 주세요.",
+            ) {
+                TextButton(onClick = onRefresh) { Text(text = "다시 불러오기") }
+            }
+        }
+    } else {
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            EmptyState(
+                symbol = if (search.isEmpty()) AppSymbol.LIBRARY else AppSymbol.SEARCH,
+                title = if (search.isEmpty()) "서재를 채워 보세요" else "검색 결과가 없어요",
+                description = if (search.isEmpty()) "좋아하는 작품을 추가하면 여기에 표지가 모여요." else "제목의 일부나 다른 제목으로 검색해 보세요.",
+            ) {
+                if (search.isEmpty()) {
+                    TextButton(onClick = onAdd) { Text(text = "작품 추가") }
+                } else {
+                    TextButton(onClick = { onSearch("") }) { Text(text = "검색어 지우기") }
                 }
             }
         }
-        if (shelf is LibraryShelfState.Failed) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Surface(
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    contentColor = MaterialTheme.colorScheme.error,
-                ) {
-                    EmptyState(
-                        symbol = AppSymbol.LIBRARY,
-                        title = if (items == null) "서재를 불러오지 못했어요" else "서재를 새로고침하지 못했어요",
-                        description = if (items == null) "목록 맨 위에서 아래로 당겨 다시 불러오세요." else "이전에 불러온 목록입니다.\n맨 위에서 아래로 당겨 주세요.",
-                    ) {
-                        TextButton(onClick = onRefresh) { Text(text = "다시 불러오기") }
-                    }
-                }
-            }
-            if (visible.isEmpty()) return@LazyVerticalGrid
-        }
+    }
+}
 
-        when {
-            shimmer != null -> {
-                items(count = 6) { index ->
-                    ShelfSkeletonBook(
-                        progress = shimmer,
-                        index = index,
-                    )
-                }
-            }
-
-            visible.isEmpty() -> {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        EmptyState(
-                            symbol = if (search.isEmpty()) AppSymbol.LIBRARY else AppSymbol.SEARCH,
-                            title = if (search.isEmpty()) "서재를 채워 보세요" else "검색 결과가 없어요",
-                            description = if (search.isEmpty()) "좋아하는 작품을 추가하면 여기에 표지가 모여요." else "제목의 일부나 다른 제목으로 검색해 보세요.",
-                        ) {
-                            if (search.isEmpty()) {
-                                TextButton(onClick = onAdd) { Text(text = "작품 추가") }
-                            } else {
-                                TextButton(onClick = { onSearch("") }) { Text(text = "검색어 지우기") }
-                            }
-                        }
-                    }
-                }
-            }
-
-            else -> {
-                items(
-                    items = visible,
-                    key = LibraryCardSummary::workId,
-                ) { card ->
-                    val kind = kindLabel(card.kind)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(role = Role.Button, onClickLabel = "작품 정보 열기") { onOpenWork(card.workId) }
-                            .semantics {
-                                contentDescription = "${card.title}, $kind"
-                            }.testTag("book-${card.workId}"),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        BookCover(
-                            file = card.coverFileName?.let(savedCoverFile),
-                            title = card.title,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 4.dp),
-                        )
-                        Text(
-                            text = card.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = titleLines,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clearAndSetSemantics {},
-                        )
-
-                        Text(
-                            text = kind,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.clearAndSetSemantics {},
-                        )
-                    }
-                }
-            }
-        }
+@Composable
+private fun ShelfBook(
+    card: LibraryCardSummary,
+    coverFile: File?,
+    onOpenWork: (Long) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClickLabel = "작품 정보 열기") { onOpenWork(card.workId) }
+            .semantics { contentDescription = "${card.title}, ${kindLabel(card.kind)}" }
+            .testTag("book-${card.workId}"),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        BookCover(
+            file = coverFile,
+            title = card.title,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 4.dp),
+        )
+        Text(
+            text = card.title,
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = if (LocalDensity.current.fontScale >= 1.5f) 3 else 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.clearAndSetSemantics {},
+        )
+        Text(
+            text = kindLabel(card.kind),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.clearAndSetSemantics {},
+        )
     }
 }
 

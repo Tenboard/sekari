@@ -36,7 +36,6 @@ dependencies {
     implementation(project(":core:ui"))
 
     implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.window)
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

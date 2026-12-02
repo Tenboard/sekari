@@ -3,7 +3,6 @@ package io.github.sekari.feature.library.registration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -151,73 +150,47 @@ internal fun RegistrationActions(
     saving: Boolean,
     onAdd: () -> Unit,
     onSave: () -> Unit,
-    panes: RegistrationPanes.SideBySide?,
 ) {
-    val add: @Composable () -> Unit = {
-        OutlinedButton(
-            onClick = onAdd,
-            enabled = canAdd,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("addPlatform"),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-        ) {
-            AppIcon(
-                symbol = AppSymbol.ADD,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.size(4.dp))
-            Text(text = "플랫폼 추가")
-        }
-    }
-    val save: @Composable () -> Unit = {
-        Button(
-            onClick = onSave,
-            enabled = canSave,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("registerBook"),
-        ) { Text(text = if (saving) "저장 중…" else "작품 등록") }
-    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (panes?.hingeWidth != null) {
-            RegistrationColumns(
-                panes = panes,
-                left = {},
-                right = { SnackbarHost(hostState = snackbar) },
-            )
-        } else {
-            SnackbarHost(hostState = snackbar)
-        }
+        SnackbarHost(hostState = snackbar)
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        if (panes?.hingeWidth != null) {
-            RegistrationColumns(
-                panes = panes,
+        Row(
+            modifier = Modifier
+                .widthIn(max = 572.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedButton(
+                onClick = onAdd,
+                enabled = canAdd,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp),
-                left = { Box(modifier = Modifier.padding(horizontal = 16.dp)) { add() } },
-                right = { Box(modifier = Modifier.padding(horizontal = 16.dp)) { save() } },
-            )
-        } else {
-            Row(
-                modifier = Modifier
-                    .widthIn(max = 572.dp)
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("addPlatform"),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
             ) {
-                Box(modifier = Modifier.weight(1f)) { add() }
-                Box(modifier = Modifier.weight(1f)) { save() }
+                AppIcon(
+                    symbol = AppSymbol.ADD,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.size(4.dp))
+                Text(text = "플랫폼 추가")
             }
+            Button(
+                onClick = onSave,
+                enabled = canSave,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("registerBook"),
+            ) { Text(text = if (saving) "저장 중…" else "작품 등록") }
         }
     }
 }

@@ -160,7 +160,6 @@ internal fun RegistrationContent(
         ) {
             RegistrationScreen(
                 state = state,
-                hinge = registrationWindowHinge(),
                 coverFile = coverFile,
                 coverPreview = coverPreview,
                 onCoverPreviewDecoded = model::onCoverPreviewDecoded,

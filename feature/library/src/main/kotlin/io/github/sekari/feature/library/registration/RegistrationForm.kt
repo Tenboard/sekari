@@ -143,6 +143,7 @@ internal fun RegistrationPlatformFields(
     enabled: Boolean,
     fetchEnabled: Boolean,
     lastHeader: BringIntoViewRequester,
+    scrollPosition: RegistrationScrollPosition,
     fields: RegistrationFormFields,
     onAction: (RegistrationAction) -> Unit,
 ) {
@@ -172,6 +173,7 @@ internal fun RegistrationPlatformFields(
             PlatformRegistration(
                 item = item,
                 number = index + 1,
+                modifier = scrollPosition.track(platformId = item.id),
                 headerModifier = if (index == state.items.lastIndex) Modifier.bringIntoViewRequester(lastHeader) else Modifier,
                 errors = validation.items[item.id],
                 metadata = state.metadata,
@@ -361,6 +363,7 @@ private fun PlatformRegistration(
     item: RegistrationItem,
     number: Int,
     headerModifier: Modifier,
+    modifier: Modifier,
     errors: RegistrationItemErrors?,
     metadata: RegistrationMetadataState,
     enabled: Boolean,
@@ -378,7 +381,7 @@ private fun PlatformRegistration(
     val platformError = errors?.platformError.takeUnless { findingPlatform }
     val shape = RoundedCornerShape(14.dp)
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(top = 8.dp)
             .clip(shape)

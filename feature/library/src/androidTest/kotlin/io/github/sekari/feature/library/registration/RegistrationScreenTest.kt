@@ -25,6 +25,7 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
@@ -36,6 +37,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -47,12 +49,14 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeWithVelocity
 import androidx.compose.ui.test.then
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
-import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -60,6 +64,7 @@ import io.github.sekari.data.model.Platform
 import io.github.sekari.ui.theme.SekariTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -770,11 +775,11 @@ class RegistrationScreenTest {
     }
 
     @Test
-    fun tabletopLookupCanBeCancelledAndRetriedFromThePlatformTab() {
+    fun lookupCanBeCancelledAndRetriedAfterResizingTheForm() {
         var state by mutableStateOf(populated())
-        var hinge by mutableStateOf<RegistrationHinge?>(null)
+        var width by mutableStateOf(720.dp)
         compose.setContent {
-            DeviceConfigurationOverride(override = DeviceConfigurationOverride.ForcedSize(DpSize(720.dp, 760.dp))) {
+            DeviceConfigurationOverride(override = DeviceConfigurationOverride.ForcedSize(DpSize(width, 760.dp))) {
                 SekariTheme(darkTheme = false) {
                     RegistrationScreen(
                         state = state,
@@ -782,7 +787,6 @@ class RegistrationScreenTest {
                         coverLoading = false,
                         snackbar = remember { SnackbarHostState() },
                         onPickCover = {},
-                        hinge = hinge,
                         onFieldEdit = { state.textValue(it.key) },
                         onAction = { action, _ ->
                             val next = if (action is RegistrationAction.FetchMetadata) {
@@ -797,8 +801,6 @@ class RegistrationScreenTest {
                 }
             }
         }
-        val tabletop = tabletopHinge()
-        compose.runOnIdle { hinge = tabletop }
         click("fetchMetadata-1")
         compose.onNodeWithTag("metadataStatus").assertIsDisplayed()
         compose.onNodeWithTag("cancelMetadata").assertIsDisplayed().performClick()
@@ -807,24 +809,26 @@ class RegistrationScreenTest {
         compose.runOnIdle { state = reduceRegistration(state, RegistrationAction.MetadataFailed(1, "연결에 실패했어요.")) }
         val failure = compose.onNodeWithTag("metadataStatus-1")
         failure.assertIsDisplayed().assertTextContains("연결에 실패했어요.", substring = true)
-        compose.onNodeWithText("작품 공통 정보").performClick()
-        failure.assertIsDisplayed()
-        compose.onNodeWithText("플랫폼 · 보유 범위").performClick()
+        compose.runOnIdle { width = 360.dp }
+        failure.performScrollTo().assertIsDisplayed()
         field("fetchMetadata-1").assertTextContains("정보 다시 불러오기").performClick()
-        compose.onNodeWithTag("cancelMetadata").assertIsDisplayed()
+        compose.onNodeWithTag("cancelMetadata").performScrollTo().assertIsDisplayed()
         compose.runOnIdle { state = state.copy(metadata = RegistrationMetadataState.Succeeded(itemId = 1)) }
-        compose.onNodeWithTag("metadataResult").assertIsDisplayed().assertTextContains("작품 정보를 반영했어요.", substring = true)
+        compose
+            .onNodeWithTag("metadataResult")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("작품 정보를 반영했어요.", substring = true)
     }
 
     @Test
-    fun sharedTitleCanKeepTypingAtTheSameCursorInTabletopMode() {
-        var hinge by mutableStateOf<RegistrationHinge?>(null)
+    fun sharedTitleKeepsItsFocusSelectionAndDismissedKeyboardAcrossWidths() {
+        var width by mutableStateOf(720.dp)
         compose.setContent {
-            DeviceConfigurationOverride(override = DeviceConfigurationOverride.ForcedSize(DpSize(720.dp, 760.dp))) {
+            DeviceConfigurationOverride(override = DeviceConfigurationOverride.ForcedSize(DpSize(width, 760.dp))) {
                 Registration(
                     initial = populated(),
                     shared = true,
-                    hinge = hinge,
                 )
             }
         }
@@ -838,87 +842,553 @@ class RegistrationScreenTest {
 
         compose.waitUntil(5.seconds.inWholeMilliseconds) { keyboardVisible() == false }
         title.assertIsFocused()
-        val tabletop = tabletopHinge()
-        compose.runOnIdle { hinge = tabletop }
+        compose.runOnIdle { width = 360.dp }
 
-        compose.onNodeWithTag("registrationTabletopControls").assertExists()
+        compose.onNodeWithTag("registrationCommonPane").assertDoesNotExist()
         title.assertIsFocused().performTextInput("새 ")
         title.assertTextContains("마남 새 이치")
+        compose.runOnIdle { width = 720.dp }
+        compose.onNodeWithTag("registrationCommonPane").assertIsDisplayed()
+        title.assertIsFocused().assertTextContains("마남 새 이치")
+        title.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(5)))
         compose.runOnIdle { assertEquals(false, keyboardVisible()) }
     }
 
     @Test
-    fun offCentreHingesKeepFieldsAndActionsOnUsableSurfaces() {
-        var hinge by mutableStateOf<RegistrationHinge?>(null)
-        compose.setContent {
-            DeviceConfigurationOverride(override = DeviceConfigurationOverride.ForcedSize(DpSize(720.dp, 760.dp))) {
+    fun directFormKeepsTheScrolledPlatformAcrossWidths() = assertPlatformScrollAcrossWidths(shared = false)
+
+    @Test
+    fun sharedFormKeepsTheScrolledPlatformAcrossWidths() = assertPlatformScrollAcrossWidths(shared = true)
+
+    @Test
+    fun directFormKeepsTheRightPaneWhenCommonInformationIsAtTheTop() = assertRightPaneAfterRoundTrip(shared = false)
+
+    @Test
+    fun sharedFormKeepsTheRightPaneWhenCommonInformationIsAtTheTop() = assertRightPaneAfterRoundTrip(shared = true)
+
+    @Test
+    fun directFormOpensAtThePlatformVisibleAfterKeyboardScrolling() = assertKeyboardScrollAcrossWidths(shared = false)
+
+    @Test
+    fun sharedFormOpensAtThePlatformVisibleAfterKeyboardScrolling() = assertKeyboardScrollAcrossWidths(shared = true)
+
+    @Test
+    fun sharedFormRestoresThePlatformScrolledToWhileAnotherLinkHasFocus() =
+        assertKeyboardScrollAcrossWidths(shared = true, dragWithKeyboard = true)
+
+    @Test
+    fun directFormRestoresThePlatformScrolledToWhileAnotherLinkHasFocus() =
+        assertKeyboardScrollAcrossWidths(shared = false, dragWithKeyboard = true)
+
+    @Test
+    fun unfoldingWithTheKeyboardOpenKeepsTheManuallyScrolledPlatform() =
+        assertKeyboardScrollAcrossWidths(shared = true, dragWithKeyboard = true, keepKeyboardOpen = true)
+
+    @Test
+    fun recreatingTheSingleColumnAsTwoPanesKeepsThePlatformAndFocusedLink() {
+        val restoration = StateRestorationTester(compose)
+        var launchWidth = 360.dp
+        val initial = fivePlatforms()
+        restoration.setContent {
+            val width = remember { launchWidth }
+            FormWindow(width = width) {
                 Registration(
-                    initial = populated(),
-                    hinge = hinge,
+                    initial = initial,
                     shared = true,
                 )
             }
         }
-        val viewport = compose.onNodeWithTag("registrationViewport").fetchSemanticsNode().boundsInWindow
-        val x = (viewport.left + viewport.width * 0.43f).toInt()
-        val y = (viewport.top + viewport.height * 0.41f).toInt()
-        compose.runOnIdle {
-            hinge = RegistrationHinge(
-                bounds = IntRect(x, viewport.top.toInt(), x + 12, viewport.bottom.toInt()),
-                vertical = true,
-            )
-        }
-        val left = compose.onNodeWithTag("registrationCommonPane").fetchSemanticsNode().boundsInWindow
-        val right = compose.onNodeWithTag("registrationForm").fetchSemanticsNode().boundsInWindow
-        assertTrue(left.right <= x + 1f && right.left >= x + 11f)
-        assertTrue(
-            compose
-                .onNodeWithTag("addPlatform")
-                .fetchSemanticsNode()
-                .boundsInWindow.right <= x,
-        )
-        assertTrue(
-            compose
-                .onNodeWithTag("registerBook")
-                .fetchSemanticsNode()
-                .boundsInWindow.left >= x + 12,
-        )
-        compose.runOnIdle {
-            hinge = RegistrationHinge(
-                bounds = IntRect(viewport.left.toInt(), y, viewport.right.toInt(), y + 12),
-                vertical = false,
-            )
-        }
-        assertTrue(
-            compose
-                .onNodeWithTag("pickCover")
-                .fetchSemanticsNode()
-                .boundsInWindow.bottom <= y,
-        )
-        assertTrue(
-            compose
-                .onNodeWithTag("registrationTabletopControls")
-                .fetchSemanticsNode()
-                .boundsInWindow.top >= y + 11,
-        )
-        compose.onNodeWithText("작품 공통 정보").performClick()
-        field("registrationTitle").assertTextContains("마남 이치")
-        val tabletop = hinge
-        compose.runOnIdle { hinge = null }
-        click("toggleCommonInfo")
-        compose.runOnIdle { hinge = tabletop }
-        field("registrationTitle").assertTextContains("마남 이치")
-        compose.onNodeWithTag("addPlatform").performClick()
-        compose.onNodeWithTag("togglePlatform-${current().items.last().id}").assertIsDisplayed()
+        val form = compose.onNodeWithTag("registrationForm")
+        form.scrollToPlatform(3)
+        val link = compose.onNodeWithTag("link-3")
+        link.performSemanticsAction(SemanticsActions.RequestFocus)
+        link.performSemanticsAction(SemanticsActions.SetSelection) { it(3, 3, false) }
+        hideKeyboard()
+        form.scrollToPlatform(2, 12.dp)
+
+        launchWidth = 720.dp
+        restoration.emulateSavedInstanceStateRestore()
+
+        compose.onNodeWithTag("registrationCommonPane").assertIsDisplayed()
+        link.assertIsFocused().assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(3)))
+        assertEquals(2L, form.platformAtTop())
+        compose.onNodeWithTag("togglePlatform-2").assertIsDisplayed()
     }
 
-    private fun tabletopHinge(): RegistrationHinge {
-        val viewport = compose.onNodeWithTag("registrationViewport").fetchSemanticsNode().boundsInWindow
-        val y = (viewport.top + viewport.height * 0.43f).toInt()
-        return RegistrationHinge(
-            bounds = IntRect(viewport.left.toInt(), y, viewport.right.toInt(), y + 8),
-            vertical = false,
+    private fun assertKeyboardScrollAcrossWidths(
+        shared: Boolean,
+        dragWithKeyboard: Boolean = false,
+        keepKeyboardOpen: Boolean = false,
+    ) {
+        var width by mutableStateOf(720.dp)
+        val initial = fivePlatforms()
+        compose.setContent {
+            FormWindow(
+                width = width,
+                height = 860.dp,
+            ) {
+                Registration(
+                    initial = initial,
+                    shared = shared,
+                )
+            }
+        }
+        val form = compose.onNodeWithTag("registrationForm")
+        val link = compose.onNodeWithTag("link-3")
+        val window = compose.activity.window.decorView
+
+        fun keyboardVisible() = ViewCompat.getRootWindowInsets(window)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+
+        form.scrollToPlatform(3, 12.dp)
+        link.performSemanticsAction(SemanticsActions.RequestFocus)
+        hideKeyboard()
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { !keyboardVisible() }
+        form.scrollToPlatform(3, 12.dp)
+        compose.runOnIdle { width = 360.dp }
+        link.assertIsFocused().assertIsDisplayed()
+        val beforeKeyboard = form.scrollOffset()
+        val fullHeight = form.getUnclippedBoundsInRoot().height
+        val linkBottom = link.getUnclippedBoundsInRoot().bottom - form.getUnclippedBoundsInRoot().top
+        link.performClick()
+        compose.waitUntil(5.seconds.inWholeMilliseconds) {
+            keyboardVisible() && form.getUnclippedBoundsInRoot().height < fullHeight
+        }
+        if (linkBottom > form.getUnclippedBoundsInRoot().height) {
+            compose.waitUntil(5.seconds.inWholeMilliseconds) { form.scrollOffset() > beforeKeyboard }
+        }
+        link.assertIsFocused().assertIsDisplayed()
+        if (dragWithKeyboard) {
+            link.performSemanticsAction(SemanticsActions.SetSelection) { it(3, 3, false) }
+            form.scrollToPlatform(2, 12.dp)
+            val beforeDrag = form.scrollOffset()
+            val distance = with(form.fetchSemanticsNode().layoutInfo.density) { 60.dp.toPx() }
+            form.performTouchInput {
+                val start = Offset(2f, centerY)
+                swipeWithVelocity(start, start - Offset(0f, distance), endVelocity = 0f)
+            }
+            assertTrue(form.scrollOffset() > beforeDrag)
+            assertTrue(keyboardVisible())
+        }
+        if (!keepKeyboardOpen) {
+            hideKeyboard()
+            compose.waitUntil(5.seconds.inWholeMilliseconds) {
+                !keyboardVisible() && form.getUnclippedBoundsInRoot().height >= fullHeight - 1.dp
+            }
+        }
+        val visiblePlatform = requireNotNull(form.platformAtTop())
+        if (dragWithKeyboard) assertEquals(2L, visiblePlatform)
+        compose.runOnIdle { width = 720.dp }
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { keyboardVisible() == keepKeyboardOpen }
+        assertEquals(visiblePlatform, form.platformAtTop())
+        link.assertIsFocused()
+        if (dragWithKeyboard) {
+            link.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(3)))
+            link.performTextInput("x")
+            link.assertTextContains("httxps://", substring = true).assertIsDisplayed()
+            compose
+                .onNodeWithTag("link-4")
+                .performSemanticsAction(SemanticsActions.RequestFocus)
+                .assertIsFocused()
+                .assertIsDisplayed()
+        } else {
+            link.assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun unfoldingDuringLookupShowsCommonInformationAndStartsTheNewRightPaneAtTheTop() {
+        var width by mutableStateOf(360.dp)
+        var state by mutableStateOf(fivePlatforms())
+        compose.setContent {
+            FormWindow(width = width) {
+                SekariTheme(darkTheme = false) {
+                    RegistrationScreen(
+                        state = state,
+                        coverFile = null,
+                        coverLoading = false,
+                        snackbar = remember { SnackbarHostState() },
+                        onPickCover = {},
+                        onCloseSharedDraft = {},
+                        onFieldEdit = { state.textValue(it.key) },
+                        onAction = { action, _ ->
+                            if (action is RegistrationAction.FetchMetadata) {
+                                state = reduceRegistration(state, RegistrationAction.MetadataStarted(action.itemId, requestId = 1))
+                            }
+                            null
+                        },
+                    )
+                }
+            }
+        }
+        val form = compose.onNodeWithTag("registrationForm")
+        form.scrollToPlatform(3)
+        click("fetchMetadata-3")
+        compose.onNodeWithTag("cancelMetadata").assertIsDisplayed()
+        assertEquals(0f, form.scrollOffset(), 1f)
+        compose.runOnIdle { width = 720.dp }
+        compose.onNodeWithTag("cancelMetadata").assertIsDisplayed()
+        assertEquals(0f, compose.onNodeWithTag("registrationCommonPane").scrollOffset(), 1f)
+        assertEquals(0f, form.scrollOffset(), 1f)
+    }
+
+    @Test
+    fun foldingTheDirectHeaderShowsTheStartOfTheInputForm() = assertHeaderAfterFolding(shared = false)
+
+    @Test
+    fun foldingTheSharedHeaderKeepsItsPositionInTheScrollColumn() = assertHeaderAfterFolding(shared = true)
+
+    @Test
+    fun recreatingTheDirectFormAtCompactWidthFromTheCoverStartsAtTheTitle() {
+        val restoration = StateRestorationTester(compose)
+        var launchWidth = 720.dp
+        val initial = populated()
+        restoration.setContent {
+            FormWindow(
+                width = remember { launchWidth },
+                height = 400.dp,
+            ) { Registration(initial = initial) }
+        }
+        val common = compose.onNodeWithTag("registrationCommonPane")
+        common.alignAtTop(compose.onNodeWithTag("coverArea"), 24.dp)
+
+        launchWidth = 360.dp
+        restoration.emulateSavedInstanceStateRestore()
+
+        assertEquals(0f, compose.onNodeWithTag("registrationForm").scrollOffset(), 1f)
+        compose.onNodeWithTag("registrationTitle").assertIsDisplayed()
+    }
+
+    private fun assertHeaderAfterFolding(shared: Boolean) {
+        var width by mutableStateOf(720.dp)
+        val initial = populated()
+        compose.setContent {
+            FormWindow(
+                width = width,
+                height = 400.dp,
+            ) {
+                Registration(
+                    initial = initial,
+                    shared = shared,
+                )
+            }
+        }
+        val common = compose.onNodeWithTag("registrationCommonPane")
+        val header = compose.onNodeWithTag("toggleCommonInfo")
+        val title = compose.onNodeWithTag("registrationTitle")
+        val inset = 12.dp
+        common.alignAtTop(header, inset)
+        title.assertIsDisplayed()
+
+        compose.runOnIdle { width = 360.dp }
+
+        val form = compose.onNodeWithTag("registrationForm")
+        if (shared) {
+            val restoredInset = form.getUnclippedBoundsInRoot().top - header.getUnclippedBoundsInRoot().top
+            assertEquals(inset.value, restoredInset.value, 1f)
+        } else {
+            assertEquals(0f, form.scrollOffset(), 1f)
+        }
+        title.assertIsDisplayed()
+    }
+
+    @Test
+    fun foldingTheDirectFormKeepsTheLookupResultBelowThePinnedHeader() {
+        var width by mutableStateOf(720.dp)
+        val initial = populated().copy(metadata = RegistrationMetadataState.Succeeded(itemId = 1))
+        compose.setContent {
+            FormWindow(
+                width = width,
+                height = 400.dp,
+            ) { Registration(initial = initial) }
+        }
+        val common = compose.onNodeWithTag("registrationCommonPane")
+        val notice = compose.onNodeWithTag("metadataResult")
+        common.alignAtTop(notice, 4.dp)
+
+        compose.runOnIdle { width = 360.dp }
+        assertTrue(notice.intersectsTopOf(compose.onNodeWithTag("registrationForm")))
+    }
+
+    private fun assertRightPaneAfterRoundTrip(shared: Boolean) {
+        var width by mutableStateOf(720.dp)
+        val initial = fivePlatforms()
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            FormWindow(
+                width = width,
+                height = 600.dp,
+            ) {
+                Registration(
+                    initial = initial,
+                    shared = shared,
+                )
+            }
+        }
+        val title = field("registrationTitle").performClick()
+        hideKeyboard()
+        title.assertIsFocused()
+        val form = compose.onNodeWithTag("registrationForm")
+
+        form.scrollToPlatform(3, 12.dp)
+        compose.runOnIdle { width = 360.dp }
+        title.assertIsFocused()
+        assertNull(form.platformAtTop())
+        compose.runOnIdle { width = 720.dp }
+        assertEquals(3L, form.platformAtTop())
+
+        compose.runOnIdle { width = 360.dp }
+        if (!shared) expand()
+        val before = form.scrollOffset()
+        form.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 24f) }
+        assertTrue(form.scrollOffset() > before)
+        assertTrue(form.headerOffset(1) > 0.dp)
+        restoration.emulateSavedInstanceStateRestore()
+        compose.runOnIdle { width = 720.dp }
+        assertEquals(3L, form.platformAtTop())
+
+        compose.runOnIdle { width = 360.dp }
+        if (!shared) expand()
+        form.scrollToPlatform(2, 12.dp)
+        restoration.emulateSavedInstanceStateRestore()
+        compose.runOnIdle { width = 720.dp }
+        assertEquals(2L, form.platformAtTop())
+    }
+
+    @Test
+    fun addingAPlatformOpensTheWidePaneAtTheCurrentViewport() {
+        var width by mutableStateOf(360.dp)
+        val initial = fivePlatforms()
+        compose.setContent { FormWindow(width = width) { Registration(initial = initial) } }
+        expand()
+        val form = compose.onNodeWithTag("registrationForm")
+        form.scrollToPlatform(2, 12.dp)
+        compose.onNodeWithTag("addPlatform").performClick()
+        compose.onNodeWithTag("togglePlatform-6").assertIsDisplayed()
+        val visiblePlatform = requireNotNull(form.platformAtTop())
+        assertTrue(visiblePlatform > 2)
+        compose.runOnIdle { width = 720.dp }
+        assertEquals(visiblePlatform, form.platformAtTop())
+    }
+
+    @Test
+    fun foldingWhileEditingTheFirstPlatformKeepsItsHeadingAndLinkVisible() {
+        var width by mutableStateOf(720.dp)
+        compose.setContent {
+            FormWindow(
+                width = width,
+                height = 600.dp,
+            ) {
+                Registration(
+                    initial = populated(),
+                    shared = true,
+                )
+            }
+        }
+        val form = compose.onNodeWithTag("registrationForm")
+        val link = compose.onNodeWithTag("link-1")
+        link.performSemanticsAction(SemanticsActions.RequestFocus)
+        hideKeyboard()
+        val scrolled = form.scrollOffset()
+        form.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -scrolled) }
+        assertEquals(0f, form.scrollOffset(), 1f)
+        link.assertIsFocused().assertIsDisplayed()
+
+        compose.runOnIdle { width = 360.dp }
+        compose.onNodeWithTag("togglePlatform-1").assertIsDisplayed()
+        link.assertIsFocused().assertIsDisplayed()
+    }
+
+    @Test
+    fun directRoundTripKeepsTheVisiblePlatformAndEditingCursor() = assertRoundTripWhileEditing(shared = false)
+
+    @Test
+    fun sharedRoundTripKeepsTheVisiblePlatformAndEditingCursor() = assertRoundTripWhileEditing(shared = true)
+
+    private fun assertRoundTripWhileEditing(shared: Boolean) {
+        var width by mutableStateOf(720.dp)
+        val initial = fivePlatforms()
+        compose.setContent {
+            FormWindow(width = width) {
+                Registration(
+                    initial = initial,
+                    shared = shared,
+                )
+            }
+        }
+        val form = compose.onNodeWithTag("registrationForm")
+        val link = compose.onNodeWithTag("link-3")
+        form.scrollToPlatform(3)
+        link.performSemanticsAction(SemanticsActions.RequestFocus)
+        link.performSemanticsAction(SemanticsActions.SetSelection) { it(3, 3, false) }
+        hideKeyboard()
+        compose.waitUntil(5.seconds.inWholeMilliseconds) {
+            ViewCompat.getRootWindowInsets(compose.activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == false
+        }
+        form.scrollToPlatform(2, 12.dp)
+        val heading = compose.onNodeWithTag("togglePlatform-2")
+        heading.assertIsDisplayed()
+        link.assertIsFocused()
+
+        compose.runOnIdle { width = 360.dp }
+        val foldedAtHeading = heading.intersectsTopOf(form)
+        link.assertIsFocused()
+        compose.runOnIdle { width = 720.dp }
+        val unfoldedAtHeading = heading.intersectsTopOf(form)
+        link.assertIsFocused().assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(3)))
+        link.performTextInput("x")
+        link.assertTextContains("httxps://", substring = true).assertIsDisplayed()
+        assertTrue(
+            "Expected platform 2 at the top: folded=$foldedAtHeading, unfolded=$unfoldedAtHeading",
+            foldedAtHeading && unfoldedAtHeading,
         )
+    }
+
+    @Test
+    fun resettingAScrolledDraftShowsTheTopOfTheForm() {
+        compose.setContent { FormWindow(width = 360.dp) { Registration() } }
+        resetFromSecondPlatform()
+        assertEquals(0f, compose.onNodeWithTag("registrationForm").scrollOffset(), 1f)
+    }
+
+    @Test
+    fun aReusedPlatformIdDoesNotRestoreThePreviousDraftPosition() {
+        var width by mutableStateOf(360.dp)
+        compose.setContent { FormWindow(width = width) { Registration() } }
+        val form = compose.onNodeWithTag("registrationForm")
+        resetFromSecondPlatform()
+        compose.onNodeWithTag("addPlatform").performClick()
+        assertEquals(3L, current().items.last().id)
+        val title = compose.onNodeWithTag("registrationTitle")
+        title.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused().assertIsDisplayed()
+        assertNull(form.platformAtTop())
+        compose.runOnIdle { width = 720.dp }
+        assertEquals(0f, form.scrollOffset(), 1f)
+    }
+
+    private fun resetFromSecondPlatform() {
+        val add = compose.onNodeWithTag("addPlatform")
+        repeat(2) { add.performClick() }
+        compose.onNodeWithTag("registrationForm").scrollToPlatform(3, 12.dp)
+        compose.onNodeWithContentDescription("작품 초기화").performClick()
+        assertEquals(listOf(1L), current().items.map { it.id })
+    }
+
+    @Test
+    fun widePanesKeepTheirVisibleContentAndCommonFieldsCanMoveToOneColumn() {
+        var width by mutableStateOf(760.dp)
+        compose.setContent {
+            DeviceConfigurationOverride(
+                override = DeviceConfigurationOverride.ForcedSize(DpSize(760.dp, 360.dp)) then DeviceConfigurationOverride.FontScale(1.5f),
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.width(width)) {
+                        Registration(
+                            initial = populated(),
+                            shared = true,
+                        )
+                    }
+                }
+            }
+        }
+        val title = compose.onNodeWithTag("registrationTitle")
+        val common = compose.onNodeWithTag("registrationCommonPane")
+        val distance = title.getUnclippedBoundsInRoot().top - common.getUnclippedBoundsInRoot().top + 8.dp
+        val pixels = with(common.fetchSemanticsNode().layoutInfo.density) { distance.toPx() }
+        common.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, pixels) }
+        assertTrue(title.intersectsTopOf(common))
+        val form = compose.onNodeWithTag("registrationForm")
+        val platform = compose.onNodeWithTag("togglePlatform-1")
+        form.scrollToPlatform(1, 12.dp)
+        compose.runOnIdle { width = 720.dp }
+        assertTrue(title.intersectsTopOf(common))
+        assertTrue(platform.intersectsTopOf(form))
+        val rightScroll = form.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        form.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -rightScroll) }
+        compose.runOnIdle { width = 360.dp }
+        assertTrue(title.intersectsTopOf(form))
+    }
+
+    private fun assertPlatformScrollAcrossWidths(shared: Boolean) {
+        var width by mutableStateOf(360.dp)
+        val initial = fivePlatforms()
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            FormWindow(width = width) {
+                Registration(
+                    initial = initial,
+                    shared = shared,
+                )
+            }
+        }
+        if (!shared) expand()
+        val form = compose.onNodeWithTag("registrationForm")
+
+        form.scrollToPlatform(3)
+        form.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 48f) }
+        assertEquals(3L, form.platformAtTop())
+        compose.runOnIdle { width = 720.dp }
+        compose.onNodeWithTag("registrationCommonPane").assertIsDisplayed()
+        assertEquals(3L, form.platformAtTop())
+        form.scrollToPlatform(4, 12.dp)
+        compose.runOnIdle { width = 360.dp }
+        compose.onNodeWithTag("registrationCommonPane").assertDoesNotExist()
+        assertEquals(4L, form.platformAtTop())
+        compose.onNodeWithTag("togglePlatform-4").assertIsDisplayed()
+        restoration.emulateSavedInstanceStateRestore()
+        assertEquals(4L, form.platformAtTop())
+        compose.onNodeWithTag("togglePlatform-4").assertIsDisplayed()
+
+        val scrolled = form.scrollOffset()
+        form.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -scrolled) }
+        assertEquals(0f, form.scrollOffset(), 1f)
+        compose.runOnIdle { width = 720.dp }
+        assertEquals(4L, form.platformAtTop())
+    }
+
+    @Composable
+    private fun FormWindow(
+        width: Dp,
+        height: Dp = 760.dp,
+        content: @Composable () -> Unit,
+    ) {
+        DeviceConfigurationOverride(override = DeviceConfigurationOverride.ForcedSize(DpSize(720.dp, height))) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.width(width)) { content() }
+            }
+        }
+    }
+
+    private fun fivePlatforms(): RegistrationUiState {
+        val initial = populated()
+        return initial.copy(items = (1L..5L).map { initial.items.first().copy(id = it, ranges = emptyList()) }, nextId = 6)
+    }
+
+    private fun SemanticsNodeInteraction.scrollOffset() = fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+
+    private fun SemanticsNodeInteraction.platformAtTop(): Long? = current().items.lastOrNull { headerOffset(it.id) <= 0.dp }?.id
+
+    private fun SemanticsNodeInteraction.intersectsTopOf(viewport: SemanticsNodeInteraction): Boolean {
+        val bounds = getUnclippedBoundsInRoot()
+        val top = viewport.getUnclippedBoundsInRoot().top
+        return bounds.top <= top && top < bounds.bottom
+    }
+
+    private fun SemanticsNodeInteraction.headerOffset(id: Long) =
+        compose.onNodeWithTag("togglePlatform-$id").getUnclippedBoundsInRoot().top - getUnclippedBoundsInRoot().top
+
+    private fun SemanticsNodeInteraction.scrollToPlatform(
+        id: Long,
+        inset: Dp = 0.dp,
+    ) = alignAtTop(compose.onNodeWithTag("togglePlatform-$id"), inset)
+
+    private fun SemanticsNodeInteraction.alignAtTop(
+        item: SemanticsNodeInteraction,
+        inset: Dp,
+    ) {
+        fun offset() = item.getUnclippedBoundsInRoot().top - getUnclippedBoundsInRoot().top
+        val pixels = with(fetchSemanticsNode().layoutInfo.density) { (offset() + inset).toPx() }
+        performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, pixels) }
+        assertEquals(-inset.value, offset().value, 1f)
     }
 
     private fun current() = compose.runOnIdle { observedState }
@@ -983,7 +1453,6 @@ class RegistrationScreenTest {
         initial: RegistrationUiState = RegistrationUiState(),
         dark: Boolean = false,
         shared: Boolean = false,
-        hinge: RegistrationHinge? = null,
         coverReadyForSave: Boolean = true,
         saving: Boolean = false,
     ) {
@@ -999,7 +1468,6 @@ class RegistrationScreenTest {
         SekariTheme(darkTheme = dark) {
             RegistrationScreen(
                 state = renderedState,
-                hinge = hinge,
                 coverFile = null,
                 coverLoading = false,
                 snackbar = remember { SnackbarHostState() },

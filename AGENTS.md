@@ -3,6 +3,7 @@
 - 이 프로젝트는 Android 네이티브 Kotlin + Jetpack Compose 앱입니다. UI/UX 설계·구현·리뷰에는 `.agents/skills/ui-ux-pro-max/SKILL.md`를 적용하고, 사용자가 스택을 생략하면 항상 `jetpack-compose`를 기본 대상으로 사용하세요.
 - 스택별 가이드 검색에는 반드시 `--stack jetpack-compose`를 사용하세요. 공통 색상·타이포그래피·UX 검색은 별도 `--domain` 검색으로 유지하세요.
 - 기존 `LibraryApp.kt`의 Material 3 테마와 컴포넌트를 우선 재사용하고, 스킬의 웹·iOS 규칙을 Android에 그대로 적용하지 마세요. Android 검토 항목과 API 호환성 확인은 설치된 스킬의 Compose 지침을 따르세요.
+- 폴더블 UI는 반쯤 접었을 때도 앱 창의 가용 너비에 맞춰 열 수와 레이아웃을 정하세요. 화면 중앙의 가로·세로 힌지를 피하는 배치와 반접힘 전용 화면은 시안·구현·검증 범위에서 제외하세요. 창 너비가 바뀔 때는 입력 상태와 스크롤 위치를 보존하세요.
 - 모든 ViewModel의 외부 공개 UI 상태는 읽기 전용 `StateFlow`로 통일하세요. 직접 변경하는 상태는 `private MutableStateFlow`와 `asStateFlow()`로 노출하고, 기존 Flow에서 파생하는 상태는 `stateIn()`을 사용하세요. ViewModel에서 Compose의 `mutableStateOf`로 상태를 노출하지 마세요.
 - ViewModel의 앱 의존성은 Hilt의 `@Inject` 주 생성자에서 Repository 또는 UseCase를 직접 받으세요. `SavedStateHandle`은 상태 복원에 사용하고, 화면에서 전달하는 런타임 인자가 필요하면 `@AssistedInject` 주 생성자와 `@Assisted` 인자를 사용하세요. 테스트는 같은 생성자에 테스트용 Repository 또는 UseCase를 전달하세요.
 - Compose 화면은 ViewModel의 상태를 `collectAsStateWithLifecycle()`로 수집하고, 화면 인자와 `LaunchedEffect`의 키·본문에는 수집한 값을 사용하세요. 화면에서 `StateFlow.value`를 직접 읽어 관찰을 대체하지 마세요. 화면 내부의 일시적인 UI 상태는 기존 `remember`·`rememberSaveable`을 사용할 수 있습니다.

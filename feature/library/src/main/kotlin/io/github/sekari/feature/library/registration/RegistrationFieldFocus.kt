@@ -21,6 +21,7 @@ internal class RegistrationFieldFocus(
     var keepKeyboardHiddenFor by mutableStateOf(restoredTag.takeIf { restoredKeyboardHidden })
         private set
     val editingTag: String? get() = focusedTag ?: pendingTag
+    val editingCommon: Boolean get() = editingTag == "registrationTitle" || editingTag == "registrationAuthor"
 
     // A new window can report a hidden IME before its pending focus request has run.
     fun shouldKeepKeyboardHidden(keyboardVisible: Boolean): Boolean =

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +31,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -62,7 +62,6 @@ internal fun RegistrationScreen(
     coverReadyForSave: Boolean = true,
     saving: Boolean = false,
     onCloseSharedDraft: (() -> Unit)? = null,
-    hinge: RegistrationHinge? = null,
     onFieldEdit: (RegistrationFieldEdit) -> String?,
     onAction: (RegistrationAction, RegistrationFormInput?) -> RegistrationTextValues?,
 ) {
@@ -79,11 +78,9 @@ internal fun RegistrationScreen(
     val validation = remember(state) { state.validation }
     val enabled = !state.inputLocked && !saving
     var commonExpanded by rememberSaveable { mutableStateOf(true) }
-    var showTabletopPlatforms by rememberSaveable { mutableStateOf(true) }
     var requestedPlatformId by rememberSaveable { mutableStateOf<Long?>(null) }
-    val singleScroll = rememberScrollState()
-    val commonScroll = rememberScrollState()
-    val platformScroll = rememberScrollState()
+    var scrollPosition by rememberSaveable(stateSaver = RegistrationScrollPosition.Saver) { mutableStateOf(RegistrationScrollPosition()) }
+    val focusManager = LocalFocusManager.current
     val lastHeader = remember { BringIntoViewRequester() }
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.PartiallyExpanded,
@@ -92,22 +89,24 @@ internal fun RegistrationScreen(
     LaunchedEffect(key1 = state.lookingUp) {
         if (state.lookingUp) {
             commonExpanded = true
-            singleScroll.scrollTo(0)
-            commonScroll.scrollTo(0)
+            scrollPosition.single.scrollTo(0)
+            scrollPosition.common.scrollTo(0)
         }
     }
     val formState = rememberSaveableStateHolder()
     val commonFields = rememberFormSection { expanded: Boolean ->
         formState.SaveableStateProvider(key = "common") {
-            RegistrationCommonFields(
-                state = state,
-                validation = validation,
-                commonExpanded = expanded,
-                enabled = enabled,
-                shimmer = shimmer,
-                fields = fields,
-                onAction = send,
-            )
+            Column(modifier = scrollPosition.track(platformId = null)) {
+                RegistrationCommonFields(
+                    state = state,
+                    validation = validation,
+                    commonExpanded = expanded,
+                    enabled = enabled,
+                    shimmer = shimmer,
+                    fields = fields,
+                    onAction = send,
+                )
+            }
         }
     }
     val currentPlatforms by rememberUpdatedState<@Composable () -> Unit> {
@@ -118,6 +117,7 @@ internal fun RegistrationScreen(
                 enabled = enabled,
                 fetchEnabled = !coverLoading,
                 lastHeader = lastHeader,
+                scrollPosition = scrollPosition,
                 fields = fields,
                 onAction = send,
             )
@@ -150,14 +150,16 @@ internal fun RegistrationScreen(
         RegistrationCommonHeader(
             expanded = commonExpanded,
             onToggle = { commonExpanded = !commonExpanded },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = scrollPosition.trackCommonHeader().fillMaxWidth(),
         )
     }
     val lookupStatus: @Composable () -> Unit = {
-        RegistrationLookupStatus(
-            state = state,
-            onAction = send,
-        )
+        Column(modifier = scrollPosition.trackLookupStatus()) {
+            RegistrationLookupStatus(
+                state = state,
+                onAction = send,
+            )
+        }
     }
     val singleForm: @Composable () -> Unit = {
         lookupStatus()
@@ -185,6 +187,8 @@ internal fun RegistrationScreen(
                             commonExpanded = true
                             requestedPlatformId = null
                             send(RegistrationAction.Reset)
+                            focusManager.clearFocus()
+                            scrollPosition = RegistrationScrollPosition()
                         },
                         enabled = !saving,
                         modifier = Modifier
@@ -204,33 +208,23 @@ internal fun RegistrationScreen(
         )
     }
 
-    RegistrationViewport(hinge = hinge) { panes ->
+    RegistrationViewport { width ->
+        val wide = width >= 700.dp
         val fieldFocus = LocalRegistrationFieldFocus.current
-        val layout = panes?.javaClass
-        val editing = remember(layout) { fieldFocus.editingTag }
+        val editing = remember(wide) { fieldFocus.editingTag }
+        scrollPosition.RestoreOnWidthChange(
+            width = width,
+            wide = wide,
+            shared = shared,
+            focus = fieldFocus,
+            items = state.items,
+        )
         val keyboardVisible = WindowInsets.isImeVisible
-        val keepKeyboardHidden = remember(layout) { fieldFocus.shouldKeepKeyboardHidden(keyboardVisible) }
-        LaunchedEffect(key1 = layout) {
+        val keepKeyboardHidden = remember(wide) { fieldFocus.shouldKeepKeyboardHidden(keyboardVisible) }
+        LaunchedEffect(key1 = wide) {
             if (editing != null && fieldFocus.prepareRestore(editing, keepKeyboardHidden)) {
-                val editingCommon = editing == "registrationTitle" || editing == "registrationAuthor"
-                if (editingCommon) commonExpanded = true
-                if (panes is RegistrationPanes.Tabletop) showTabletopPlatforms = !editingCommon
+                if (fieldFocus.editingCommon) commonExpanded = true
             }
-        }
-        val actions: @Composable () -> Unit = {
-            RegistrationActions(
-                snackbar = snackbar,
-                canAdd = enabled,
-                canSave = enabled && !coverLoading && coverReadyForSave && validation.isValid,
-                saving = saving,
-                onAdd = {
-                    requestedPlatformId = state.nextId
-                    showTabletopPlatforms = true
-                    send(RegistrationAction.AddItem)
-                },
-                onSave = { send(RegistrationAction.Register) },
-                panes = panes as? RegistrationPanes.SideBySide,
-            )
         }
         val pendingId = requestedPlatformId
         val addedId = state.items
@@ -239,81 +233,74 @@ internal fun RegistrationScreen(
             ?.takeIf { pendingId != null && it >= pendingId }
         LaunchedEffect(
             key1 = addedId,
-            key2 = panes == null && !shared,
+            key2 = !wide && !shared,
         ) {
             if (addedId != null) {
-                if (panes == null && !shared && sheetState.hasExpandedState) sheetState.expand()
+                if (!wide && !shared && sheetState.hasExpandedState) sheetState.expand()
                 lastHeader.bringIntoView()
                 if (requestedPlatformId == pendingId) requestedPlatformId = null
             }
         }
-        if (panes is RegistrationPanes.Tabletop) {
-            TabletopRegistrationForm(
-                panes = panes,
-                showPlatforms = showTabletopPlatforms,
-                onSelect = { showTabletopPlatforms = it },
-                commonScroll = commonScroll,
-                platformScroll = platformScroll,
-                topBar = topBar,
-                hero = hero,
-                lookupStatus = lookupStatus,
-                common = { commonFields(true) },
-                platforms = platformFields,
-                actions = actions,
-            )
-        } else {
-            Column(modifier = Modifier.fillMaxSize()) {
-                topBar()
-                Box(modifier = Modifier.weight(1f)) {
-                    when {
-                        panes is RegistrationPanes.SideBySide -> {
-                            WideRegistrationForm(
-                                panes = panes,
-                                commonScroll = commonScroll,
-                                platformScroll = platformScroll,
-                                common = {
-                                    hero()
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    commonHeader()
-                                    lookupStatus()
-                                    commonFields(commonExpanded)
-                                },
-                                platforms = platformFields,
-                            )
-                        }
-
-                        shared -> {
-                            RegistrationScrollColumn(
-                                scroll = singleScroll,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 20.dp)
-                                    .testTag("registrationForm"),
-                            ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            topBar()
+            Box(modifier = Modifier.weight(1f)) {
+                when {
+                    wide -> {
+                        WideRegistrationForm(
+                            commonScroll = scrollPosition.common,
+                            platformScroll = scrollPosition.platforms,
+                            common = {
                                 hero()
-                                Spacer(modifier = Modifier.height(12.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
                                 commonHeader()
-                                singleForm()
-                            }
-                        }
+                                lookupStatus()
+                                commonFields(commonExpanded)
+                            },
+                            platforms = platformFields,
+                        )
+                    }
 
-                        else -> {
-                            DirectRegistrationSheet(
-                                state = state,
-                                sheetState = sheetState,
-                                scroll = singleScroll,
-                                commonExpanded = commonExpanded,
-                                onToggleCommon = { commonExpanded = !commonExpanded },
-                                shimmer = shimmer,
-                                saving = saving,
-                                coverPicker = coverPicker,
-                                form = singleForm,
-                            )
+                    shared -> {
+                        RegistrationScrollColumn(
+                            scroll = scrollPosition.single,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 20.dp)
+                                .testTag("registrationForm"),
+                        ) {
+                            hero()
+                            Spacer(modifier = Modifier.height(12.dp))
+                            commonHeader()
+                            singleForm()
                         }
                     }
+
+                    else -> {
+                        DirectRegistrationSheet(
+                            state = state,
+                            sheetState = sheetState,
+                            scroll = scrollPosition.single,
+                            commonExpanded = commonExpanded,
+                            onToggleCommon = { commonExpanded = !commonExpanded },
+                            shimmer = shimmer,
+                            saving = saving,
+                            coverPicker = coverPicker,
+                            form = singleForm,
+                        )
+                    }
                 }
-                actions()
             }
+            RegistrationActions(
+                snackbar = snackbar,
+                canAdd = enabled,
+                canSave = enabled && !coverLoading && coverReadyForSave && validation.isValid,
+                saving = saving,
+                onAdd = {
+                    requestedPlatformId = state.nextId
+                    send(RegistrationAction.AddItem)
+                },
+                onSave = { send(RegistrationAction.Register) },
+            )
         }
     }
     if (state.showDiscardConfirmation) {

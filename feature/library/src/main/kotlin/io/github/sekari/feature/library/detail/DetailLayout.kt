@@ -76,8 +76,9 @@ internal fun DetailListLayout(
             contentPadding = PaddingValues(DetailListContentPadding),
             userScrollEnabled = userScrollEnabled,
         ) {
-            if (!wide) {
-                item(key = "header") {
+            // Restored scroll indices must point to the same holding in both layouts.
+            item(key = "header") {
+                if (!wide) {
                     header()
                     Spacer(modifier = Modifier.height(DetailSectionSpacing))
                 }

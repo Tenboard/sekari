@@ -313,6 +313,58 @@ class DetailScreenTest {
     }
 
     @Test
+    fun restoringDetailAcrossWidthsKeepsEpisode96FirstBelowThePinnedTab() {
+        val lastEpisode = 120L
+        val link = LibraryPlatformHolding(1, "https://ridibooks.com/books/1", null, listOf(LibraryHoldingRange(1, 1L..lastEpisode)))
+        val edition = LibraryUnitHoldings(1, LibraryHoldingUnit.EPISODE, mapOf("RIDI" to listOf(link)))
+        val detail = LibraryWorkDetail(LibraryCardSummary(1, "별이 내리는 역", "COMIC"), null, listOf(edition))
+        val restoration = StateRestorationTester(compose)
+        var widthOnRestore = 360.dp
+        restoration.setContent {
+            val width = remember { widthOnRestore }
+            DeviceConfigurationOverride(override = DeviceConfigurationOverride.ForcedSize(DpSize(width, 620.dp))) {
+                DetailScreen(
+                    state = DetailState.Ready(detail),
+                    grouping = HoldingGrouping.INDIVIDUAL,
+                    savedCoverFile = { null },
+                    onClose = {},
+                    onUpdateWorkInfo = unexpectedWorkUpdate,
+                    onAddPlatform = unexpectedPlatformSave,
+                    onAddRange = unexpectedRangeSave,
+                    onOpenLink = { _, _ -> error("Unexpected link open") },
+                )
+            }
+        }
+
+        val tab = compose.onNodeWithText("연재")
+        val episode96 = compose.onNodeWithText("96화", useUnmergedTree = true)
+        val episode95 = compose.onNodeWithText("95화", useUnmergedTree = true)
+
+        fun assertEpisode96FirstBelowTab() {
+            val tabBottom = tab.assertIsSelected().getUnclippedBoundsInRoot().bottom
+            val episodeTop = episode96.assertIsDisplayed().getUnclippedBoundsInRoot().top
+            val rowHeight = episode95.getUnclippedBoundsInRoot().top - episodeTop
+            val gap = episodeTop - tabBottom
+            assertTrue("96화가 탭 아래 첫 회차여야 합니다. 탭과의 간격: $gap", gap >= 0.dp && gap < rowHeight)
+        }
+
+        // The compact list starts with the work header and tabs. Place episode 97 behind the pinned tab.
+        val indexOfEpisode97 = 2 + (lastEpisode - 97).toInt()
+        compose.onNodeWithTag("detailList").performScrollToIndex(indexOfEpisode97)
+        assertEpisode96FirstBelowTab()
+
+        widthOnRestore = 744.dp
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithTag("detailHeaderTitle").assertIsDisplayed()
+        assertEpisode96FirstBelowTab()
+
+        widthOnRestore = 360.dp
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithTag("detailTopBarTitle").assertIsDisplayed()
+        assertEpisode96FirstBelowTab()
+    }
+
+    @Test
     fun switchesGroupingAndOffersOnlyLinksThatOwnTheSelectedNumbers() {
         val lowerVolumes = "https://ridibooks.com/books/10"
         val upperVolumes = "https://ridibooks.com/books/15"

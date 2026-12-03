@@ -340,28 +340,32 @@ class DetailScreenTest {
         val episode96 = compose.onNodeWithText("96화", useUnmergedTree = true)
         val episode95 = compose.onNodeWithText("95화", useUnmergedTree = true)
 
-        fun assertEpisode96FirstBelowTab() {
+        fun episode96GapBelowTabDp(): Float {
             val tabBottom = tab.assertIsSelected().getUnclippedBoundsInRoot().bottom
             val episodeTop = episode96.assertIsDisplayed().getUnclippedBoundsInRoot().top
             val rowHeight = episode95.getUnclippedBoundsInRoot().top - episodeTop
             val gap = episodeTop - tabBottom
             assertTrue("96화가 탭 아래 첫 회차여야 합니다. 탭과의 간격: $gap", gap >= 0.dp && gap < rowHeight)
+            val rowBottom = compose.onNodeWithText("96화").getUnclippedBoundsInRoot().bottom
+            val nextRowTop = compose.onNodeWithText("95화").getUnclippedBoundsInRoot().top
+            assertEquals("보유 행 사이의 간격(dp)", 4f, (nextRowTop - rowBottom).value, 0.5f)
+            return gap.value
         }
 
         // The compact list starts with the work header and tabs. Place episode 97 behind the pinned tab.
         val indexOfEpisode97 = 2 + (lastEpisode - 97).toInt()
         compose.onNodeWithTag("detailList").performScrollToIndex(indexOfEpisode97)
-        assertEpisode96FirstBelowTab()
+        val compactGap = episode96GapBelowTabDp()
 
         widthOnRestore = 744.dp
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithTag("detailHeaderTitle").assertIsDisplayed()
-        assertEpisode96FirstBelowTab()
+        assertEquals(compactGap, episode96GapBelowTabDp(), 1f)
 
         widthOnRestore = 360.dp
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithTag("detailTopBarTitle").assertIsDisplayed()
-        assertEpisode96FirstBelowTab()
+        assertEquals(compactGap, episode96GapBelowTabDp(), 1f)
     }
 
     @Test

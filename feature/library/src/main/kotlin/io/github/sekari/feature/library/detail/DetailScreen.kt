@@ -461,9 +461,7 @@ private fun WorkDetailContent(
                     isOpening = row == openingRow,
                     onOpenLink = { link -> onOpenLink(row, link) },
                 )
-                if (!wide) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                }
+                Spacer(modifier = Modifier.height(4.dp))
             }
         }
     }

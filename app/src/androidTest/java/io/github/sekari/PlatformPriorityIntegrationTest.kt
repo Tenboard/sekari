@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -47,6 +48,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -184,16 +186,16 @@ class PlatformPriorityIntegrationTest {
     private fun openWork() {
         compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(title, substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription(title, substring = true).performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
     }
 
-    private fun clickRange() {
+    private fun rangeRow(): SemanticsNodeInteraction {
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("detailList").performScrollToNode(hasText("1~3권"))
-        compose.onNodeWithText("1~3권").performClick()
+        return compose.onNodeWithText("1~3권").assertIsDisplayed()
     }
 
     private fun chooseManually() {
-        clickRange()
+        rangeRow().performClick()
         compose.onNodeWithText("열 링크 선택").assertIsDisplayed()
         compose.onNodeWithText(ridiUrl).assertIsDisplayed()
         compose.onNodeWithText(kakaoUrl).assertIsDisplayed()
@@ -204,7 +206,8 @@ class PlatformPriorityIntegrationTest {
         originalUrl: String,
         appUrl: String?,
     ) {
-        compose.waitUntil(5_000) { compose.onAllNodesWithText(originalUrl).fetchSemanticsNodes().isNotEmpty() }
+        val row = rangeRow()
+        compose.onNodeWithText(originalUrl).assertDoesNotExist()
         val opened = AtomicReference<String?>()
         IntentStubberRegistry.load { intent ->
             if (intent.action == Intent.ACTION_VIEW) {
@@ -215,7 +218,7 @@ class PlatformPriorityIntegrationTest {
             }
         }
         try {
-            clickRange()
+            row.performClick()
             compose.onNodeWithText("열 링크 선택").assertDoesNotExist()
             compose.waitUntil(5_000) { opened.get() != null }
             assertTrue("선택한 플랫폼의 링크가 열려야 합니다: ${opened.get()}", opened.get() in setOf(originalUrl, appUrl))

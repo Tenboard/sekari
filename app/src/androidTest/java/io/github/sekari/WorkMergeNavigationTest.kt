@@ -193,8 +193,9 @@ class WorkMergeNavigationTest {
             compose.onNode(originalRange).performScrollTo().performClick()
             val url = "https://ridibooks.com/books/1019109406"
             compose.onNodeWithTag("editPlatformLinkInput").performScrollTo().performTextReplacement(url)
-            compose.onNodeWithText("저장").performClick()
-            awaitText(url)
+            compose.onNodeWithText("저장").assertIsEnabled().performClick()
+            compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithTag("detailContent").assertIsDisplayed()
             assertEquals(setOf(first.copy(range = 5L..7L), second.copy(url = url)), savedLinks(target).toSet())
         }
     }
@@ -505,12 +506,19 @@ class WorkMergeNavigationTest {
             .assertIsSelected()
         if (range != null) {
             compose.onNodeWithTag("platform-1").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
-            compose.onNodeWithTag("platform-1-RIDI").performClick()
-            compose.onNodeWithTag("unit-volume-1").performScrollTo().performClick()
+            compose.onNodeWithTag("platform-1-RIDI").performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithTag("platform-1").assertTextContains("리디")
+            compose
+                .onNodeWithTag("unit-volume-1")
+                .performScrollTo()
+                .performSemanticsAction(SemanticsActions.OnClick)
+                .assertIsSelected()
             compose.onNodeWithTag("range-start-2").performScrollTo().performTextReplacement(range.first.toString())
             compose.onNodeWithTag("range-end-2").performScrollTo().performTextReplacement(range.last.toString())
         }
-        compose.onNodeWithTag("registerBook").performClick()
+        val save = hasTestTag("registerBook") and isEnabled()
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodes(save).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(save).assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
         awaitCard(title)
     }
 

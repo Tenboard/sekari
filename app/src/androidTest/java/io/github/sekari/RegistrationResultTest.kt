@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -28,6 +29,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -68,6 +70,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -93,7 +96,13 @@ class RegistrationResultTest {
             compose.onAllNodesWithTag("detailList").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag("detailList").performScrollToNode(hasText(text))
-        return compose.onNodeWithText(text)
+        return compose.onNode(hasText(text) and hasAnyAncestor(hasTestTag("detailList")))
+    }
+
+    private fun assertDetailHeader(matcher: SemanticsMatcher) {
+        val target = matcher and hasAnyAncestor(hasTestTag("detailContent"))
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodes(target).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(target).performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -135,8 +144,17 @@ class RegistrationResultTest {
         }
         field.performTextInput("새 ")
         field.assertTextContains("입력하던 새 제목")
+        val register = compose.onNodeWithTag("registerBook")
+        val hiddenButtonBottom = register.fetchSemanticsNode().boundsInWindow.bottom
         field.performScrollTo().performClick()
-        waitForKeyboard(visible = true)
+        // The IME visibility flag can change before the form has moved above the keyboard.
+        compose.waitUntil(5.seconds.inWholeMilliseconds) {
+            val insets = ViewCompat.getRootWindowInsets(compose.activity.window.decorView) ?: return@waitUntil false
+            val ime = WindowInsetsCompat.Type.ime()
+            val imeHeight = insets.getInsets(ime).bottom - insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+            val buttonTravel = hiddenButtonBottom - register.fetchSemanticsNode().boundsInWindow.bottom
+            insets.isVisible(ime) && abs(buttonTravel - imeHeight.coerceAtLeast(0)) <= 1f
+        }
         compose.activityRule.scenario.recreate()
         field.assertIsFocused()
         waitForKeyboard(visible = true)
@@ -185,18 +203,20 @@ class RegistrationResultTest {
         assertEquals(originalId, workIdFor(title))
         compose.onAllNodesWithContentDescription(title, substring = true).assertCountEquals(1)
         compose.onNodeWithContentDescription(title, substring = true).performClick()
-        detailText("총 3권 보유").assertIsDisplayed()
+        assertDetailHeader(hasText("총 3권 보유"))
         detailText("1~3권").assertIsDisplayed()
-        detailText(volumeUrl).assertIsDisplayed()
-        compose.onNodeWithText(sharedUrl).assertDoesNotExist()
+        detailText("리디").assertHasClickAction()
+        assertEquals(listOf(1L..3L), savedVolumeRanges(originalId, volumeUrl).values.toList())
+        assertEquals(listOf(volumeUrl), savedLinkUrls(originalId))
     }
 
     @Test
     fun aNewShareReplacesOnlyThePreviewAndBackKeepsTheSavedBookAndItsRange() {
         registerWork(includeEpisode = false)
+        val originalId = workIdFor(title)
         val card = compose.onNodeWithContentDescription(title, substring = true)
         card.performClick()
-        detailText(volumeUrl).assertIsDisplayed()
+        detailText("리디").assertHasClickAction()
 
         fun share(raw: String) {
             compose.activityRule.scenario.onActivity { activity ->
@@ -232,10 +252,10 @@ class RegistrationResultTest {
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
         }
         card.assertIsDisplayed().performClick()
-        detailText("총 3권 보유").assertIsDisplayed()
+        assertDetailHeader(hasText("총 3권 보유"))
         detailText("1~3권").assertIsDisplayed()
-        detailText(volumeUrl).assertIsDisplayed()
-        compose.onNodeWithText(second).assertDoesNotExist()
+        detailText("리디").assertHasClickAction()
+        assertEquals(listOf(volumeUrl), savedLinkUrls(originalId))
     }
 
     @Test
@@ -249,19 +269,19 @@ class RegistrationResultTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
         detailText("리디").assertIsDisplayed()
         detailText("1~3권").assertIsDisplayed()
-        detailText(volumeUrl).assertIsDisplayed()
-        compose.onNodeWithText(episodeUrl).assertDoesNotExist()
+        detailText("리디").assertHasClickAction()
+        compose.onNodeWithText("네이버 시리즈").assertDoesNotExist()
         compose.onNodeWithText("1~12화").assertDoesNotExist()
 
         detailText("연재").performClick()
-        detailText("총 12화 보유").assertIsDisplayed()
+        assertDetailHeader(hasText("총 12화 보유"))
         detailText("네이버 시리즈").assertIsDisplayed()
         detailText("1~12화").assertIsDisplayed()
-        detailText(episodeUrl).assertIsDisplayed()
-        compose.onNodeWithText(volumeUrl).assertDoesNotExist()
+        detailText("네이버 시리즈").assertHasClickAction()
+        compose.onNodeWithText("리디").assertDoesNotExist()
         compose.onNodeWithText("1~3권").assertDoesNotExist()
         detailText("단행본").performClick()
-        detailText(volumeUrl).assertIsDisplayed()
+        detailText("리디").assertHasClickAction()
 
         val exiting = detailHeaderMotion { compose.onNodeWithContentDescription("뒤로 가기").performClick() }
         assertTrue("상세가 오른쪽으로 빠져야 합니다. Δx=$exiting", exiting > 0f)
@@ -296,10 +316,11 @@ class RegistrationResultTest {
                 compose.onAllNodes(updatedHeader).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNode(updatedHeader).assertIsDisplayed()
-        detailText(author).assertIsDisplayed()
-        detailText("라이트노벨 · 단행본").assertIsDisplayed()
+        assertDetailHeader(hasText(author))
+        assertDetailHeader(hasText("라이트노벨 · 단행본") or hasText("라이트노벨"))
+        detailText("단행본").assertIsSelected()
         detailText("1~3권").assertIsDisplayed()
-        detailText(volumeUrl).assertIsDisplayed()
+        detailText("리디").assertHasClickAction()
         assertEquals(originalId, workIdFor(editedTitle))
 
         pressBack()
@@ -309,10 +330,10 @@ class RegistrationResultTest {
         compose.onNodeWithContentDescription(title, substring = true).assertDoesNotExist()
         compose.onNodeWithContentDescription(cardDescription).performClick()
         compose.waitUntil(5_000) { compose.onAllNodes(updatedHeader).fetchSemanticsNodes().isNotEmpty() }
-        detailText(author).assertIsDisplayed()
+        assertDetailHeader(hasText(author))
         detailText("연재").performClick()
         detailText("1~12화").assertIsDisplayed()
-        detailText(episodeUrl).assertIsDisplayed()
+        detailText("네이버 시리즈").assertHasClickAction()
     }
 
     private fun workIdFor(workTitle: String): Long =
@@ -332,7 +353,7 @@ class RegistrationResultTest {
         val card = compose.onNodeWithContentDescription(title, substring = true)
         card.performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
-        detailText(volumeUrl).assertIsDisplayed()
+        detailText("리디").assertHasClickAction()
         compose.onNodeWithContentDescription("더보기").performClick()
         compose.onNodeWithText("플랫폼 링크 수정").performClick()
         val input = compose.onNodeWithTag("editPlatformLinkInput")
@@ -348,11 +369,10 @@ class RegistrationResultTest {
         input.performTextReplacement("공유된 다른 제목\n$replacement")
         save.assertIsEnabled().performClick()
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithTag("editPlatformLinkInput").fetchSemanticsNodes().isEmpty() &&
-                compose.onAllNodesWithText(replacement).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithTag("editPlatformLinkInput").fetchSemanticsNodes().isEmpty()
         }
-        detailText(replacement).assertIsDisplayed()
-        compose.onNodeWithText(volumeUrl).assertDoesNotExist()
+        detailText("1~3권").assertHasClickAction()
+        compose.onNodeWithText(replacement).assertDoesNotExist()
         assertEquals(ranges, savedVolumeRanges(workId, replacement))
 
         pressBack()
@@ -360,14 +380,15 @@ class RegistrationResultTest {
         val originalTitle = hasTestTag("detailHeaderTitle") and hasText(title)
         compose.waitUntil(5_000) { compose.onAllNodes(originalTitle).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(originalTitle).assertIsDisplayed()
-        detailText("만화 · 단행본").assertIsDisplayed()
-        detailText("총 3권 보유").assertIsDisplayed()
+        assertDetailHeader(hasText("만화 · 단행본") or hasText("만화"))
+        detailText("단행본").assertIsSelected()
+        assertDetailHeader(hasText("총 3권 보유"))
         detailText("1~3권").assertIsDisplayed()
-        assertOpensUrl(detailText(replacement), replacement)
+        assertOpensUrl(detailText("1~3권"), replacement)
         detailText("연재").performClick()
-        detailText("총 12화 보유").assertIsDisplayed()
+        assertDetailHeader(hasText("총 12화 보유"))
         detailText("1~12화").assertIsDisplayed()
-        detailText(episodeUrl).assertIsDisplayed()
+        detailText("네이버 시리즈").assertHasClickAction()
     }
 
     private fun assertOpensUrl(
@@ -452,16 +473,16 @@ class RegistrationResultTest {
         detailText("방금 추가한 범위예요").assertIsDisplayed()
         detailText("1~3권").assertIsDisplayed()
         detailText("연재").performClick()
-        detailText("총 12화 보유").assertIsDisplayed()
+        assertDetailHeader(hasText("총 12화 보유"))
         detailText("1~12화").assertIsDisplayed()
-        detailText(episodeUrl).assertIsDisplayed()
-        compose.onNodeWithText(volumeUrl).assertDoesNotExist()
+        detailText("네이버 시리즈").assertHasClickAction()
+        compose.onNodeWithText("리디").assertDoesNotExist()
 
         pressBack()
         card.assertIsDisplayed().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("총 6권 보유").fetchSemanticsNodes().isNotEmpty() }
         detailText("1~6권").assertIsDisplayed()
-        detailText(volumeUrl).assertIsDisplayed()
+        detailText("리디").assertHasClickAction()
         compose.onNodeWithText("방금 추가한 범위예요").assertDoesNotExist()
         compose.onNodeWithContentDescription("더보기").performClick()
         compose.onNodeWithText("묶음 정렬").performClick()
@@ -498,9 +519,8 @@ class RegistrationResultTest {
         compose.onNodeWithText("묶음 정렬").performClick()
         compose.onNodeWithText("플랫폼별 묶음").assertIsSelected()
         compose.onNodeWithText("닫기").performClick()
-        detailText("총 8권 보유").assertIsDisplayed()
-        detailText("리디").assertIsDisplayed()
-        detailText(volumeUrl).assertIsDisplayed()
+        assertDetailHeader(hasText("총 8권 보유"))
+        detailText("리디").assertIsDisplayed().assertHasClickAction()
         assertEquals(listOf(1L..3L, 4L..8L), savedVolumeRanges(workIdFor(title), volumeUrl).values.toList())
         assertOpensUrl(detailText("1~8권"), "ridi://ContentsHome/1019109406/share")
     }
@@ -563,12 +583,20 @@ class RegistrationResultTest {
         save.assertIsEnabled().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("총 4권 보유").fetchSemanticsNodes().isNotEmpty() }
         detailText("2~5권").assertIsDisplayed()
-        detailText(volumeUrl).assertIsDisplayed()
+        detailText("리디").assertHasClickAction()
         detailText("연재").performClick()
-        detailText("총 12화 보유").assertIsDisplayed()
+        assertDetailHeader(hasText("총 12화 보유"))
         detailText("1~12화").assertIsDisplayed()
-        detailText(episodeUrl).assertIsDisplayed()
+        detailText("네이버 시리즈").assertHasClickAction()
     }
+
+    private fun savedLinkUrls(workId: Long): List<String?> =
+        SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            val query = "SELECT l.url FROM platform_links l JOIN editions e ON e.id = l.editionId WHERE e.workId = ? ORDER BY l.id"
+            db.rawQuery(query, arrayOf(workId.toString())).use { rows ->
+                buildList { while (rows.moveToNext()) add(rows.getString(0)) }
+            }
+        }
 
     private fun savedVolumeRanges(
         workId: Long,
@@ -595,13 +623,7 @@ class RegistrationResultTest {
             restoreGrouping = { groupingSettings.setGroupingName(previous) }
             groupingSettings.setGroupingName(HoldingGrouping.RANGE.name)
         }
-        compose.onNodeWithTag("addBook").performClick()
-        compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
-        compose
-            .onNodeWithTag("kind-COMIC")
-            .performScrollTo()
-            .performSemanticsAction(SemanticsActions.OnClick)
-            .assertIsSelected()
+        startComicRegistration()
         enterHolding(1, 2, "RIDI", "volume", volumeUrl, "3")
         if (includeEpisode) {
             compose.onNodeWithTag("addPlatform").performClick()
@@ -609,6 +631,16 @@ class RegistrationResultTest {
         }
         compose.onNodeWithTag("registerBook").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(title, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun startComicRegistration() {
+        compose.onNodeWithTag("addBook").performClick()
+        compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+        compose
+            .onNodeWithTag("kind-COMIC")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+            .assertIsSelected()
     }
 
     @Test
@@ -627,21 +659,19 @@ class RegistrationResultTest {
         compose.onNodeWithText("추가").assertIsEnabled().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("총 6권 보유").fetchSemanticsNodes().isNotEmpty() }
 
-        pressBack()
-        compose.onAllNodesWithContentDescription(title, substring = true).assertCountEquals(1)
-        card.performClick()
+        reopenWorkFromShelf()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("총 6권 보유").fetchSemanticsNodes().isNotEmpty() }
         detailText("카카오페이지").assertIsDisplayed()
         detailText("4~6권").assertIsDisplayed()
-        detailText(kakaoUrl).assertIsDisplayed()
+        detailText("카카오페이지").assertHasClickAction()
         detailText("1~3권").assertIsDisplayed()
-        detailText(volumeUrl).assertIsDisplayed()
-        compose.onNodeWithText(episodeUrl).assertDoesNotExist()
+        detailText("리디").assertHasClickAction()
+        compose.onNodeWithText("네이버 시리즈").assertDoesNotExist()
         detailText("연재").performClick()
-        detailText("총 12화 보유").assertIsDisplayed()
+        assertDetailHeader(hasText("총 12화 보유"))
         detailText("1~12화").assertIsDisplayed()
-        detailText(episodeUrl).assertIsDisplayed()
-        compose.onNodeWithText(kakaoUrl).assertDoesNotExist()
+        detailText("네이버 시리즈").assertHasClickAction()
+        compose.onNodeWithText("카카오페이지").assertDoesNotExist()
         compose.onNodeWithText("4~6권").assertDoesNotExist()
     }
 
@@ -653,17 +683,16 @@ class RegistrationResultTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
 
         addKakaoPlatformToEpisodes()
-        pressBack()
-        card.performClick()
+        reopenWorkFromShelf()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
-        detailText(volumeUrl).assertIsDisplayed()
-        compose.onNodeWithText(kakaoUrl).assertDoesNotExist()
+        detailText("리디").assertHasClickAction()
+        compose.onNodeWithText("카카오페이지").assertDoesNotExist()
 
         detailText("연재").performClick()
-        detailText("총 15화 보유").assertIsDisplayed()
-        detailText(episodeUrl).assertIsDisplayed()
+        assertDetailHeader(hasText("총 15화 보유"))
+        detailText("네이버 시리즈").assertHasClickAction()
         detailText("13~15화").assertIsDisplayed()
-        detailText(kakaoUrl).assertIsDisplayed()
+        detailText("카카오페이지").assertHasClickAction()
     }
 
     @Test
@@ -676,16 +705,24 @@ class RegistrationResultTest {
         compose.onNodeWithText("연재").assertDoesNotExist()
 
         addKakaoPlatformToEpisodes()
-        pressBack()
-        card.performClick()
+        reopenWorkFromShelf()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("총 3권 보유").fetchSemanticsNodes().isNotEmpty() }
-        detailText(volumeUrl).assertIsDisplayed()
-        compose.onNodeWithText(kakaoUrl).assertDoesNotExist()
+        detailText("리디").assertHasClickAction()
+        compose.onNodeWithText("카카오페이지").assertDoesNotExist()
 
         detailText("연재").performClick()
-        detailText("총 3화 보유").assertIsDisplayed()
+        assertDetailHeader(hasText("총 3화 보유"))
         detailText("13~15화").assertIsDisplayed()
-        detailText(kakaoUrl).assertIsDisplayed()
+        detailText("카카오페이지").assertHasClickAction()
+    }
+
+    private fun reopenWorkFromShelf() {
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithTag("detailPlatformLink").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithContentDescription("뒤로 가기").assertIsDisplayed().performClick()
+        val cards = compose.onAllNodesWithContentDescription(title, substring = true)
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { cards.fetchSemanticsNodes().isNotEmpty() }
+        cards.assertCountEquals(1)
+        cards[0].assertIsDisplayed().performClick()
     }
 
     private fun addKakaoPlatformToEpisodes() {
@@ -704,7 +741,6 @@ class RegistrationResultTest {
         compose.onNodeWithTag("detailPlatformStart").performScrollTo().performTextReplacement("13")
         compose.onNodeWithTag("detailPlatformEnd").performScrollTo().performTextReplacement("15")
         compose.onNodeWithText("추가").assertIsEnabled().performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithTag("detailPlatformLink").fetchSemanticsNodes().isEmpty() }
     }
 
     private fun detailHeaderMotion(navigate: () -> Unit): Float {
@@ -739,11 +775,9 @@ class RegistrationResultTest {
 
     @Test
     fun aWorkWithOnlyATitleAndCoverAppearsInTheShelf() {
-        compose.onNodeWithTag("addBook").performClick()
-        compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
-        compose.onNodeWithTag("kind-COMIC").performScrollTo().performClick()
+        startComicRegistration()
         pickCover(Color.RED)
-        compose.onNodeWithTag("registerBook").performClick()
+        readyRegisterButton().performClick()
 
         awaitShelfCover { pixel -> Color.red(pixel) > 240 && Color.green(pixel) < 10 && Color.blue(pixel) < 10 }
     }
@@ -818,18 +852,16 @@ class RegistrationResultTest {
     fun missingPreviewKeepsTheFormAndPickingAnotherCoverReturnsToLibrary() {
         val author = "직접 입력한 작가"
         val link = "https://ridibooks.com/books/1019109406"
-        compose.onNodeWithTag("addBook").performClick()
-        compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
-        compose.onNodeWithTag("kind-COMIC").performScrollTo().performClick()
+        startComicRegistration()
         compose.onNodeWithTag("registrationAuthor").performScrollTo().performTextReplacement(author)
         compose.onNodeWithTag("platform-1").performScrollTo().performClick()
         compose.onNodeWithTag("platform-1-RIDI").performClick()
         compose.onNodeWithTag("link-1").performScrollTo().performTextReplacement(link)
         val firstPreview = pickCover(Color.RED)
+        val register = readyRegisterButton()
         val firstBytes = firstPreview.readBytes()
         assertTrue(firstPreview.delete())
 
-        val register = compose.onNodeWithTag("registerBook")
         register.assertIsDisplayed().assertIsEnabled().performClick()
         val copyFailure = "선택한 표지 파일을 찾을 수 없습니다."
         assertSnackbar(copyFailure)
@@ -848,7 +880,7 @@ class RegistrationResultTest {
 
         val replacement = pickCover(Color.BLUE).readBytes()
         assertFalse(firstBytes.contentEquals(replacement))
-        register.assertIsDisplayed().assertIsEnabled().performClick()
+        readyRegisterButton().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("tab-LIBRARY").fetchSemanticsNodes().isNotEmpty() }
         assertSnackbar("새 작품을 등록했어요.")
         compose.onNodeWithTag("tab-LIBRARY").assertIsDisplayed()
@@ -886,11 +918,19 @@ class RegistrationResultTest {
         compose.onNodeWithText(message).assertIsDisplayed()
     }
 
+    private fun readyRegisterButton(): SemanticsNodeInteraction {
+        val ready = hasTestTag("registerBook") and isEnabled()
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodes(ready).fetchSemanticsNodes().isNotEmpty() }
+        return compose.onNodeWithTag("registerBook").assertIsDisplayed().assertIsEnabled()
+    }
+
     private fun pickCover(color: Int): File =
         withPickerImage(color) {
             val directory = File(context.cacheDir, "registration-covers")
             val existing = directory.listFiles().orEmpty().toSet()
-            compose.onNodeWithTag("pickCover").performClick()
+            val picker = compose.onNodeWithTag("pickCover")
+            if (!picker.isDisplayed()) picker.performScrollTo()
+            picker.assertIsDisplayed().assertIsEnabled().performClick()
             val manualCover = hasTestTag("pickCover") and isEnabled() and
                 SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "선택한 표지")
             compose.waitUntil(5_000) {

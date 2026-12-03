@@ -12,7 +12,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.sekari.domain.model.HoldingGrouping
 import io.github.sekari.domain.model.HoldingRow
@@ -26,7 +25,6 @@ internal fun LazyListScope.holdingItems(
     rows: List<HoldingRow>,
     ownedCount: Long,
     page: Long,
-    rowSpacing: Dp,
     onPageChange: (Long) -> Unit,
     itemContent: @Composable (HoldingRow) -> Unit,
 ) {
@@ -35,7 +33,7 @@ internal fun LazyListScope.holdingItems(
         row: HoldingRow,
         first: Boolean,
     ) {
-        Spacer(modifier = Modifier.height(if (first) DetailSectionSpacing else rowSpacing))
+        if (first) Spacer(modifier = Modifier.height(DetailSectionSpacing))
         itemContent(row)
     }
 

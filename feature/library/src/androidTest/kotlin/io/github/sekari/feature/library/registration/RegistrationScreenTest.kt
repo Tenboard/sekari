@@ -12,8 +12,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -76,7 +74,7 @@ class RegistrationScreenTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private var observedState = RegistrationUiState()
+    private lateinit var observedState: RegistrationUiState
     private var pickedCovers = 0
     private val registrations = mutableListOf<RegistrationUiState>()
     private val actions = mutableListOf<RegistrationAction>()
@@ -521,50 +519,6 @@ class RegistrationScreenTest {
         compose.onNodeWithTag("discardRegistration").assertIsDisplayed().performClick()
         assertTrue(current().closeRequested)
         assertEquals(RegistrationAction.ConfirmClose, actions.last())
-    }
-
-    @Test
-    fun restoredDraftKeepsStableRowsRangesAndIntentionallyClearedTitle() {
-        val restoration = StateRestorationTester(compose)
-        restoration.setContent { Registration(initial = populated()) }
-        expand()
-        field("registrationTitle").performTextReplacement("")
-        assertEquals("", current().title)
-        val originalItem = current().items.single()
-        val originalRange = originalItem.ranges.single()
-        click("addRange-${originalItem.id}")
-        val added =
-            current()
-                .items
-                .single()
-                .ranges
-                .single { it.id != originalRange.id }
-        field("range-start-${added.id}").performTextInput("9")
-        field("range-end-${added.id}").performTextInput("10")
-        compose.onNodeWithTag("addPlatform").assertIsDisplayed().performClick()
-        val second = current().items.single { it.id != originalItem.id }
-        choosePlatform(second.id, Platform.KAKAO_PAGE)
-        field("link-${second.id}").performTextInput("https://page.kakao.com/content/52742170/")
-        val before = current()
-        hideKeyboard()
-
-        restoration.emulateSavedInstanceStateRestore()
-
-        val after = current()
-        assertEquals(before.title, after.title)
-        assertEquals(before.author, after.author)
-        assertEquals(before.items, after.items)
-        assertEquals(
-            originalRange,
-            after.items
-                .single { it.id == originalItem.id }
-                .ranges
-                .first(),
-        )
-        assertTrue(after.titleEdited)
-        compose.onNodeWithText(checkNotNull(after.validation.titleError)).performScrollTo().assertIsDisplayed()
-        field("link-${second.id}").assertTextContains("https://page.kakao.com/content/52742170/")
-        field("range-end-${added.id}").assertTextContains("10")
     }
 
     @Test
@@ -1456,13 +1410,7 @@ class RegistrationScreenTest {
         coverReadyForSave: Boolean = true,
         saving: Boolean = false,
     ) {
-        var state by rememberSaveable(
-            stateSaver =
-                Saver<RegistrationUiState, ArrayList<String>>(
-                    save = { it.toSavedValues() },
-                    restore = { registrationStateFromSavedValues(it) },
-                ),
-        ) { mutableStateOf(initial) }
+        var state by remember { mutableStateOf(initial) }
         val renderedState = state
         SideEffect { observedState = renderedState }
         SekariTheme(darkTheme = dark) {

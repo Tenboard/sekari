@@ -28,7 +28,6 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewModelScope
@@ -151,7 +150,6 @@ class RegistrationMetadataTimingTest {
         instrumentation.runOnMainSync {
             val model = RegistrationViewModel(
                 covers = TestCoverRepository(CoverStorage(instrumentation.targetContext)),
-                saved = SavedStateHandle(),
                 lookupMetadata = LookupRegistrationMetadataUseCase(
                     repository = WorkMetadataRepository { originalUrl ->
                         sample.resolveCount++

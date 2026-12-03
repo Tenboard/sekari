@@ -1,6 +1,5 @@
 package io.github.sekari.feature.library
 
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -36,12 +35,11 @@ internal sealed interface LibraryShelfState {
 @HiltViewModel
 internal class LibraryViewModel @Inject constructor(
     private val observeLibraryCards: ObserveLibraryCardsUseCase,
-    private val saved: SavedStateHandle,
     private val covers: CoverRepository,
 ) : ViewModel() {
     private val _shelf = MutableStateFlow<LibraryShelfState>(LibraryShelfState.Loading())
     val shelf: StateFlow<LibraryShelfState> = _shelf.asStateFlow()
-    private val _search = MutableStateFlow(saved["search"] ?: "")
+    private val _search = MutableStateFlow("")
     val search: StateFlow<String> = _search.asStateFlow()
 
     private var observation = observeShelf()
@@ -73,6 +71,5 @@ internal class LibraryViewModel @Inject constructor(
 
     fun search(value: String) {
         _search.value = value.limitedLibrarySearch()
-        saved["search"] = _search.value
     }
 }

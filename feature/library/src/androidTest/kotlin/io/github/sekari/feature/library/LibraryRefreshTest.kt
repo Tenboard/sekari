@@ -15,7 +15,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -138,9 +137,8 @@ class LibraryRefreshTest {
         val model = compose.runOnUiThread {
             LibraryViewModel(
                 ObserveLibraryCardsUseCase(source),
-                SavedStateHandle(mapOf("search" to search)),
                 TestCoverRepository(CoverStorage(compose.activity)),
-            )
+            ).also { it.search(search) }
         }
         try {
             compose.setContent {

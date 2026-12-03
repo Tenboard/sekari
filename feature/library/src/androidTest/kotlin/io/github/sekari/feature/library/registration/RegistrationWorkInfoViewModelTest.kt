@@ -2,13 +2,12 @@ package io.github.sekari.feature.library.registration
 
 import android.graphics.Bitmap
 import android.graphics.Color
-import androidx.lifecycle.SavedStateHandle
+import android.net.Uri
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.CoverStorage
-import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.WorkDetailRecord
 import io.github.sekari.data.metadata.MetadataCandidate
 import io.github.sekari.data.metadata.MetadataLookupResult
@@ -444,8 +443,7 @@ class RegistrationWorkInfoViewModelTest {
                         }
                     }
                 }
-                val saved = SavedStateHandle()
-                val model = model(library.repository, covers = covers, saved = saved)
+                val model = model(library.repository, covers = covers)
                 try {
                     onMain { model.startSharedDraft(url) }
                     val name = withTimeout(5.seconds) { copied.await() }
@@ -456,7 +454,6 @@ class RegistrationWorkInfoViewModelTest {
                     assertFalse(requireNotNull(storage.fileFor(name)).exists())
                     assertArrayEquals(bytes, original.readBytes())
                     assertNull(model.linkInfoAction.value)
-                    onMain { assertNull(saved.get<ArrayList<String>>("registrationDraft")) }
                 } finally {
                     release.complete(Unit)
                 }
@@ -469,15 +466,12 @@ class RegistrationWorkInfoViewModelTest {
             InMemoryLibrary(instrumentation.targetContext).use { library ->
                 val name = createSavedCover()
                 library.repository.saveNewWork(NewWorkRequest("같은 제목", "COMIC", coverFileName = name))
-                val saved = SavedStateHandle()
-                val model = model(library.repository, covers = TestCoverRepository(storage) { preview(Color.RED) }, saved = saved)
+                val model = model(library.repository, covers = TestCoverRepository(storage) { preview(Color.RED) })
                 onMain { model.startSharedDraft(url) }
                 model.awaitInfo()
                 val old = model.readyCover()
                 onMain { model.useLinkInfo(requireNotNull(model.linkInfoAction.value)) }
                 val current = model.readyCover()
-                val reopened = model(library.repository, saved = saved.restoredCopy())
-                assertEquals(RegistrationCoverPreview.None, reopened.coverPreview.value)
                 onMain { model.onCoverPreviewDecoded(old, true) }
                 assertTrue(model.coverPreview.value === current)
                 onMain { model.onCoverPreviewDecoded(current, true) }
@@ -493,11 +487,15 @@ class RegistrationWorkInfoViewModelTest {
             InMemoryLibrary(instrumentation.targetContext).use { library ->
                 library.repository.saveNewWork(NewWorkRequest("같은 제목", "COMIC", "이전 작가", coverFileName = "${UUID.randomUUID()}.png"))
                 val manual = preview(Color.GREEN)
-                val saved = SavedStateHandle(mapOf("selectedCover" to manual.name))
+                val covers = object : CoverRepository by TestCoverRepository(storage) {
+                    override suspend fun importCover(uri: Uri) = manual.name
+                }
                 val model =
-                    model(library.repository, saved = saved, lookup = {
+                    model(library.repository, covers = covers, lookup = {
                         MetadataLookupResult.Success(metadata.copy(metadata = metadata.metadata.copy(coverImageUrl = null)))
                     })
+                onMain { model.selectCover(Uri.EMPTY) }
+                withTimeout(5.seconds) { model.coverFile.filterNotNull().first() }
                 onMain { model.startSharedDraft(url) }
                 model.awaitInfo()
                 assertEquals(RegistrationCoverPreview.None, model.coverPreview.value)
@@ -506,59 +504,6 @@ class RegistrationWorkInfoViewModelTest {
                 assertEquals(RegistrationCoverPreview.None, model.coverPreview.value)
                 assertEquals("", model.state.value.author)
                 assertEquals(RegistrationKind.UNKNOWN, model.state.value.kind)
-            }
-        }
-
-    @Test
-    fun rejectedInputKeepsTheCurrentWorkInfoActionAndCandidateSelectionUsable() =
-        runBlocking {
-            for (multipleCandidates in listOf(false, true)) {
-                InMemoryLibrary(instrumentation.targetContext).use { library ->
-                    val comic = library.repository.saveNewWork(NewWorkRequest("같은 제목", "COMIC", "DB 작가"))
-                    if (multipleCandidates) library.repository.saveNewWork(NewWorkRequest("같은 제목", "LIGHT_NOVEL", "DB 작가"))
-                    val work = requireNotNull(library.repository.observeWorkDetail(comic).first()).work
-                    val initial = workInfoDraftAtSavedLimit(work, url)
-                    val model = model(
-                        library.repository,
-                        saved = SavedStateHandle(mapOf("registrationDraft" to initial.toSavedValues())),
-                        lookup = { MetadataLookupResult.Success(metadata.copy(metadata = metadata.metadata.copy(coverImageUrl = null))) },
-                    )
-                    onMain { model.onAction(RegistrationAction.FetchMetadata(1)) }
-                    val before = model.awaitInfo()
-                    val action = model.linkInfoAction.value
-                    val candidates = model.workInfoCandidates.value
-                    assertTrue(action != null || candidates != null)
-                    val changedTitle = before.title + "수정"
-                    assertFalse(registrationDraftFitsSavedState(before.copy(title = changedTitle).toSavedValues()))
-
-                    onMain { model.onAction(RegistrationAction.TitleChanged(changedTitle)) }
-                    assertEquals(before, model.state.value)
-                    assertEquals(action, model.linkInfoAction.value)
-                    assertEquals(candidates, model.workInfoCandidates.value)
-
-                    val draft = before.textValues()
-                    val rangeStart = RegistrationTextKey.Start(1, 2)
-                    val otherLink = RegistrationTextKey.Link(before.items.last().id)
-                    val shorterLink = draft.getValue(otherLink).dropLast(2)
-                    val values = draft + mapOf(
-                        RegistrationTextKey.Title to "가".repeat(65_536),
-                        rangeStart to "10",
-                        otherLink to shorterLink,
-                    )
-                    onMain { model.onFormAction(RegistrationAction.FetchMetadata(1), RegistrationFormInput(draft, values)) }
-                    assertEquals(before.title, model.state.value.title)
-                    assertEquals("10", model.state.value.textValue(rangeStart))
-                    assertEquals(shorterLink, model.state.value.textValue(otherLink))
-                    assertEquals(action, model.linkInfoAction.value)
-                    assertEquals(candidates, model.workInfoCandidates.value)
-                    if (candidates != null) {
-                        onMain { model.selectWorkInfoCandidate(candidates, comic) }
-                        model.awaitInfo()
-                    }
-                    onMain { model.useLinkInfo(requireNotNull(model.linkInfoAction.value)) }
-                    assertEquals("", model.state.value.author)
-                    assertEquals(RegistrationKind.UNKNOWN, model.state.value.kind)
-                }
             }
         }
 
@@ -586,128 +531,39 @@ class RegistrationWorkInfoViewModelTest {
         }
 
     @Test
-    fun stoppingBeforeWorkCoverDecodeRestoresTheCopyAndSavesItWithTheNewWork() =
+    fun stoppingBeforeWorkCoverDecodeKeepsThePreviewAndBlocksSaveUntilDecoded() =
         runBlocking {
             InMemoryLibrary(instrumentation.targetContext).use { library ->
-                val originalName = createSavedCover()
-                val original = requireNotNull(storage.savedFileFor(originalName))
-                val bytes = original.readBytes()
-                val workId = library.repository.saveNewWork(NewWorkRequest("같은 제목", "COMIC", "서재 작가", coverFileName = originalName))
-                val saved = SavedStateHandle()
-                val first = model(library.repository, saved = saved)
-                onMain { first.startSharedDraft(url) }
-                first.awaitInfo()
-                val beforeStop = first.readyCover()
-                onMain { first.cancelMetadata() }
-                assertTrue(first.coverPreview.value === beforeStop)
-                assertTrue(beforeStop.file.isFile)
-
-                val restored = model(library.repository, saved = saved.restoredCopy(), lookup = { error("복원 중에는 다시 조회하지 않습니다.") })
-                onMain { restored.startSharedDraft(url) }
-                val afterRestore = restored.readyCover()
-                assertEquals(beforeStop.file, afterRestore.file)
-                assertNull(afterRestore.url)
-                onMain {
-                    restored.onCoverPreviewDecoded(beforeStop, true)
-                    assertFalse(restored.coverReadyForSave.value)
-                    restored.registerNewWork()
-                    assertFalse(restored.saving.value)
-                    assertNull(restored.workChoice.value)
-                    restored.onCoverPreviewDecoded(afterRestore, true)
-                    restored.registerNewWork()
-                }
-                withTimeout(5.seconds) { restored.workChoice.filterNotNull().first() }
-                onMain { restored.saveAsNewWork() }
-                withTimeout(5.seconds) { restored.closed.first { it } }
-
-                val created = library.repository.works
-                    .first()
-                    .single { it.id != workId }
-                assertEquals("서재 작가", created.authorDisplay)
-                val savedName = requireNotNull(created.coverFileName)
-                savedCovers += savedName
-                assertFalse(savedName == originalName)
-                assertArrayEquals(bytes, requireNotNull(storage.savedFileFor(savedName)).readBytes())
-                assertArrayEquals(bytes, original.readBytes())
-                assertFalse(beforeStop.file.exists())
-            }
-        }
-
-    @Test
-    fun aRestoredDatabaseCoverCanBeSavedWithoutReusingOrDeletingTheOriginalFile() =
-        runBlocking {
-            InMemoryLibrary(instrumentation.targetContext).use { library ->
-                val original = createSavedCover()
-                val originalId = library.repository.saveNewWork(NewWorkRequest("같은 제목", "COMIC", coverFileName = original))
-                val before = library.repository.observeWorkDetail(originalId).first()
-                val saved = SavedStateHandle()
-                val shortUrl = "https://naver.me/example"
-                val rawInput = "같은 제목\n$shortUrl"
-                val model = model(library.repository, saved = saved, lookup = {
-                    MetadataLookupResult.Success(metadata.copy(originalUrl = shortUrl))
-                })
-                onMain { model.startSharedDraft(rawInput) }
+                val cover = createSavedCover()
+                library.repository.saveNewWork(NewWorkRequest("같은 제목", "COMIC", coverFileName = cover))
+                val model = model(library.repository)
+                onMain { model.startSharedDraft(url) }
                 model.awaitInfo()
                 val preview = model.readyCover()
+
                 onMain {
+                    model.cancelMetadata()
+                    assertTrue(model.coverPreview.value === preview)
+                    assertTrue(preview.file.isFile)
+                    assertFalse(model.coverReadyForSave.value)
+                    model.registerNewWork()
+                    assertFalse(model.saving.value)
+                    assertNull(model.workChoice.value)
                     model.onCoverPreviewDecoded(preview, true)
-                    model.onAction(RegistrationAction.UnitChanged(1, RegistrationUnit.EPISODE))
-                    model.onAction(RegistrationAction.RangeStartChanged(1, 2, "4"))
-                    model.onAction(RegistrationAction.RangeEndChanged(1, 2, "6"))
                 }
-                val snapshot = saved.restoredCopy()
-                val restored = model(library.repository, saved = snapshot)
-                assertEquals(
-                    RegistrationKind.UNKNOWN,
-                    restored.state.value.workInfoOverride
-                        ?.previousKind,
-                )
-                assertNull(restored.linkInfoAction.value)
-                onMain { restored.registerNewWork() }
-                withTimeout(5.seconds) { restored.workChoice.filterNotNull().first() }
-                onMain { restored.saveAsNewWork() }
-                withTimeout(5.seconds) { restored.closed.first { it } }
-                val created = library.repository.works
-                    .first()
-                    .single { it.id != originalId }
-                val persisted = requireNotNull(created.coverFileName)
-                savedCovers += persisted
-                assertFalse(persisted == original)
-                assertArrayEquals(
-                    requireNotNull(storage.savedFileFor(original)).readBytes(),
-                    requireNotNull(storage.savedFileFor(persisted)).readBytes(),
-                )
-                assertEquals(before, library.repository.observeWorkDetail(originalId).first())
-                val detail = requireNotNull(library.repository.observeWorkDetail(created.id).first())
-                val edition = detail.editions.single()
-                assertEquals(EditionUnit.EPISODE, edition.edition.unit)
-                val link = edition.holdings.single()
-                assertEquals(Platform.NAVER_SERIES.name, link.platform)
-                assertEquals(shortUrl, link.url)
-                assertNull(link.finalUrl)
-                assertEquals(listOf(4L..6L), link.ranges.map { it.startNumber..it.endNumber })
-                val storedLink = library.repository.entries
-                    .first()
-                    .single()
-                    .links
-                    .single()
-                assertEquals(rawInput, storedLink.rawInput)
-                assertEquals(ValueSource.SHARED_TEXT.name, storedLink.urlSource)
-                assertEquals(ValueSource.HTML.name, storedLink.platformSource)
-                assertFalse(preview.file.exists())
-                onMain { assertNull(snapshot.get<ArrayList<String>>("registrationDraft")) }
+                withTimeout(5.seconds) { model.coverReadyForSave.first { it } }
+                assertEquals(preview.file, withTimeout(5.seconds) { model.coverFile.filterNotNull().first() })
             }
         }
 
     private fun model(
         library: LibraryRepository,
         covers: CoverRepository = TestCoverRepository(storage),
-        saved: SavedStateHandle = SavedStateHandle(),
         lookup: suspend (String) -> MetadataLookupResult = { MetadataLookupResult.Success(metadata) },
     ): RegistrationViewModel {
         lateinit var model: RegistrationViewModel
         instrumentation.runOnMainSync {
-            model = RegistrationViewModel(covers, saved, LookupRegistrationMetadataUseCase(WorkMetadataRepository(lookup)), library)
+            model = RegistrationViewModel(covers, LookupRegistrationMetadataUseCase(WorkMetadataRepository(lookup)), library)
             store.put(models.size.toString(), model)
             models += model
         }
@@ -736,9 +592,6 @@ class RegistrationWorkInfoViewModelTest {
 
     private suspend fun RegistrationViewModel.readyCover(): RegistrationCoverPreview.Ready =
         withTimeout(5.seconds) { coverPreview.first { it is RegistrationCoverPreview.Ready } } as RegistrationCoverPreview.Ready
-
-    private suspend fun SavedStateHandle.restoredCopy(): SavedStateHandle =
-        onMain { SavedStateHandle(keys().associateWith { get<Any?>(it) }) }
 
     private suspend fun <T> onMain(block: suspend () -> T): T = withContext(Dispatchers.Main) { block() }
 }

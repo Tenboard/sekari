@@ -1,7 +1,7 @@
 package io.github.sekari.feature.library.registration
 
+import android.net.Uri
 import android.os.SystemClock
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -11,7 +11,6 @@ import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.metadata.HtmlFetchFailureReason
 import io.github.sekari.data.metadata.HtmlFetchResult
 import io.github.sekari.data.metadata.KakaoPageTarget
-import io.github.sekari.data.metadata.LocalMetadataServer
 import io.github.sekari.data.metadata.MetadataCandidate
 import io.github.sekari.data.metadata.MetadataLookupResult
 import io.github.sekari.data.metadata.MetadataParseFailureReason
@@ -69,16 +68,15 @@ class RegistrationViewModelTest {
         }
 
     @Test
-    fun sharedDraftLoadsOnceAndKeepsUserEditsWhenRestored() =
+    fun sharedDraftLoadsOnceAndKeepsUserEditsWhenTheScreenStartsItAgain() =
         runBlocking {
             val rawText = "${target.originalUrl} [카카오페이지] 공유 제목 | 공유 작가"
-            val saved = SavedStateHandle()
             val lookupUrls = mutableListOf<String>()
             val lookup: suspend (String) -> MetadataLookupResult = { url ->
                 lookupUrls.add(url)
                 MetadataLookupResult.RequiresWebView(target)
             }
-            val model = createModel(saved, lookupMetadata = lookup)
+            val model = createModel(lookupMetadata = lookup)
             withContext(Dispatchers.Main) {
                 model.startSharedDraft(rawText)
                 model.startSharedDraft(rawText)
@@ -93,20 +91,18 @@ class RegistrationViewModelTest {
             assertEquals("HTML 작품", loaded.title)
             assertEquals("HTML 작가", loaded.author)
 
-            val snapshot = withContext(Dispatchers.Main) {
+            withContext(Dispatchers.Main) {
                 model.onAction(RegistrationAction.TitleChanged("직접 수정한 제목"))
-                SavedStateHandle(saved.keys().associateWith { key -> saved.get<Any>(key) })
+                model.startSharedDraft(rawText)
             }
-            val restored = createModel(snapshot, lookupMetadata = lookup)
-            withContext(Dispatchers.Main) { restored.startSharedDraft(rawText) }
-            assertEquals("직접 수정한 제목", restored.state.value.title)
+            assertEquals("직접 수정한 제목", model.state.value.title)
             assertEquals(
                 rawText,
-                restored.state.value.items
+                model.state.value.items
                     .single()
                     .rawLink,
             )
-            assertNull(restored.metadataWebViewRequest.value)
+            assertNull(model.metadataWebViewRequest.value)
             assertEquals(listOf(target.originalUrl), lookupUrls)
         }
 
@@ -254,112 +250,72 @@ class RegistrationViewModelTest {
         }
 
     @Test
-    fun changedInputIsPublishedAndRestoredFromSavedState() =
+    fun validLinksAcrossSeveralRowsCanBeSavedTogether() =
         runBlocking {
-            val saved = SavedStateHandle()
-            val model = createModel(saved)
-            var draft: ArrayList<String>? = null
-            instrumentation.runOnMainSync {
-                model.onAction(RegistrationAction.TitleChanged("작성 중인 작품"))
-                draft = saved["registrationDraft"]
+            val model = createModel()
+            val inputs = (1..5).map { number -> "가".repeat(14_000) + "\nhttps://example.org/books/$number" }
+            withContext(Dispatchers.Main) {
+                model.onAction(RegistrationAction.TitleChanged("여러 링크"))
+                model.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
+                inputs.forEachIndexed { index, rawInput ->
+                    if (index > 0) model.onAction(RegistrationAction.AddItem)
+                    val id = model.state.value.items
+                        .last()
+                        .id
+                    model.onAction(RegistrationAction.LinkChanged(id, rawInput))
+                    model.onAction(RegistrationAction.PlatformChanged(id, Platform.RIDI))
+                }
+                assertEquals(inputs, model.createNewWorkRequest().items.map { it.rawInput })
             }
-            val changed = withTimeout(5_000) { model.state.first { it.titleEdited } }
-            assertEquals("작성 중인 작품", changed.title)
-
-            val restored = createModel(SavedStateHandle(mapOf("registrationDraft" to requireNotNull(draft))))
-            assertEquals(changed, restored.state.value)
         }
 
     @Test
-    fun restoredShortLinkKeepsItsAutomaticPlatformAndStillRejectsLaterMismatches() =
+    fun aNewViewModelStartsWithAnEmptyDraft() {
+        val model = createModel()
+        instrumentation.runOnMainSync { model.onAction(RegistrationAction.TitleChanged("작성 중인 작품")) }
+        assertEquals("작성 중인 작품", model.state.value.title)
+        assertEquals(RegistrationUiState(), createModel().state.value)
+    }
+
+    @Test
+    fun aVerifiedShortLinkCanOnlyBeSavedWithItsResolvedPlatform() =
         runBlocking {
-            val originalUrl = "https://naver.me/5FERtD2Z"
-            val title = "직접 입력한 작품"
-            val saved = SavedStateHandle()
-            LocalMetadataServer().use { server ->
-                server.redirect("https://m.series.naver.com/comic/detail.series?productNo=13278059")
-                val fixture = "metadata/public/2026-11-18/naver-series-detail.html"
-                server.html(
-                    instrumentation.context.assets
-                        .open(fixture)
-                        .bufferedReader()
-                        .use { it.readText() },
-                )
-                InMemoryLibrary(instrumentation.targetContext).use { library ->
-                    val model = createModel(saved, lookupMetadata = server.lookup::lookup, library = library.repository)
-                    instrumentation.runOnMainSync {
-                        model.onAction(RegistrationAction.TitleChanged(title))
-                        model.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
-                        model.onAction(RegistrationAction.PlatformChanged(1, Platform.RIDI))
-                        model.onAction(RegistrationAction.UnitChanged(1, RegistrationUnit.VOLUME))
-                        model.onAction(RegistrationAction.RangeStartChanged(1, 2, "4"))
-                        model.onAction(RegistrationAction.RangeEndChanged(1, 2, "6"))
-                    }
-                    startLookup(model, originalUrl)
-                    model.awaitSucceeded()
-                    assertEquals(2, server.requestCount)
-                    val draft = withContext(Dispatchers.Main) {
-                        assertEquals(
-                            Platform.NAVER_SERIES,
-                            model
-                                .createNewWorkRequest()
-                                .items
-                                .single()
-                                .platform,
-                        )
-                        model.onAction(RegistrationAction.PlatformChanged(1, Platform.RIDI))
-                        assertThrows(IllegalArgumentException::class.java) { model.createNewWorkRequest() }
-                        ArrayList(requireNotNull(saved.get<ArrayList<String>>("registrationDraft")))
-                    }
-
-                    val restored = createModel(
-                        SavedStateHandle(mapOf("registrationDraft" to draft)),
-                        lookupMetadata = server.lookup::lookup,
-                        library = library.repository,
-                    )
-                    assertEquals(
-                        Platform.RIDI,
-                        restored.state.value.items
-                            .single()
-                            .platform,
-                    )
-                    withContext(Dispatchers.Main) {
-                        assertThrows(IllegalArgumentException::class.java) { restored.createNewWorkRequest() }
-                        restored.registerNewWork()
-                    }
-                    withTimeout(5_000) { restored.saving.first { !it } }
-                    assertFalse(restored.closed.value)
-                    assertTrue(
-                        library.repository.works
-                            .first()
-                            .isEmpty(),
-                    )
-
-                    withContext(Dispatchers.Main) {
-                        restored.onAction(RegistrationAction.PlatformChanged(1, Platform.NAVER_SERIES))
-                        assertEquals(
-                            listOf(4L..6L),
-                            restored
-                                .createNewWorkRequest()
-                                .items
-                                .single()
-                                .ranges,
-                        )
-                        restored.registerNewWork()
-                    }
-                    withTimeout(5_000) { restored.closed.first { it } }
-                    val entry = library.repository.entries
-                        .first()
-                        .single()
-                    assertEquals("마남 이치", entry.work.title)
-                    assertEquals(EditionUnit.VOLUME, entry.edition.unit)
-                    assertEquals(Platform.NAVER_SERIES.name, entry.links.single().platform)
-                    assertEquals(originalUrl, entry.links.single().url)
-                    assertEquals(ValueSource.HTML.name, entry.links.single().platformSource)
-                    assertNull(entry.links.single().finalUrl)
-                    assertNull(entry.links.single().externalId)
-                    assertEquals(2, server.requestCount)
+            val original = "https://naver.me/5FERtD2Z"
+            val result = WorkMetadataResult(
+                originalUrl = original,
+                finalUrl = "https://m.series.naver.com/comic/detail.series?productNo=13278059",
+                resolvedPlatform = Platform.NAVER_SERIES,
+                metadata = WorkMetadata(title = MetadataCandidate("마남 이치", ValueSource.HTML)),
+            )
+            InMemoryLibrary(instrumentation.targetContext).use { library ->
+                val model = createModel(lookupMetadata = { MetadataLookupResult.Success(result) }, library = library.repository)
+                startLookup(model, original)
+                model.awaitSucceeded()
+                withContext(Dispatchers.Main) {
+                    model.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
+                    model.onAction(RegistrationAction.PlatformChanged(1, Platform.RIDI))
+                    model.registerNewWork()
                 }
+                withTimeout(5.seconds) { model.saving.first { !it } }
+                assertTrue(
+                    library.repository.works
+                        .first()
+                        .isEmpty(),
+                )
+
+                withContext(Dispatchers.Main) {
+                    model.onAction(RegistrationAction.PlatformChanged(1, Platform.NAVER_SERIES))
+                    model.registerNewWork()
+                }
+                withTimeout(5.seconds) { model.closed.first { it } }
+                val entry = library.repository.entries
+                    .first()
+                    .single()
+                assertEquals("마남 이치", entry.work.title)
+                val link = entry.links.single()
+                assertEquals(Platform.NAVER_SERIES.name, link.platform)
+                assertEquals(original, link.url)
+                assertEquals(ValueSource.HTML.name, link.platformSource)
             }
         }
 
@@ -367,9 +323,8 @@ class RegistrationViewModelTest {
     fun duplicateRequestsAreIgnoredAndSuccessfulResultsAreReusedForAnotherItem() =
         runBlocking {
             var lookupCount = 0
-            val saved = SavedStateHandle()
             val model =
-                createModel(saved, lookupMetadata = { url ->
+                createModel(lookupMetadata = { url ->
                     lookupCount++
                     MetadataLookupResult.RequiresWebView(target.copy(originalUrl = url))
                 })
@@ -408,17 +363,6 @@ class RegistrationViewModelTest {
                     .first()
                     .rawLink,
             )
-
-            var draft: ArrayList<String>? = null
-            instrumentation.runOnMainSync { draft = saved["registrationDraft"] }
-            val restored = createModel(SavedStateHandle(mapOf("registrationDraft" to requireNotNull(draft))))
-            assertEquals("HTML 작품", restored.state.value.title)
-            assertEquals("HTML 작가", restored.state.value.author)
-            assertTrue(
-                restored.state.value.items
-                    .all { it.metadataResult == null },
-            )
-            assertNull(restored.metadataWebViewRequest.value)
 
             instrumentation.runOnMainSync {
                 model.onAction(RegistrationAction.LinkChanged(secondItemId, "${target.originalUrl}&utm_source=other"))
@@ -699,95 +643,9 @@ class RegistrationViewModelTest {
         }
 
     @Test
-    fun metadataThatWouldOverflowTheSavedDraftFailsWithoutLeavingInputLocked() =
-        runBlocking {
-            val draft =
-                RegistrationUiState(
-                    items =
-                        listOf(RegistrationItem(1, rawLink = target.originalUrl)) +
-                            (2L..5L).map { RegistrationItem(it, rawLink = "x".repeat(15_000)) },
-                    nextId = 6,
-                ).toSavedValues()
-            assertTrue(registrationDraftFitsSavedState(draft))
-            val model = createModel(SavedStateHandle(mapOf("registrationDraft" to draft)))
-            startLookup(model)
-            val request = model.awaitWebViewRequest()
-            val result =
-                success().let {
-                    it.copy(
-                        metadata =
-                            it.metadata.copy(
-                                metadata = it.metadata.metadata.copy(
-                                    authorDisplay = MetadataCandidate("작".repeat(16_000), ValueSource.HTML),
-                                ),
-                            ),
-                    )
-                }
-            instrumentation.runOnMainSync { model.onMetadataWebViewResult(request.requestId, result) }
-            withTimeout(5_000) { model.state.first { it.metadata is RegistrationMetadataState.Failed && !it.workInfoLoading } }
-            assertFalse(model.state.value.inputLocked)
-            assertEquals("", model.state.value.title)
-            assertEquals("", model.state.value.author)
-            assertNull(
-                model.state.value.items
-                    .first()
-                    .metadataResult,
-            )
-            assertEquals(
-                draft,
-                model.state.value
-                    .copy(metadata = RegistrationMetadataState.NotRequested)
-                    .toSavedValues(),
-            )
-        }
-
-    @Test
-    fun cachedMetadataAtTheSavedDraftBoundarySucceedsWithoutLeavingInputLocked() =
-        runBlocking {
-            assertCachedMetadataAtSavedStateBoundary(Platform.KAKAO_PAGE)
-        }
-
-    @Test
-    fun cachedPlatformCanBeInferredAtTheSavedDraftBoundary() =
-        runBlocking {
-            assertCachedMetadataAtSavedStateBoundary(Platform.UNKNOWN)
-        }
-
-    @Test
-    fun anInterruptedDraftRestoresAsCancelledWithoutRestartingTheRequest() =
-        runBlocking {
-            val saved = SavedStateHandle()
-            val model = createModel(saved)
-            startLookup(model)
-            model.awaitWebViewRequest()
-            var draft: ArrayList<String>? = null
-            instrumentation.runOnMainSync { draft = saved["registrationDraft"] }
-            var restoreResolveCount = 0
-            val restored =
-                createModel(
-                    SavedStateHandle(mapOf("registrationDraft" to requireNotNull(draft))),
-                    lookupMetadata = {
-                        restoreResolveCount++
-                        MetadataLookupResult.RequiresWebView(target)
-                    },
-                )
-            assertEquals(RegistrationMetadataState.Cancelled, restored.state.value.metadata)
-            assertFalse(restored.state.value.inputLocked)
-            assertEquals(
-                target.originalUrl,
-                restored.state.value.items
-                    .single()
-                    .rawLink,
-            )
-            assertNull(restored.metadataWebViewRequest.value)
-            assertEquals(0, restoreResolveCount)
-        }
-
-    @Test
     fun requestingCloseCancelsTheLookupBeforeDiscardConfirmation() =
         runBlocking {
-            val saved = SavedStateHandle()
-            val model = createModel(saved)
+            val model = createModel()
             startLookup(model)
             val request = model.awaitWebViewRequest()
             instrumentation.runOnMainSync {
@@ -802,8 +660,8 @@ class RegistrationViewModelTest {
             instrumentation.runOnMainSync {
                 model.onAction(RegistrationAction.ConfirmClose)
             }
-            withTimeout(5_000) { model.closed.first { it } }
-            instrumentation.runOnMainSync { assertNull(saved.get<ArrayList<String>>("registrationDraft")) }
+            withTimeout(5.seconds) { model.closed.first { it } }
+            assertTrue(model.closing.value)
         }
 
     @Test
@@ -845,13 +703,12 @@ class RegistrationViewModelTest {
         }
 
     @Test
-    fun decodedCoverSurvivesEditingTheTitleAndRestoringTheDraft() =
+    fun decodedCoverCanBeSavedAfterEditingTheTitle() =
         runBlocking {
-            val saved = SavedStateHandle()
             val result = success().metadata
             val pendingFile = CompletableDeferred<File>()
             val model =
-                createModel(saved, lookupMetadata = { MetadataLookupResult.Success(result) }, loadCoverPreview = { pendingFile.await() })
+                createModel(lookupMetadata = { MetadataLookupResult.Success(result) }, loadCoverPreview = { pendingFile.await() })
             startLookup(model)
             withTimeout(5_000) { model.coverPreview.first { it == RegistrationCoverPreview.Loading } }
             instrumentation.runOnMainSync { model.onAction(RegistrationAction.TitleChanged("수정한 제목")) }
@@ -860,20 +717,16 @@ class RegistrationViewModelTest {
             val preview = withTimeout(
                 5_000,
             ) { model.coverPreview.first { it is RegistrationCoverPreview.Ready } } as RegistrationCoverPreview.Ready
-            val restoredValues = withContext(Dispatchers.Main) {
+            withContext(Dispatchers.Main) {
                 model.onCoverPreviewDecoded(preview, success = true)
                 model.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
                 model.onAction(RegistrationAction.LinkChanged(1, "공유한 작품\n${result.originalUrl}"))
                 assertEquals("수정한 제목", model.createNewWorkRequest().title)
-                assertEquals(file.name, saved.get<String>("selectedCover"))
-                saved.keys().associateWith { saved.get<Any?>(it) }
             }
 
-            val restored = createModel(SavedStateHandle(restoredValues))
-            assertEquals("수정한 제목", restored.state.value.title)
-            assertEquals(file, restored.coverFile.value)
+            assertEquals(file, withTimeout(5.seconds) { model.coverFile.filterNotNull().first() })
             val permanent =
-                requireNotNull(covers.savedFileFor(requireNotNull(withContext(Dispatchers.Main) { restored.persistCurrentCover() })))
+                requireNotNull(covers.savedFileFor(requireNotNull(withContext(Dispatchers.Main) { model.persistCurrentCover() })))
             try {
                 assertTrue(file.readBytes().contentEquals(permanent.readBytes()))
             } finally {
@@ -905,9 +758,7 @@ class RegistrationViewModelTest {
             val broken = book(3, "표지가 손상된 작품 C", "https://img.ridicdn.net/c.png")
             val books = listOf(first, missing, broken).associateBy { it.originalUrl }
             val accepted = createCoverFile("png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
-            val saved = SavedStateHandle()
             val model = createModel(
-                saved,
                 lookupMetadata = { MetadataLookupResult.Success(books.getValue(it)) },
                 loadCoverPreview = { if (it == first.metadata.coverImageUrl?.value) accepted else createCoverFile("png") },
             )
@@ -932,7 +783,6 @@ class RegistrationViewModelTest {
             val name = withContext(Dispatchers.Main) {
                 model.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
                 assertEquals("표지가 손상된 작품 C", model.createNewWorkRequest().title)
-                assertEquals(accepted.name, saved.get<String>("selectedCover"))
                 requireNotNull(model.persistCurrentCover())
             }
             try {
@@ -943,115 +793,16 @@ class RegistrationViewModelTest {
         }
 
     @Test
-    fun restoredCoverIsPublishedAndClearedWhenDiscardIsConfirmed() =
-        runBlocking {
-            val file = createCoverFile("jpg")
-            val saved =
-                SavedStateHandle(
-                    mapOf(
-                        "selectedCover" to file.name,
-                        "registrationDraft" to RegistrationUiState(title = "HTML 작품").toSavedValues(),
-                    ),
-                )
-            val previewUrls = mutableListOf<String>()
-            val model = createModel(
-                saved,
-                loadCoverPreview = {
-                    previewUrls.add(it)
-                    null
-                },
-            )
-            assertTrue(previewUrls.isEmpty())
-            startLookup(model)
-            val request = model.awaitWebViewRequest()
-            instrumentation.runOnMainSync { model.onMetadataWebViewResult(request.requestId, success()) }
-            model.awaitSucceeded()
-            withTimeout(5_000) { model.coverPreview.first { it == RegistrationCoverPreview.Failed } }
-            assertEquals(listOf("https://example.com/cover.jpg"), previewUrls)
-            assertEquals(file, model.coverFile.value)
-
-            instrumentation.runOnMainSync { model.onAction(RegistrationAction.RequestClose) }
-            assertTrue(model.state.value.showDiscardConfirmation)
-            assertFalse(model.closed.value)
-            instrumentation.runOnMainSync { model.onAction(RegistrationAction.ConfirmClose) }
-            withTimeout(5_000) {
-                model.closed.first { it }
-                model.coverFile.first { it == null }
-            }
-            assertTrue(model.closing.value)
-            assertFalse(model.coverLoading.value)
-            assertFalse(file.exists())
-            instrumentation.runOnMainSync {
-                assertNull(saved.get<String>("selectedCover"))
-                assertNull(saved.get<ArrayList<String>>("registrationDraft"))
-            }
-        }
-
-    @Test
-    fun cancelledShareRestoresOnlyItsRemainingCoverCleanup() =
-        runBlocking<Unit> {
-            val selected = createCoverFile("jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
-            val linkPreview = createCoverFile("png")
-            val otherDraftCover = createCoverFile("jpg")
-            val permanent = covers.persistCover(selected)
-            val saved = SavedStateHandle(mapOf("selectedCover" to selected.name))
-            val firstDeleted = CompletableDeferred<String>()
-            val inProgress = CompletableDeferred<String>()
-            val finishOriginal = CompletableDeferred<Unit>()
-            val files = TestCoverRepository(covers) { linkPreview }
-            val interrupted = object : CoverRepository by files {
-                override suspend fun delete(fileName: String) {
-                    if (firstDeleted.isCompleted) {
-                        inProgress.complete(fileName)
-                        finishOriginal.await()
-                    }
-                    files.delete(fileName)
-                    firstDeleted.complete(fileName)
-                }
-            }
-            try {
-                val original = createModel(
-                    saved,
-                    lookupMetadata = { MetadataLookupResult.Success(success().metadata) },
-                    coverRepository = interrupted,
-                )
-                withContext(Dispatchers.Main) { original.startSharedDraft(target.originalUrl) }
-                withTimeout(5.seconds) { original.coverPreview.first { it is RegistrationCoverPreview.Ready } }
-                withContext(Dispatchers.Main) { original.closeRegistration() }
-                val pending = withTimeout(5.seconds) { inProgress.await() }
-                assertEquals(setOf(selected.name, linkPreview.name), setOf(firstDeleted.await(), pending))
-                assertFalse(requireNotNull(covers.fileFor(firstDeleted.await())).exists())
-                assertTrue(requireNotNull(covers.fileFor(pending)).isFile)
-
-                val snapshot = withContext(Dispatchers.Main) { SavedStateHandle(saved.keys().associateWith { saved.get<Any>(it) }) }
-                val restored = createModel(snapshot)
-                withContext(Dispatchers.Main) { restored.startSharedDraft(target.originalUrl) }
-                withTimeout(5.seconds) { restored.closed.first { it } }
-                assertNull(restored.metadataWebViewRequest.value)
-                assertFalse(selected.exists())
-                assertFalse(linkPreview.exists())
-                assertTrue(otherDraftCover.isFile)
-                assertTrue(requireNotNull(covers.savedFileFor(permanent)).readBytes().contentEquals(byteArrayOf(1, 2, 3)))
-                // Android can save the closed entry once more before navigation removes it.
-                val completed = withContext(Dispatchers.Main) { SavedStateHandle(snapshot.keys().associateWith { snapshot.get<Any>(it) }) }
-                val last = createModel(completed)
-                withTimeout(5.seconds) { last.closed.first { it } }
-            } finally {
-                finishOriginal.complete(Unit)
-                covers.deleteSavedCover(permanent)
-                otherDraftCover.delete()
-                linkPreview.delete()
-                selected.delete()
-            }
-        }
-
-    @Test
     fun resetImmediatelyClearsBothCoverSourcesAndDiscardsTheDraft() =
         runBlocking {
             val file = createCoverFile("jpg")
             val linkFile = createCoverFile("png")
-            val saved = SavedStateHandle(mapOf("selectedCover" to file.name))
-            val model = createModel(saved, loadCoverPreview = { linkFile })
+            val files = object : CoverRepository by TestCoverRepository(covers, loadCoverPreview = { linkFile }) {
+                override suspend fun importCover(uri: Uri) = file.name
+            }
+            val model = createModel(coverRepository = files)
+            instrumentation.runOnMainSync { model.selectCover(Uri.EMPTY) }
+            withTimeout(5.seconds) { model.coverFile.filterNotNull().first() }
             startLookup(model)
             val request = model.awaitWebViewRequest()
             instrumentation.runOnMainSync { model.onMetadataWebViewResult(request.requestId, success()) }
@@ -1062,8 +813,6 @@ class RegistrationViewModelTest {
                 model.onAction(RegistrationAction.Reset)
                 assertEquals(RegistrationUiState(), model.state.value)
                 assertEquals(RegistrationCoverPreview.None, model.coverPreview.value)
-                assertNull(saved.get<String>("selectedCover"))
-                assertNull(saved.get<ArrayList<String>>("registrationDraft"))
             }
             withTimeout(5_000) {
                 model.coverFile.first { it == null }
@@ -1072,26 +821,26 @@ class RegistrationViewModelTest {
         }
 
     @Test
-    fun restoredSingleUrlShareAndManuallyEnteredCopyKeepSeparateSourcesInRoom() =
+    fun singleUrlShareAndManuallyEnteredCopyKeepSeparateSourcesInRoom() =
         runBlocking {
             val url = "https://example.org/books/volume"
-            val saved = SavedStateHandle()
-            val model = createModel(saved)
-            withContext(Dispatchers.Main) {
-                model.startSharedDraft(url)
-                model.onAction(RegistrationAction.TitleChanged("공유한 작품"))
-                model.onAction(RegistrationAction.PlatformChanged(1, Platform.RIDI))
-                model.onAction(RegistrationAction.UnitChanged(1, RegistrationUnit.VOLUME))
-                model.onAction(RegistrationAction.AddItem)
-                val secondId = model.state.value.items
-                    .last()
-                    .id
-                model.onAction(RegistrationAction.LinkChanged(secondId, url))
-                model.onAction(RegistrationAction.PlatformChanged(secondId, Platform.RIDI))
-                model.onAction(RegistrationAction.UnitChanged(secondId, RegistrationUnit.EPISODE))
-            }
             InMemoryLibrary(instrumentation.targetContext).use { library ->
-                saveRestoredShare(saved, url, library.repository)
+                val model = createModel(library = library.repository)
+                withContext(Dispatchers.Main) { model.startSharedDraft(url) }
+                withTimeout(5.seconds) { model.state.first { !it.inputLocked } }
+                withContext(Dispatchers.Main) {
+                    model.onAction(RegistrationAction.TitleChanged("공유한 작품"))
+                    model.onAction(RegistrationAction.PlatformChanged(1, Platform.RIDI))
+                    model.onAction(RegistrationAction.UnitChanged(1, RegistrationUnit.VOLUME))
+                    model.onAction(RegistrationAction.AddItem)
+                    val secondId = model.state.value.items
+                        .last()
+                        .id
+                    model.onAction(RegistrationAction.LinkChanged(secondId, url))
+                    model.onAction(RegistrationAction.PlatformChanged(secondId, Platform.RIDI))
+                    model.onAction(RegistrationAction.UnitChanged(secondId, RegistrationUnit.EPISODE))
+                }
+                saveShare(model)
                 val entries = library.repository.entries
                     .first()
                     .associateBy { it.edition.unit }
@@ -1105,21 +854,21 @@ class RegistrationViewModelTest {
         }
 
     @Test
-    fun restoredShareWithAUserReplacedUrlKeepsUserSourceEvenWithSurroundingText() =
+    fun shareWithAUserReplacedUrlKeepsUserSourceEvenWithSurroundingText() =
         runBlocking {
             val original = "https://example.org/books/original"
             val replacement = "https://example.org/books/replacement"
             val rawInput = "직접 입력한 설명\n$replacement"
-            val saved = SavedStateHandle()
-            val model = createModel(saved)
-            withContext(Dispatchers.Main) {
-                model.startSharedDraft(original)
-                model.onAction(RegistrationAction.TitleChanged("수정한 작품"))
-                model.onAction(RegistrationAction.PlatformChanged(1, Platform.RIDI))
-                model.onAction(RegistrationAction.LinkChanged(1, rawInput))
-            }
             InMemoryLibrary(instrumentation.targetContext).use { library ->
-                saveRestoredShare(saved, original, library.repository)
+                val model = createModel(library = library.repository)
+                withContext(Dispatchers.Main) { model.startSharedDraft(original) }
+                withTimeout(5.seconds) { model.state.first { !it.inputLocked } }
+                withContext(Dispatchers.Main) {
+                    model.onAction(RegistrationAction.TitleChanged("수정한 작품"))
+                    model.onAction(RegistrationAction.PlatformChanged(1, Platform.RIDI))
+                    model.onAction(RegistrationAction.LinkChanged(1, rawInput))
+                }
+                saveShare(model)
                 val link = library.repository.entries
                     .first()
                     .single()
@@ -1131,21 +880,12 @@ class RegistrationViewModelTest {
             }
         }
 
-    private suspend fun saveRestoredShare(
-        saved: SavedStateHandle,
-        sharedText: String,
-        library: LibraryRepository,
-    ) {
-        val snapshot = withContext(Dispatchers.Main) {
-            SavedStateHandle(saved.keys().associateWith { key -> saved.get<Any>(key) })
-        }
-        val restored = createModel(snapshot, library = library)
+    private suspend fun saveShare(model: RegistrationViewModel) {
         withContext(Dispatchers.Main) {
-            restored.startSharedDraft(sharedText)
-            restored.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
-            restored.registerNewWork()
+            model.onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
+            model.registerNewWork()
         }
-        withTimeout(5_000) { restored.closed.first { it } }
+        withTimeout(5_000) { model.closed.first { it } }
     }
 
     private fun createCoverFile(extension: String): File {
@@ -1156,90 +896,7 @@ class RegistrationViewModelTest {
         return file
     }
 
-    private suspend fun assertCachedMetadataAtSavedStateBoundary(platform: Platform) {
-        val draft =
-            RegistrationUiState(
-                items =
-                    listOf(
-                        RegistrationItem(1, platform = Platform.KAKAO_PAGE, rawLink = target.originalUrl),
-                        RegistrationItem(2, platform = platform, rawLink = target.originalUrl),
-                        RegistrationItem(3, platform = Platform.KAKAO_PAGE, rawLink = "${target.originalUrl}&source=second"),
-                    ) +
-                        (4L..7L).map {
-                            RegistrationItem(
-                                it,
-                                platform = Platform.KAKAO_PAGE,
-                                rawLink = "${target.originalUrl}&padding=${"x".repeat(13_000)}",
-                            )
-                        },
-                nextId = 8,
-            ).toSavedValues()
-        assertTrue(registrationDraftFitsSavedState(draft))
-        val saved = SavedStateHandle(mapOf("registrationDraft" to draft))
-        var lookupCount = 0
-        val model =
-            createModel(saved, lookupMetadata = { url ->
-                lookupCount++
-                MetadataLookupResult.RequiresWebView(target.copy(originalUrl = url))
-            })
-        instrumentation.runOnMainSync { model.onAction(RegistrationAction.FetchMetadata(1)) }
-        val request = model.awaitWebViewRequest()
-        instrumentation.runOnMainSync { model.onMetadataWebViewResult(request.requestId, success()) }
-        model.awaitSucceeded()
-
-        instrumentation.runOnMainSync { model.onAction(RegistrationAction.FetchMetadata(3)) }
-        model.awaitWebViewRequest()
-        instrumentation.runOnMainSync { model.onAction(RegistrationAction.CancelMetadata) }
-        val cancelled = model.state.value
-        assertEquals(RegistrationMetadataState.Cancelled, cancelled.metadata)
-
-        var minimum = 0
-        var maximum = MAX_SHARE_LENGTH
-        while (minimum < maximum) {
-            val candidate = (minimum + maximum + 1) / 2
-            val values = cancelled.copy(author = "가".repeat(candidate)).toSavedValues()
-            if (registrationDraftFitsSavedState(values)) minimum = candidate else maximum = candidate - 1
-        }
-        assertTrue(minimum in 1 until MAX_SHARE_LENGTH)
-        val boundaryAuthor = "가".repeat(minimum)
-        instrumentation.runOnMainSync { model.onAction(RegistrationAction.AuthorChanged(boundaryAuthor)) }
-        val boundary = model.state.value
-        val lastValidDraft = boundary.toSavedValues()
-        assertEquals(boundaryAuthor, boundary.author)
-        assertTrue(registrationDraftFitsSavedState(lastValidDraft))
-        assertFalse(registrationDraftFitsSavedState(boundary.copy(author = boundaryAuthor + "가").toSavedValues()))
-
-        instrumentation.runOnMainSync { model.onAction(RegistrationAction.FetchMetadata(2)) }
-        val completed = model.state.value
-        assertEquals(RegistrationMetadataState.Succeeded(2), completed.metadata)
-        assertFalse(completed.inputLocked)
-        assertEquals(2, lookupCount)
-        assertNull(model.metadataWebViewRequest.value)
-        val cachedItem = completed.items.single { it.id == 2L }
-        assertEquals(Platform.KAKAO_PAGE, cachedItem.platform)
-        assertEquals(success().metadata, cachedItem.metadataResult)
-        val completedDraft = completed.toSavedValues()
-        assertTrue(registrationDraftFitsSavedState(completedDraft))
-        instrumentation.runOnMainSync { assertEquals(completedDraft, saved.get<ArrayList<String>>("registrationDraft")) }
-
-        val restored = createModel(SavedStateHandle(mapOf("registrationDraft" to completedDraft)))
-        assertEquals(completedDraft, restored.state.value.toSavedValues())
-        assertFalse(restored.state.value.inputLocked)
-        assertNull(restored.metadataWebViewRequest.value)
-        assertTrue(
-            restored.state.value.items
-                .all { it.metadataResult == null },
-        )
-
-        instrumentation.runOnMainSync { model.onAction(RegistrationAction.RequestClose) }
-        assertTrue(model.state.value.showDiscardConfirmation)
-        instrumentation.runOnMainSync { model.onAction(RegistrationAction.ConfirmClose) }
-        withTimeout(5_000) { model.closed.first { it } }
-        instrumentation.runOnMainSync { assertNull(saved.get<ArrayList<String>>("registrationDraft")) }
-    }
-
     private fun createModel(
-        saved: SavedStateHandle = SavedStateHandle(),
         lookupMetadata: suspend (String) -> MetadataLookupResult = { MetadataLookupResult.RequiresWebView(target) },
         metadataTimeoutMillis: Long = REGISTRATION_METADATA_TIMEOUT_MILLIS,
         loadCoverPreview: suspend (String) -> File? = { null },
@@ -1250,7 +907,6 @@ class RegistrationViewModelTest {
         instrumentation.runOnMainSync {
             model = RegistrationViewModel(
                 covers = coverRepository,
-                saved = saved,
                 lookupMetadata = LookupRegistrationMetadataUseCase(
                     repository = WorkMetadataRepository(lookupMetadata),
                     timeoutMillis = metadataTimeoutMillis,

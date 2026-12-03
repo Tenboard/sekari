@@ -33,7 +33,6 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.test.espresso.Espresso.closeSoftKeyboard
@@ -49,6 +48,7 @@ import io.github.sekari.data.metadata.MetadataCandidate
 import io.github.sekari.data.metadata.MetadataLookupResult
 import io.github.sekari.data.metadata.WorkMetadata
 import io.github.sekari.data.metadata.WorkMetadataResult
+import io.github.sekari.data.model.MAX_WORK_TITLE_LENGTH
 import io.github.sekari.data.model.NewWorkItem
 import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
@@ -116,8 +116,7 @@ class RegistrationMetadataIntegrationTest {
         }
 
     @Test
-    fun restoringACancelledShareHidesItsFormAndClosesAfterCleanup() {
-        val fileName = "${UUID.randomUUID()}.jpg"
+    fun closingHidesTheFormAndWaitsForCoverCleanup() {
         val deletion = CompletableDeferred<Unit>()
         val files = TestCoverRepository(CoverStorage(instrumentation.targetContext))
         val recovering = object : CoverRepository by files {
@@ -126,16 +125,16 @@ class RegistrationMetadataIntegrationTest {
                 files.delete(fileName)
             }
         }
-        val saved = SavedStateHandle(mapOf("sharedDraftStarted" to true, "closingCoverFiles" to arrayListOf(fileName)))
         try {
-            val session = showRegistration(sharedText = ORIGINAL_URL, saved = saved, covers = recovering)
+            val session = showRegistration(covers = recovering)
+            val file = selectManualCover(session)
+            compose.runOnIdle { session.model.closeRegistration() }
             compose.onNodeWithContentDescription("등록 화면 닫는 중").assertIsDisplayed()
-            compose.onNodeWithText("공유한 작품").assertDoesNotExist()
             compose.onNodeWithTag("link-1").assertDoesNotExist()
             assertFalse(session.closeRequested.isCompleted)
             deletion.complete(Unit)
             compose.waitUntil(5.seconds.inWholeMilliseconds) { session.closeRequested.isCompleted }
-            assertTrue(session.resolvedUrls.isEmpty())
+            assertFalse(file.exists())
         } finally {
             deletion.complete(Unit)
         }
@@ -1128,33 +1127,28 @@ class RegistrationMetadataIntegrationTest {
     }
 
     @Test
-    fun savingUsesTheLastEditAndTheCollapsedPlatformsAfterARejectedPaste() {
+    fun savingUsesTheLastEditAndTheCollapsedPlatformsAfterAnInvalidTitle() {
         val requests = CopyOnWriteArrayList<NewWorkRequest>()
-        val initial = RegistrationUiState(
-            title = "저장 전 제목",
-            kind = RegistrationKind.COMIC,
-            items = listOf(
-                RegistrationItem(
-                    1,
-                    platform = Platform.RIDI,
-                    unit = RegistrationUnit.VOLUME,
-                    ranges = listOf(RegistrationRange(2, "1", "3")),
-                ),
-                RegistrationItem(
-                    3,
-                    platform = Platform.NAVER_SERIES,
-                    unit = RegistrationUnit.EPISODE,
-                    ranges = listOf(RegistrationRange(4, "5", "8")),
-                ),
-            ),
-            nextId = 5,
-        )
-        val saved = SavedStateHandle(mapOf("registrationDraft" to initial.toSavedValues()))
         val repository = TestRegistrationRepository { request ->
             requests += request
             1L
         }
-        val session = showRegistration(saved = saved, library = repository)
+        val session = showRegistration(library = repository)
+        compose.runOnIdle {
+            with(session.model) {
+                onAction(RegistrationAction.TitleChanged("저장 전 제목"))
+                onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
+                onAction(RegistrationAction.PlatformChanged(1, Platform.RIDI))
+                onAction(RegistrationAction.UnitChanged(1, RegistrationUnit.VOLUME))
+                onAction(RegistrationAction.RangeStartChanged(1, 2, "1"))
+                onAction(RegistrationAction.RangeEndChanged(1, 2, "3"))
+                onAction(RegistrationAction.AddItem)
+                onAction(RegistrationAction.PlatformChanged(3, Platform.NAVER_SERIES))
+                onAction(RegistrationAction.UnitChanged(3, RegistrationUnit.EPISODE))
+                onAction(RegistrationAction.RangeStartChanged(3, 4, "5"))
+                onAction(RegistrationAction.RangeEndChanged(3, 4, "8"))
+            }
+        }
         compose.onNodeWithTag("togglePlatform-1").performScrollTo().performClick()
         compose.onNodeWithTag("range-end-2").assertDoesNotExist()
 
@@ -1164,17 +1158,13 @@ class RegistrationMetadataIntegrationTest {
         val save = compose.onNodeWithTag("registerBook").clickAction()
         compose.runOnIdle {
             setAuthor(AnnotatedString("유지할 작가"))
-            setTitle(AnnotatedString("가".repeat(65_536)))
+            setTitle(AnnotatedString("가".repeat(MAX_WORK_TITLE_LENGTH + 1)))
             save()
         }
-        compose.waitUntil(5.seconds.inWholeMilliseconds) { session.messages.any { it.contains("작성 내용이 너무 길어요") } }
+        compose.waitForIdle()
         assertTrue(requests.isEmpty())
-        compose.onNodeWithTag("registrationTitle").assertTextContains(initial.title)
-        compose.onNodeWithTag("registrationAuthor").assertTextContains("유지할 작가")
-        val restored = requireNotNull(registrationStateFromSavedValues(requireNotNull(saved.get<ArrayList<String>>("registrationDraft"))))
-        assertEquals(initial.title, restored.title)
-        assertEquals("유지할 작가", restored.author)
-
+        assertFalse(session.model.state.value.validation.isValid)
+        assertEquals("유지할 작가", session.model.state.value.author)
         compose.runOnIdle {
             setTitle(AnnotatedString("마지막 입력"))
             setEnd(AnnotatedString("12"))
@@ -1190,23 +1180,12 @@ class RegistrationMetadataIntegrationTest {
 
     @Test
     fun lookupReadsTheJustEditedUrlAndSavesTheOtherPendingText() {
-        val saved = SavedStateHandle()
-        val session = showRegistration(saved = saved) { awaitCancellation() }
+        val session = showRegistration { awaitCancellation() }
         val link = compose.onNodeWithTag("link-1")
-        link.performScrollTo().performTextReplacement(TARGET_URL)
-        val setTitle = setTextAction("registrationTitle")
+        link.performScrollTo().performTextReplacement(ORIGINAL_URL)
         val setLink = setTextAction("link-1")
         val setAuthor = setTextAction("registrationAuthor")
         val fetch = compose.onNodeWithTag("fetchMetadata-1").clickAction()
-        compose.runOnIdle {
-            setTitle(AnnotatedString("가".repeat(65_536)))
-            setLink(AnnotatedString(ORIGINAL_URL))
-            fetch()
-        }
-        compose.waitUntil(5.seconds.inWholeMilliseconds) { session.messages.any { it.contains("작성 내용이 너무 길어요") } }
-        assertTrue(session.resolvedUrls.isEmpty())
-        link.assertTextContains(ORIGINAL_URL)
-
         compose.runOnIdle {
             setAuthor(AnnotatedString("방금 입력한 작가"))
             setLink(AnnotatedString(TARGET_URL))
@@ -1214,21 +1193,24 @@ class RegistrationMetadataIntegrationTest {
         }
         compose.waitUntil(5.seconds.inWholeMilliseconds) { session.resolvedUrls.isNotEmpty() }
         assertEquals(listOf(TARGET_URL), session.resolvedUrls)
-        val restored = requireNotNull(registrationStateFromSavedValues(requireNotNull(saved.get<ArrayList<String>>("registrationDraft"))))
-        assertEquals(TARGET_URL, restored.items.single().rawLink)
-        assertEquals("방금 입력한 작가", restored.author)
+        assertEquals(
+            TARGET_URL,
+            session.model.state.value.items
+                .single()
+                .rawLink,
+        )
+        assertEquals("방금 입력한 작가", session.model.state.value.author)
     }
 
     @Test
     fun closingWithAnOversizedTitleKeepsTheAuthorAndAsksBeforeDiscarding() {
-        val saved = SavedStateHandle()
-        val session = showRegistration(saved = saved)
+        val session = showRegistration()
         val setAuthor = setTextAction("registrationAuthor")
         val setTitle = setTextAction("registrationTitle")
         val close = compose.onNodeWithContentDescription("작품 추가 닫기").clickAction()
         compose.runOnIdle {
             setAuthor(AnnotatedString("남겨 둘 작가"))
-            setTitle(AnnotatedString("가".repeat(65_536)))
+            setTitle(AnnotatedString("가".repeat(MAX_WORK_TITLE_LENGTH + 1)))
             close()
         }
         compose.waitUntil(5.seconds.inWholeMilliseconds) {
@@ -1237,64 +1219,24 @@ class RegistrationMetadataIntegrationTest {
         assertFalse(session.closeRequested.isCompleted)
         compose.onNodeWithTag("keepRegistration").assertIsDisplayed().performClick()
         compose.onNodeWithTag("registrationAuthor").assertTextContains("남겨 둘 작가")
-        val restored = requireNotNull(registrationStateFromSavedValues(requireNotNull(saved.get<ArrayList<String>>("registrationDraft"))))
-        assertEquals("", restored.title)
-        assertEquals("남겨 둘 작가", restored.author)
+        assertEquals(MAX_WORK_TITLE_LENGTH + 1, session.model.state.value.title.length)
+        assertEquals("남겨 둘 작가", session.model.state.value.author)
     }
 
     @Test
-    fun closingAtTheDraftLimitKeepsTheAuthorWhenChangingTheSourceLinkFreesSpace() {
-        val sourceUrl = "https://series.naver.com/comic/detail.series?productNo=123"
-        val work = Work(title = "기존 작품", kind = "COMIC", authorDisplay = "DB 작가")
-        val initial = workInfoDraftAtSavedLimit(work, sourceUrl)
-        val newAuthor = initial.author + "A"
-        val newLink = sourceUrl + "11"
-        assertFalse(registrationDraftFitsSavedState(initial.copy(author = newAuthor).toSavedValues()))
-
-        val saved = SavedStateHandle(mapOf("registrationDraft" to initial.toSavedValues()))
-        showRegistration(saved = saved)
-        val setTitle = setTextAction("registrationTitle")
-        val setAuthor = setTextAction("registrationAuthor")
-        val setLink = setTextAction("link-1")
-        val close = compose.onNodeWithContentDescription("작품 추가 닫기").clickAction()
-        compose.runOnIdle {
-            setLink(AnnotatedString(newLink))
-            setAuthor(AnnotatedString(newAuthor))
-            setTitle(AnnotatedString(initial.title + "가".repeat(50)))
-            close()
-        }
-
-        compose.onNodeWithTag("keepRegistration").assertIsDisplayed().performClick()
-        compose.onNodeWithTag("registrationTitle").assertTextContains(initial.title)
-        compose.onNodeWithTag("link-1").assertTextContains(newLink)
-        compose.onNodeWithTag("registrationAuthor").assertTextContains(newAuthor)
-        val restored = requireNotNull(registrationStateFromSavedValues(requireNotNull(saved.get<ArrayList<String>>("registrationDraft"))))
-        assertEquals(initial.title, restored.title)
-        assertEquals(newLink, restored.items.first().rawLink)
-        assertEquals(newAuthor, restored.author)
-        assertNull(restored.workInfoOverride)
-    }
-
-    @Test
-    fun rejectedPasteAndImmediateResetKeepTheFieldAndSavedDraftInSync() {
-        val saved = SavedStateHandle()
-        val session = showRegistration(saved = saved)
+    fun immediateResetClearsBothTheFieldAndTheDraft() {
+        val session = showRegistration()
         val title = compose.onNodeWithTag("registrationTitle").performScrollTo()
         title.performTextReplacement("유지할 제목")
         val setTitle = setTextAction("registrationTitle")
         val setAuthor = setTextAction("registrationAuthor")
         compose.runOnIdle {
-            setTitle(AnnotatedString("가".repeat(65_536)))
+            setTitle(AnnotatedString("수정한 제목"))
             setAuthor(AnnotatedString("같은 순간에 입력한 작가"))
         }
-        compose.waitUntil(5.seconds.inWholeMilliseconds) { session.messages.any { it.contains("작성 내용이 너무 길어요") } }
-        assertEquals("유지할 제목", title.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
-        val savedDraft = requireNotNull(saved.get<ArrayList<String>>("registrationDraft"))
-        val restored = requireNotNull(registrationStateFromSavedValues(savedDraft))
-        assertEquals("유지할 제목", restored.title)
-        assertEquals("같은 순간에 입력한 작가", restored.author)
-        compose.onNodeWithTag("registrationAuthor").assertTextContains(restored.author)
-
+        compose.waitForIdle()
+        assertEquals("수정한 제목", session.model.state.value.title)
+        assertEquals("같은 순간에 입력한 작가", session.model.state.value.author)
         compose.onNodeWithContentDescription("작품 초기화").performClick()
         val reset = requireNotNull(
             compose
@@ -1451,7 +1393,6 @@ class RegistrationMetadataIntegrationTest {
         metadataTimeoutMillis: Long = REGISTRATION_METADATA_TIMEOUT_MILLIS,
         loadCoverPreview: suspend (String) -> File? = { null },
         library: LibraryRepository = TestRegistrationRepository(),
-        saved: SavedStateHandle = SavedStateHandle(),
         covers: CoverRepository = TestCoverRepository(CoverStorage(instrumentation.targetContext), loadCoverPreview),
         lookupMetadata: suspend (String) -> MetadataLookupResult = ::target,
     ): Session {
@@ -1462,7 +1403,6 @@ class RegistrationMetadataIntegrationTest {
         instrumentation.runOnMainSync {
             val model = RegistrationViewModel(
                 covers = covers,
-                saved = saved,
                 lookupMetadata = LookupRegistrationMetadataUseCase(
                     repository = WorkMetadataRepository { url ->
                         created.resolvedUrls += url

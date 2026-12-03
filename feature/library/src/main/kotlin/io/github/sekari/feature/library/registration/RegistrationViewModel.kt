@@ -3,7 +3,6 @@ package io.github.sekari.feature.library.registration
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -49,9 +48,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 
-// An empty list still means this entry must close when Android restores it.
-private const val CLOSING_COVER_FILES = "closingCoverFiles"
-private const val PENDING_WORK_COVER = "pendingWorkCover"
 private const val WORK_COVER_UNAVAILABLE = "저장된 표지를 불러오지 못해 기본 표지로 표시했어요."
 
 internal data class RegistrationWorkChoice(
@@ -76,7 +72,6 @@ internal data class RegistrationLinkInfoAction(
 @HiltViewModel
 internal class RegistrationViewModel @Inject constructor(
     private val covers: CoverRepository,
-    private val saved: SavedStateHandle,
     private val lookupMetadata: LookupRegistrationMetadataUseCase,
     private val library: LibraryRepository,
 ) : ViewModel() {
@@ -84,10 +79,9 @@ internal class RegistrationViewModel @Inject constructor(
     private var coverDownload: Job? = null
     private var pendingLinkCoverItem: RegistrationItem? = null
     private val linkCoverFiles = mutableMapOf<String, File>()
-    private val temporaryCoverNames = saved.get<ArrayList<String>>(CLOSING_COVER_FILES).orEmpty().toMutableSet().apply {
-        saved.get<String>("selectedCover")?.let(::add)
-        saved.get<String>(PENDING_WORK_COVER)?.let(::add)
-    }
+    private val temporaryCoverNames = mutableSetOf<String>()
+    private var pendingWorkCover: File? = null
+    private var sharedDraftStarted = false
     private var workInfoJob: Job? = null
     private var workInfoRequestId = 0L
     private var coverRequest = 0
@@ -96,21 +90,19 @@ internal class RegistrationViewModel @Inject constructor(
     private var metadataResult: CompletableDeferred<KakaoWebViewResult>? = null
     private val metadataCache = mutableMapOf<String, WorkMetadataResult>()
     private val cleanupMutex = Mutex()
-    private val savedDraft = saved.get<ArrayList<String>>("registrationDraft")
-    private val restoredDraft = savedDraft?.let(::registrationStateFromSavedValues)
 
-    private val _state = MutableStateFlow(restoredDraft ?: RegistrationUiState())
+    private val _state = MutableStateFlow(RegistrationUiState())
     val state: StateFlow<RegistrationUiState> = _state.asStateFlow()
 
     private val _metadataWebViewRequest = MutableStateFlow<RegistrationWebViewRequest?>(null)
     val metadataWebViewRequest: StateFlow<RegistrationWebViewRequest?> = _metadataWebViewRequest.asStateFlow()
 
-    private val coverFileName = MutableStateFlow<String?>(saved["selectedCover"])
+    private val coverFileName = MutableStateFlow<String?>(null)
     val coverFile: StateFlow<File?> =
         coverFileName
             .map { it?.let(covers::fileFor) }
-            .stateIn(viewModelScope, SharingStarted.Eagerly, coverFileName.value?.let(covers::fileFor))
-    private val _coverPreview = MutableStateFlow<RegistrationCoverPreview>(pendingWorkCoverPreview() ?: RegistrationCoverPreview.None)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    private val _coverPreview = MutableStateFlow<RegistrationCoverPreview>(RegistrationCoverPreview.None)
     val coverPreview = _coverPreview.asStateFlow()
     private val _coverLoading = MutableStateFlow(false)
     val coverLoading: StateFlow<Boolean> = _coverLoading.asStateFlow()
@@ -126,16 +118,14 @@ internal class RegistrationViewModel @Inject constructor(
     val workInfoCandidates: StateFlow<RegistrationWorkInfoCandidates?> = _workInfoCandidates.asStateFlow()
     private val _linkInfoAction = MutableStateFlow<RegistrationLinkInfoAction?>(null)
     val linkInfoAction: StateFlow<RegistrationLinkInfoAction?> = _linkInfoAction.asStateFlow()
-    private val _closing = MutableStateFlow(saved.contains(CLOSING_COVER_FILES))
+    private val _closing = MutableStateFlow(false)
     val closing: StateFlow<Boolean> = _closing.asStateFlow()
     private val _closed = MutableStateFlow(false)
     val closed: StateFlow<Boolean> = _closed.asStateFlow()
-    private val _message =
-        MutableStateFlow<String?>(if (savedDraft != null && restoredDraft == null) "작성 중인 내용을 복원하지 못했어요. 다시 입력해 주세요." else null)
+    private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
 
     init {
-        if (_closing.value) finishRegistration()
         // Entry removal clears this scope; configuration changes retain the ViewModel.
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -150,7 +140,7 @@ internal class RegistrationViewModel @Inject constructor(
     }
 
     fun startSharedDraft(rawText: String) {
-        if (_closing.value || saved.get<Boolean>("sharedDraftStarted") == true) return
+        if (_closing.value || sharedDraftStarted) return
         val share = parseShareInput(rawText)
         val draft = RegistrationUiState()
         val item = draft.items.single()
@@ -169,8 +159,8 @@ internal class RegistrationViewModel @Inject constructor(
                 RegistrationMetadataState.NotRequested
             },
         )
-        if (!publishState(initial)) return
-        saved["sharedDraftStarted"] = true
+        publishState(initial)
+        sharedDraftStarted = true
         if (share.canFetchMetadata) {
             fetchMetadata(item.id)
         } else if (share.originalUrl != null) {
@@ -187,7 +177,7 @@ internal class RegistrationViewModel @Inject constructor(
         coverImport =
             viewModelScope.launch {
                 try {
-                    val imported = covers.importCover(uri).also(::trackTemporaryCover)
+                    val imported = covers.importCover(uri).also(temporaryCoverNames::add)
                     if (request != coverRequest) {
                         discardCover(imported)
                         return@launch
@@ -316,8 +306,7 @@ internal class RegistrationViewModel @Inject constructor(
         if (_saving.value || _closing.value || _workChoice.value != null) return
         val edits = input?.editsFor(before).orEmpty()
         if (edits.isNotEmpty() && !before.inputLocked) {
-            val allEditsAccepted = publishFormEdits(before, edits)
-            if (!allEditsAccepted && (action == RegistrationAction.Register || action is RegistrationAction.FetchMetadata)) return
+            publishState(edits.fold(before, ::reduceRegistration), clearWorkInfo = edits.any { invalidatesWorkInfo(it, before) })
         }
         when (action) {
             is RegistrationAction.ApplyWorkInfo, is RegistrationAction.UseLinkInfo -> {
@@ -358,33 +347,8 @@ internal class RegistrationViewModel @Inject constructor(
                 reduceRegistration(current, action)
             }
         val clearWorkInfo = updated != current && invalidatesWorkInfo(action, current)
-        if (publishState(updated, clearWorkInfo = clearWorkInfo) && updated.closeRequested) closeRegistration()
-    }
-
-    private fun publishFormEdits(
-        before: RegistrationUiState,
-        edits: List<RegistrationAction>,
-    ): Boolean {
-        val updated = edits.fold(before, ::reduceRegistration)
-        if (publishState(updated, clearWorkInfo = edits.any { invalidatesWorkInfo(it, before) })) return true
-        if (edits.size == 1) return false
-
-        // Replacing a source URL can shrink the saved draft even when the new URL is longer.
-        val editsBySavedSize = edits
-            .map { edit ->
-                val savedValues = reduceRegistration(before, edit).toSavedValues()
-                edit to estimatedRegistrationDraftBytes(savedValues)
-            }.sortedBy { (_, bytes) -> bytes }
-        var accepted = before
-        var clearWorkInfo = false
-        for ((edit, _) in editsBySavedSize) {
-            val candidate = reduceRegistration(accepted, edit)
-            if (!registrationDraftFitsSavedState(candidate.toSavedValues())) continue
-            accepted = candidate
-            clearWorkInfo = clearWorkInfo || invalidatesWorkInfo(edit, before)
-        }
-        if (accepted != before) publishState(accepted, clearWorkInfo = clearWorkInfo)
-        return false
+        publishState(updated, clearWorkInfo = clearWorkInfo)
+        if (updated.closeRequested) closeRegistration()
     }
 
     private fun invalidatesWorkInfo(
@@ -420,20 +384,13 @@ internal class RegistrationViewModel @Inject constructor(
     private fun publishState(
         updated: RegistrationUiState,
         clearWorkInfo: Boolean = false,
-    ): Boolean {
-        val values = updated.toSavedValues()
-        if (!registrationDraftFitsSavedState(values)) {
-            _message.value = "작성 내용이 너무 길어요. 입력을 줄이거나 불필요한 플랫폼·범위를 삭제해 주세요."
-            return false
-        }
+    ) {
         if (clearWorkInfo) invalidateWorkInfo()
         _state.value = updated
-        saved["registrationDraft"] = values
         val pending = pendingLinkCoverItem
         if (pending != null && updated.items.none { it.id == pending.id && it.metadataResult == pending.metadataResult }) {
             cancelLinkCover()
         }
-        return true
     }
 
     private fun fetchMetadata(itemId: Long) {
@@ -442,7 +399,7 @@ internal class RegistrationViewModel @Inject constructor(
         val requestId = ++metadataRequestId
         val started = reduceRegistration(_state.value, RegistrationAction.MetadataStarted(itemId, requestId))
         val loading = started.metadata as? RegistrationMetadataState.Loading ?: return
-        if (!publishState(started)) return
+        publishState(started)
         if (pendingLinkCoverItem?.metadataResult?.originalUrl != loading.url) cancelLinkCover()
         metadataCache[loading.url]?.let {
             applyMetadata(requestId, it)
@@ -556,10 +513,11 @@ internal class RegistrationViewModel @Inject constructor(
     ) {
         if (!isCurrentMetadataRequest(requestId)) return
         val updated = reduceRegistration(_state.value, RegistrationAction.MetadataSucceeded(requestId, result))
-        if (updated.metadata is RegistrationMetadataState.Loading || !publishState(updated.copy(workInfoLoading = true))) {
-            failMetadata(requestId, "불러온 정보를 입력란에 반영하지 못했어요.", updated.resolvedShortLinkPlatforms)
+        if (updated.metadata is RegistrationMetadataState.Loading) {
+            failMetadata(requestId, "불러온 정보를 입력란에 반영하지 못했어요.")
             return
         }
+        publishState(updated.copy(workInfoLoading = true))
         metadataCache[result.originalUrl] = result
         val success = updated.metadata as? RegistrationMetadataState.Succeeded ?: return
         findWorkInfo(success.itemId, result)
@@ -590,7 +548,7 @@ internal class RegistrationViewModel @Inject constructor(
         val url = parseRegistrationLink(item.rawLink).url ?: return
         val requestId = workInfoRequestId
         val title = _state.value.title
-        if (!publishState(_state.value.copy(workInfoLoading = true))) return
+        publishState(_state.value.copy(workInfoLoading = true))
         launchWorkInfo(requestId) {
             val matches = try {
                 library.findWorkCandidates(title, item.platform, url, metadata?.finalUrl)
@@ -672,7 +630,7 @@ internal class RegistrationViewModel @Inject constructor(
             return
         }
         val work = candidates.works.firstOrNull { it.work.id == workId }?.work ?: return
-        if (!publishState(_state.value.copy(workInfoLoading = true))) return
+        publishState(_state.value.copy(workInfoLoading = true))
         _workInfoCandidates.value = null
         launchWorkInfo(candidates.requestId) {
             try {
@@ -701,7 +659,7 @@ internal class RegistrationViewModel @Inject constructor(
         try {
             if (savedCoverName != null) {
                 uncommittedCover = try {
-                    covers.copySavedCover(savedCoverName)?.also(::trackTemporaryCover)
+                    covers.copySavedCover(savedCoverName)?.also(temporaryCoverNames::add)
                 } catch (error: Exception) {
                     if (error is CancellationException) throw error
                     Log.w("Sekari", "Saved cover copy failed", error)
@@ -712,12 +670,12 @@ internal class RegistrationViewModel @Inject constructor(
             val before = _state.value.copy(workInfoLoading = false)
             val updated = reduceRegistration(before, RegistrationAction.ApplyWorkInfo(candidates.itemId, candidates.originalUrl, work))
             val source = updated.workInfoOverride ?: return
-            if (!publishState(updated.copy(workInfoLoading = true))) return
+            publishState(updated.copy(workInfoLoading = true))
             resetCoverSelection()
             val file = uncommittedCover?.let(covers::fileFor)
             if (file != null) {
                 // This copy belongs to the draft even if the screen stops before the first decode.
-                saved[PENDING_WORK_COVER] = file.name
+                pendingWorkCover = file
                 _coverPreview.value = RegistrationCoverPreview.Ready(null, file)
                 uncommittedCover = null
             } else if (savedCoverName != null) {
@@ -736,7 +694,8 @@ internal class RegistrationViewModel @Inject constructor(
             return
         }
         val updated = reduceRegistration(_state.value, RegistrationAction.UseLinkInfo(action.source))
-        if (updated.workInfoOverride != null || !publishState(updated.copy(workInfoLoading = true))) return
+        if (updated.workInfoOverride != null) return
+        publishState(updated.copy(workInfoLoading = true))
         invalidateWorkInfo()
         resetCoverSelection()
         val item = updated.items.first { it.id == action.source.itemId }
@@ -755,7 +714,7 @@ internal class RegistrationViewModel @Inject constructor(
     }
 
     private fun pendingWorkCoverPreview(): RegistrationCoverPreview.Ready? =
-        saved.get<String>(PENDING_WORK_COVER)?.let(covers::fileFor)?.let { RegistrationCoverPreview.Ready(null, it) }
+        pendingWorkCover?.let { RegistrationCoverPreview.Ready(null, it) }
 
     private fun requestCover(
         item: RegistrationItem,
@@ -780,7 +739,7 @@ internal class RegistrationViewModel @Inject constructor(
                 return@launch
             }
             val file = try {
-                covers.loadPreview(url)?.also { trackTemporaryCover(it.name) }
+                covers.loadPreview(url)?.also { temporaryCoverNames.add(it.name) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -832,9 +791,9 @@ internal class RegistrationViewModel @Inject constructor(
 
     private fun selectCoverFile(name: String?) {
         val previous = coverFileName.value
-        val pending = saved.remove<String>(PENDING_WORK_COVER)
+        val pending = pendingWorkCover?.name
+        pendingWorkCover = null
         coverFileName.value = name
-        if (name == null) saved.remove<String>("selectedCover") else saved["selectedCover"] = name
         for (fileName in listOfNotNull(previous, pending).distinct()) {
             if (fileName != name && linkCoverFiles.values.none { it.name == fileName }) {
                 viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { discardCover(fileName) }
@@ -845,14 +804,12 @@ internal class RegistrationViewModel @Inject constructor(
     private fun failMetadata(
         requestId: Long,
         message: String,
-        resolvedShortLinkPlatforms: Map<String, Platform> = _state.value.resolvedShortLinkPlatforms,
     ) {
         if (isCurrentMetadataRequest(requestId)) {
             val itemId = (_state.value.metadata as RegistrationMetadataState.Loading).itemId
             val failed = reduceRegistration(_state.value, RegistrationAction.MetadataFailed(requestId, message))
-            if (publishState(failed.copy(resolvedShortLinkPlatforms = resolvedShortLinkPlatforms, workInfoLoading = true))) {
-                findWorkInfo(itemId)
-            }
+            publishState(failed.copy(workInfoLoading = true))
+            findWorkInfo(itemId)
         }
     }
 
@@ -865,14 +822,11 @@ internal class RegistrationViewModel @Inject constructor(
 
     private fun finishRegistration(): Job {
         _closing.value = true
-        saved[CLOSING_COVER_FILES] = ArrayList(temporaryCoverNames)
-        saved.remove<ArrayList<String>>("registrationDraft")
         cancelMetadata()
         coverRequest++
         return viewModelScope.launch {
             clearCover()
             currentCoroutineContext().ensureActive()
-            saved[CLOSING_COVER_FILES] = ArrayList(temporaryCoverNames)
             _closed.value = true
         }
     }
@@ -891,16 +845,8 @@ internal class RegistrationViewModel @Inject constructor(
         linkCoverFiles.clear()
         coverFileName.value = null
         _coverPreview.value = RegistrationCoverPreview.None
-        saved.remove<String>("selectedCover")
-        saved.remove<String>(PENDING_WORK_COVER)
+        pendingWorkCover = null
         return temporaryCoverNames.toList()
-    }
-
-    private fun trackTemporaryCover(name: String) {
-        if (temporaryCoverNames.add(name) && saved.contains(CLOSING_COVER_FILES)) {
-            // An import or download can return a file after cancellation has started.
-            saved[CLOSING_COVER_FILES] = ArrayList(temporaryCoverNames)
-        }
     }
 
     private suspend fun discardCover(fileName: String?) {
@@ -921,7 +867,6 @@ internal class RegistrationViewModel @Inject constructor(
         _coverLoading.value = false
         cancelMetadata()
         _state.value = _state.value.resetDraft()
-        saved.remove<ArrayList<String>>("registrationDraft")
         coverImport?.cancel()
         val names = clearCoverFiles()
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { for (name in names) discardCover(name) }

@@ -44,10 +44,23 @@ class SharedBookIntentTest {
         val raw = "공유한 제목\nhttps://example.org/books/a?from=share"
         launchShare(raw).use { scenario ->
             compose.onNodeWithTag("link-1").performScrollTo().assertTextContains(raw)
-            compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement("직접 고친 제목")
+            val title = compose.onNodeWithTag("registrationTitle")
+            title.performScrollTo().performTextReplacement("직접 고친 제목")
+            title.performTextReplacement("")
+            compose.onNodeWithTag("addPlatform").performClick()
+            val secondLink = compose.onNodeWithTag("link-3")
+            val extraUrl = "https://example.org/books/b"
+            secondLink.performScrollTo().performTextReplacement(extraUrl)
+            compose.onNodeWithTag("addRange-3").performScrollTo().performClick()
+            val end = compose.onNodeWithTag("range-end-5")
+            end.performScrollTo().performTextReplacement("10")
+
             scenario.recreate()
-            compose.onNodeWithTag("registrationTitle").performScrollTo().assertTextContains("직접 고친 제목")
+
+            compose.onNodeWithText("제목을 입력해 주세요.").performScrollTo().assertIsDisplayed()
             compose.onNodeWithTag("link-1").performScrollTo().assertTextContains(raw)
+            secondLink.performScrollTo().assertTextContains(extraUrl)
+            end.performScrollTo().assertTextContains("10")
             compose.onNodeWithTag("cancelSharedDraft").performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("tab-LIBRARY").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("tab-LIBRARY").assertIsDisplayed()

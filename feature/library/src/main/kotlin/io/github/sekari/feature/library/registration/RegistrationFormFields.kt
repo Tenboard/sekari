@@ -28,7 +28,7 @@ internal class RegistrationFormFields(
         value: String,
     ): TextFieldState =
         key(id) {
-            // The ViewModel already saves the size-limited draft. Only the selection needs a UI saver.
+            // The ViewModel retains the text across configuration changes. Save only the selection here.
             val editor = rememberSaveable(
                 saver = Saver(
                     save = { field -> intArrayOf(field.selection.start, field.selection.end) },

@@ -27,7 +27,6 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -44,6 +43,7 @@ import io.github.sekari.data.model.NewWorkItem
 import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.ValueSource
+import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.InMemoryLibrary
 import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.data.repository.WorkMetadataRepository
@@ -199,14 +199,14 @@ class RegistrationWorkInfoUiTest {
                 val original = requireNotNull(storage.savedFileFor(cover))
                 val bytes = original.readBytes()
                 library.repository.saveNewWork(NewWorkRequest(title, "COMIC", "만화 작가", coverFileName = cover))
-                val draft = RegistrationUiState(
-                    title = "수동 제목",
-                    kind = RegistrationKind.COMIC,
-                    items = listOf(
-                        RegistrationItem(1, Platform.NAVER_SERIES, url, RegistrationUnit.EPISODE, listOf(RegistrationRange(2, "4", "6"))),
-                    ),
-                )
-                val session = show(library.repository, draft = draft)
+                val session = show(library.repository) {
+                    onAction(RegistrationAction.TitleChanged("수동 제목"))
+                    onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
+                    onAction(RegistrationAction.LinkChanged(1, url))
+                    onAction(RegistrationAction.UnitChanged(1, RegistrationUnit.EPISODE))
+                    onAction(RegistrationAction.RangeStartChanged(1, 2, "4"))
+                    onAction(RegistrationAction.RangeEndChanged(1, 2, "6"))
+                }
                 fetch()
                 awaitAction(session)
                 compose.waitUntil(timeoutMillis = timeout) { session.model.coverFile.value != null }
@@ -338,19 +338,20 @@ class RegistrationWorkInfoUiTest {
                     .single()
                 assertEquals("$title\n$shortUrl", link.rawInput)
                 assertEquals(ValueSource.SHARED_TEXT.name, link.urlSource)
+                assertEquals(ValueSource.HTML.name, link.platformSource)
                 assertFalse(temporary.exists())
             }
         }
 
     @Test
-    fun aMissingWorkCoverOnRestoreCanBeSavedWithTheDefaultCover() =
-        verifyUnreadableRestoredCover { file ->
+    fun aMissingWorkCoverCanBeSavedWithTheDefaultCover() =
+        verifyUnreadableWorkCover { file ->
             assertTrue(file.delete())
         }
 
     @Test
-    fun aDamagedWorkCoverOnRestoreCanBeSavedWithTheDefaultCover() =
-        verifyUnreadableRestoredCover { file ->
+    fun aDamagedWorkCoverCanBeSavedWithTheDefaultCover() =
+        verifyUnreadableWorkCover { file ->
             file.writeText("손상된 이미지")
         }
 
@@ -497,7 +498,7 @@ class RegistrationWorkInfoUiTest {
             InMemoryLibrary(instrumentation.targetContext).use { library ->
                 library.repository.saveNewWork(NewWorkRequest(title, "COMIC", "저장 작가"))
                 val session =
-                    show(library.repository, draft = RegistrationUiState(items = listOf(RegistrationItem(1, Platform.NAVER_SERIES, url))))
+                    show(library.repository) { onAction(RegistrationAction.LinkChanged(1, url)) }
                 compose.runOnIdle {
                     session.model.viewModelScope.launch {
                         session.snackbar.showSnackbar(message = "먼저 표시한 안내", duration = SnackbarDuration.Indefinite)
@@ -554,7 +555,7 @@ class RegistrationWorkInfoUiTest {
             InMemoryLibrary(instrumentation.targetContext).use { library ->
                 library.repository.saveNewWork(NewWorkRequest(title, "COMIC"))
                 val session =
-                    show(library.repository, draft = RegistrationUiState(items = listOf(RegistrationItem(1, Platform.NAVER_SERIES, url))))
+                    show(library.repository) { onAction(RegistrationAction.LinkChanged(1, url)) }
                 fetch()
                 awaitAction(session)
                 compose.runOnIdle { session.snackbar.currentSnackbarData?.dismiss() }
@@ -634,18 +635,24 @@ class RegistrationWorkInfoUiTest {
         compose.runOnIdle { assertEquals(12L, selected) }
     }
 
-    private fun verifyUnreadableRestoredCover(damage: (File) -> Unit) {
+    private fun verifyUnreadableWorkCover(damage: (File) -> Unit) {
         runBlocking {
             InMemoryLibrary(instrumentation.targetContext).use { library ->
                 val originalName = savedCover()
                 val original = requireNotNull(storage.savedFileFor(originalName))
                 val bytes = original.readBytes()
-                val copyName = requireNotNull(storage.copySavedCover(originalName))
-                val copy = requireNotNull(storage.fileFor(copyName))
-                damage(copy)
-                val draft = RegistrationUiState(title = title, kind = RegistrationKind.COMIC)
-                val saved = SavedStateHandle(mapOf("registrationDraft" to draft.toSavedValues(), "pendingWorkCover" to copyName))
-                val session = show(library.repository, saved = saved)
+                val delegate = TestCoverRepository(storage)
+                lateinit var copy: File
+                val covers = object : CoverRepository by delegate {
+                    override suspend fun copySavedCover(fileName: String): String? {
+                        val name = requireNotNull(delegate.copySavedCover(fileName))
+                        copy = requireNotNull(storage.fileFor(name))
+                        damage(copy)
+                        return name
+                    }
+                }
+                val originalId = library.repository.saveNewWork(NewWorkRequest(title, "COMIC", coverFileName = originalName))
+                val session = show(library.repository, sharedText = url, covers = covers)
 
                 compose.waitUntil(timeoutMillis = timeout) { session.model.coverPreview.value == RegistrationCoverPreview.Failed }
                 compose
@@ -655,11 +662,12 @@ class RegistrationWorkInfoUiTest {
                     .onNodeWithTag("registerBook")
                     .assertIsEnabled()
                     .performClick()
+                compose.onNodeWithTag("saveAsNewWork").performClick()
                 awaitSaved(session)
 
                 val registered = library.repository.works
                     .first()
-                    .single()
+                    .single { it.id != originalId }
                 assertNull(registered.coverFileName)
                 assertArrayEquals(bytes, original.readBytes())
                 assertFalse(copy.exists())
@@ -715,16 +723,15 @@ class RegistrationWorkInfoUiTest {
     private fun show(
         repository: LibraryRepository,
         sharedText: String? = null,
-        draft: RegistrationUiState = RegistrationUiState(),
+        covers: CoverRepository = TestCoverRepository(storage),
         linkAuthor: String? = null,
         finalUrl: String? = null,
-        saved: SavedStateHandle = SavedStateHandle(mapOf("registrationDraft" to draft.toSavedValues())),
+        initialize: RegistrationViewModel.() -> Unit = {},
     ): Session {
         lateinit var created: Session
         instrumentation.runOnMainSync {
             val model = RegistrationViewModel(
-                covers = TestCoverRepository(storage),
-                saved = saved,
+                covers = covers,
                 lookupMetadata = LookupRegistrationMetadataUseCase(
                     WorkMetadataRepository { input ->
                         created.lookups++
@@ -742,7 +749,7 @@ class RegistrationWorkInfoUiTest {
                     },
                 ),
                 library = repository,
-            )
+            ).apply(initialize)
             created = Session(model)
             store.put("registration", model)
         }

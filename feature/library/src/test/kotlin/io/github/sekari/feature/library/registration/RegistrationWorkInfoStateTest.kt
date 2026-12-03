@@ -47,9 +47,6 @@ class RegistrationWorkInfoStateTest {
         assertEquals(RegistrationKind.LIGHT_NOVEL, restored.kind)
         assertEquals(selected, reduceRegistration(selected, RegistrationAction.UseLinkInfo(oldSource)))
         assertEquals(selected.items, restored.items)
-        val snapshot = requireNotNull(registrationStateFromSavedValues(selected.toSavedValues()))
-        assertEquals(RegistrationKind.LIGHT_NOVEL, snapshot.kind)
-        assertNull(snapshot.workInfoOverride)
     }
 
     @Test
@@ -148,36 +145,6 @@ class RegistrationWorkInfoStateTest {
         assertEquals(Platform.NAVER_SERIES, corrected.workInfoOverride?.platform)
         assertEquals(RegistrationKind.UNKNOWN, restored.kind)
         assertEquals(Platform.NAVER_SERIES, restored.items.single().platform)
-    }
-
-    @Test
-    fun draftRestoreKeepsTheOriginalKindWithoutRestoringMetadataOrMessages() {
-        val applied = reduceRegistration(linkedState(), RegistrationAction.ApplyWorkInfo(1, url, work))
-        val values = applied.toSavedValues()
-        val restored = requireNotNull(registrationStateFromSavedValues(values))
-
-        assertEquals(applied.workInfoOverride, restored.workInfoOverride)
-        assertEquals(applied.title, restored.title)
-        assertEquals(applied.author, restored.author)
-        assertEquals(applied.kind, restored.kind)
-        assertNull(restored.items.first().metadataResult)
-        assertEquals(RegistrationMetadataState.NotRequested, restored.metadata)
-        val fromShare = reduceRegistration(restored, RegistrationAction.UseLinkInfo(requireNotNull(restored.workInfoOverride)))
-        assertEquals("공유 제목", fromShare.title)
-        assertEquals("", fromShare.author)
-        assertEquals(RegistrationKind.UNKNOWN, fromShare.kind)
-    }
-
-    @Test
-    fun candidateLookupDoesNotResumeOrKeepTheFormLockedAfterRestoration() {
-        val loading = linkedState().copy(workInfoLoading = true)
-        assertTrue(loading.inputLocked)
-        val restored = requireNotNull(registrationStateFromSavedValues(loading.toSavedValues()))
-        assertFalse(restored.workInfoLoading)
-        assertFalse(restored.inputLocked)
-        assertEquals(RegistrationMetadataState.Cancelled, restored.metadata)
-        assertEquals(loading.title, restored.title)
-        assertEquals(loading.items.map { it.copy(metadataResult = null) }, restored.items)
     }
 
     @Test

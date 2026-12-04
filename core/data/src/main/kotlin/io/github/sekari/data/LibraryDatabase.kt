@@ -179,6 +179,30 @@ interface LibraryDao {
     @Query("SELECT EXISTS(SELECT 1 FROM works WHERE coverFileName = :fileName)")
     suspend fun isCoverInUse(fileName: String): Boolean
 
+    @Query("SELECT DISTINCT coverFileName FROM works WHERE id IN (:ids) AND coverFileName IS NOT NULL")
+    suspend fun coverNamesForWorks(ids: List<Long>): List<String>
+
+    @Query(
+        """
+        DELETE FROM holding_ranges WHERE platformLinkId IN (
+            SELECT l.id FROM platform_links l JOIN editions e ON e.id = l.editionId WHERE e.workId IN (:ids)
+        )
+        """,
+    )
+    suspend fun deleteRangesForWorks(ids: List<Long>)
+
+    @Query("DELETE FROM platform_links WHERE editionId IN (SELECT id FROM editions WHERE workId IN (:ids))")
+    suspend fun deleteLinksForWorks(ids: List<Long>)
+
+    @Query("DELETE FROM editions WHERE workId IN (:ids)")
+    suspend fun deleteEditionsForWorks(ids: List<Long>)
+
+    @Query("DELETE FROM work_merge_commits WHERE keptWorkId IN (:ids)")
+    suspend fun deleteMergeCommitsForWorks(ids: List<Long>)
+
+    @Query("DELETE FROM works WHERE id IN (:ids)")
+    suspend fun deleteWorks(ids: List<Long>): Int
+
     @Transaction
     @Query("SELECT * FROM works WHERE id = :workId")
     fun observeWorkDetail(workId: Long): Flow<WorkDetailRecord?>

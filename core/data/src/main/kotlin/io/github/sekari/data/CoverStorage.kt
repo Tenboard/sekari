@@ -22,8 +22,10 @@ import java.io.IOException
 import java.io.InputStream
 import java.util.UUID
 import javax.inject.Inject
+import javax.inject.Singleton
 import kotlin.math.roundToInt
 
+@Singleton
 class CoverStorage @Inject constructor(
     @ApplicationContext context: Context,
 ) {
@@ -31,6 +33,19 @@ class CoverStorage @Inject constructor(
     private val directory = registrationCoverDirectory(context.cacheDir)
     private val cacheDirectory = context.cacheDir
     private val savedDirectory = File(context.filesDir, "covers")
+    private var startupCoverNames: List<String>? = null
+
+    // Capture once, before this process creates its first saved file, even if the writer runs first.
+    @Synchronized
+    private fun snapshotSavedCoverNames(): List<String> {
+        startupCoverNames?.let { return it }
+        val files = savedDirectory.listFiles { file -> isValidFileName(file.name) && file.isFile }
+        if (files == null && savedDirectory.exists()) Log.w("CoverStorage", "저장된 표지 목록을 읽지 못했습니다.")
+        return files.orEmpty().map { it.name }.also { startupCoverNames = it }
+    }
+
+    @Synchronized
+    internal fun takeStartupCoverNames(): List<String> = snapshotSavedCoverNames().also { startupCoverNames = emptyList() }
 
     internal suspend fun deleteStaleTemporaryCovers() =
         withContext(Dispatchers.IO) {
@@ -142,6 +157,7 @@ class CoverStorage @Inject constructor(
                 require(isValidFileName(preview.name) && source == File(directory.canonicalFile, preview.name) && source.isFile) {
                     "선택한 표지 파일을 찾을 수 없습니다."
                 }
+                snapshotSavedCoverNames()
                 check(savedDirectory.mkdirs() || savedDirectory.isDirectory) { "표지 저장 공간을 만들 수 없습니다." }
                 val target = File(savedDirectory, "${UUID.randomUUID()}.${source.extension}")
                 check(target.createNewFile()) { "새 표지 파일을 만들 수 없습니다." }

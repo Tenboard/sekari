@@ -31,6 +31,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
@@ -137,6 +138,7 @@ internal fun DetailScreen(
     hasIncomingShare: Boolean = false,
     onKeepCurrentDraft: () -> Unit = {},
     onMerge: (() -> Unit)? = null,
+    onRequestDelete: (LibraryCardSummary) -> Unit = {},
 ) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -211,6 +213,7 @@ internal fun DetailScreen(
                     hasWork = detail != null,
                     onChooseGrouping = { choosingGrouping = true },
                     onMerge = onMerge,
+                    onDelete = { detail?.summary?.let(onRequestDelete) },
                     onEdit = { edit ->
                         editingWorkId = workId
                         if (edit != DetailEdit.WORK_INFO) {
@@ -732,6 +735,7 @@ private fun DetailTopBar(
     onChooseGrouping: () -> Unit,
     onEdit: (DetailEdit) -> Unit,
     onMerge: (() -> Unit)?,
+    onDelete: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     TopAppBar(
@@ -815,6 +819,19 @@ private fun DetailTopBar(
                             },
                         )
                     }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "작품 삭제",
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onDelete()
+                        },
+                    )
                 }
             }
         },

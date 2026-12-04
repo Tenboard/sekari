@@ -1,6 +1,5 @@
 package io.github.sekari.data.repository
 
-import android.util.Log
 import androidx.room.withTransaction
 import io.github.sekari.data.CoverStorage
 import io.github.sekari.data.Edition
@@ -9,7 +8,6 @@ import io.github.sekari.data.PlatformLink
 import io.github.sekari.data.Work
 import io.github.sekari.data.WorkMergeCommit
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
@@ -67,20 +65,7 @@ internal class WorkMergeRepositoryImpl @Inject constructor(
                 .distinct()
                 .filter { it != kept.coverFileName }
         }
-        // File deletion cannot be rolled back. Only collect files after the work changes have committed.
-        if (discardedCovers.isNotEmpty()) {
-            withContext(NonCancellable + Dispatchers.IO) {
-                for (name in discardedCovers) {
-                    try {
-                        database.withTransaction {
-                            if (CoverStorage.isValidFileName(name) && !library.isCoverInUse(name)) covers.deleteSavedCover(name)
-                        }
-                    } catch (failure: Exception) {
-                        Log.w("WorkMerge", "사용하지 않는 표지를 정리하지 못했습니다.", failure)
-                    }
-                }
-            }
-        }
+        database.deleteUnreferencedCovers(covers, discardedCovers)
         return choice.keptWorkId
     }
 

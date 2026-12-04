@@ -92,7 +92,12 @@ internal fun SekariNavHost(
         }
     }
 
-    val shell: @Composable (NavKey, @Composable (PaddingValues) -> Unit) -> Unit = { destination, content ->
+    @Composable
+    fun Shell(
+        destination: NavKey,
+        showHomeNavigation: Boolean = true,
+        content: @Composable (PaddingValues) -> Unit,
+    ) {
         // Switch the title, navigation bar, and body as one entry.
         LibraryShell(
             destination = destination,
@@ -104,6 +109,7 @@ internal fun SekariNavHost(
             },
             onBack = { closeDestination(destination) },
             snackbar = snackbar,
+            showHomeNavigation = showHomeNavigation,
             content = content,
         )
     }
@@ -132,23 +138,30 @@ internal fun SekariNavHost(
                         ?.destination
                         ?.takeIf { it != destination && backStack.lastOrNull() == destination }
                     val closeEntry: () -> Unit = { closeDestination(destination) }
-                    shell(destination) { padding ->
-                        when (destination) {
-                            SekariDestination.Library -> {
-                                LibraryRoute(
-                                    padding = padding,
-                                    onAdd = onAdd,
-                                    onOpenWork = { workId ->
-                                        backStack.openWork(workId)
-                                        snackbar.currentSnackbarData?.dismiss()
-                                    },
+                    when (destination) {
+                        SekariDestination.Library -> {
+                            LibraryRoute(
+                                onAdd = onAdd,
+                                onMessage = onMessage,
+                                onOpenWork = { workId ->
+                                    backStack.openWork(workId)
+                                    snackbar.currentSnackbarData?.dismiss()
+                                },
+                            ) { selecting, content ->
+                                Shell(
+                                    destination = destination,
+                                    showHomeNavigation = !selecting,
+                                    content = content,
                                 )
                             }
+                        }
 
-                            is SekariDestination.Detail -> {
+                        is SekariDestination.Detail -> {
+                            Shell(destination = destination) {
                                 DetailRoute(
                                     workId = destination.workId,
                                     onClose = closeEntry,
+                                    onMessage = onMessage,
                                     hasIncomingShare = replacement != null,
                                     onKeepCurrentDraft = { replacement?.let(onShareHandled) },
                                     onMerge = {
@@ -158,8 +171,10 @@ internal fun SekariNavHost(
                                     },
                                 )
                             }
+                        }
 
-                            is SekariDestination.WorkMerge -> {
+                        is SekariDestination.WorkMerge -> {
+                            Shell(destination = destination) {
                                 WorkMergeRoute(
                                     workId = destination.workId,
                                     operationId = destination.operationId,
@@ -182,8 +197,10 @@ internal fun SekariNavHost(
                                     },
                                 )
                             }
+                        }
 
-                            SekariDestination.History -> {
+                        SekariDestination.History -> {
+                            Shell(destination = destination) { padding ->
                                 HistoryScreen(
                                     history = emptyList(),
                                     loading = false,
@@ -191,12 +208,16 @@ internal fun SekariNavHost(
                                     padding = padding,
                                 ) {}
                             }
+                        }
 
-                            SekariDestination.More -> {
+                        SekariDestination.More -> {
+                            Shell(destination = destination) { padding ->
                                 MoreScreen(padding = padding) { backStack.openSettings() }
                             }
+                        }
 
-                            is SekariDestination.Registration -> {
+                        is SekariDestination.Registration -> {
+                            Shell(destination = destination) {
                                 RegistrationRoute(
                                     snackbar = snackbar,
                                     onMessage = onMessage,
@@ -215,7 +236,12 @@ internal fun SekariNavHost(
                 activityOwner = activityOwner,
                 onMessage = onMessage,
                 onNavigate = { from, to -> backStack.navigateSettings(from, to) },
-                contentWrapper = { destination, content -> shell(destination, content) },
+                contentWrapper = { destination, content ->
+                    Shell(
+                        destination = destination,
+                        content = content,
+                    )
+                },
             )
         },
     )

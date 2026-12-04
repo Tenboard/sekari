@@ -42,6 +42,23 @@ internal class LibraryViewModel @Inject constructor(
     private val _search = MutableStateFlow("")
     val search: StateFlow<String> = _search.asStateFlow()
 
+    // null means browsing. An empty set is selection mode entered from the overflow menu.
+    private val _selected = MutableStateFlow<Set<Long>?>(null)
+    val selected: StateFlow<Set<Long>?> = _selected.asStateFlow()
+
+    fun startSelection() {
+        _selected.value = emptySet()
+    }
+
+    fun toggleSelection(workId: Long) {
+        val ids = _selected.value.orEmpty()
+        _selected.value = if (workId in ids) (ids - workId).ifEmpty { null } else ids + workId
+    }
+
+    fun endSelection() {
+        _selected.value = null
+    }
+
     private var observation = observeShelf()
 
     fun refresh() {
@@ -57,6 +74,9 @@ internal class LibraryViewModel @Inject constructor(
             try {
                 observeLibraryCards().collect { items ->
                     ensureActive()
+                    _selected.value?.takeIf { it.isNotEmpty() }?.let { ids ->
+                        _selected.value = items.mapNotNullTo(mutableSetOf()) { it.workId.takeIf(ids::contains) }.ifEmpty { null }
+                    }
                     _shelf.value = LibraryShelfState.Ready(items)
                 }
             } catch (cancelled: CancellationException) {

@@ -1,7 +1,9 @@
 package io.github.sekari.feature.library
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,15 +18,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.progressSemantics
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -66,6 +75,11 @@ internal fun LibraryScreen(
     onRefresh: () -> Unit,
     onAdd: () -> Unit,
     onOpenWork: (Long) -> Unit,
+    selected: Set<Long>? = null,
+    onStartSelection: () -> Unit = {},
+    onToggleSelection: (Long) -> Unit = {},
+    onEndSelection: () -> Unit = {},
+    onRequestDelete: (List<LibraryCardSummary>) -> Unit = {},
 ) {
     var searching by rememberSaveable { mutableStateOf(search.isNotEmpty()) }
     var menuExpanded by remember { mutableStateOf(false) }
@@ -74,8 +88,12 @@ internal fun LibraryScreen(
         searching = false
     }
     BackHandler(
-        enabled = searching,
+        enabled = searching && selected == null,
         onBack = closeSearch,
+    )
+    BackHandler(
+        enabled = selected != null,
+        onBack = onEndSelection,
     )
     Scaffold(
         modifier = Modifier
@@ -84,40 +102,56 @@ internal fun LibraryScreen(
             .consumeWindowInsets(padding),
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            SearchableTopAppBar(
-                title = "서재",
-                query = search,
-                searching = searching,
-                onQueryChange = onSearch,
-                onStartSearch = { searching = true },
-                onCloseSearch = closeSearch,
-            ) {
-                IconButton(
-                    onClick = onAdd,
-                    modifier = Modifier.testTag("addBook"),
+            if (selected != null) {
+                SelectionTopBar(
+                    count = selected.size,
+                    onClose = onEndSelection,
+                    onDelete = { onRequestDelete(shelf.items.orEmpty().filter { it.workId in selected }) },
+                )
+            } else {
+                SearchableTopAppBar(
+                    title = "서재",
+                    query = search,
+                    searching = searching,
+                    onQueryChange = onSearch,
+                    onStartSearch = { searching = true },
+                    onCloseSearch = closeSearch,
                 ) {
-                    AppIcon(
-                        symbol = AppSymbol.ADD,
-                        description = "작품 추가",
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                Box {
-                    IconButton(onClick = { menuExpanded = true }) {
+                    IconButton(
+                        onClick = onAdd,
+                        modifier = Modifier.testTag("addBook"),
+                    ) {
                         AppIcon(
-                            symbol = AppSymbol.MORE_VERTICAL,
-                            description = "서재 더보기",
+                            symbol = AppSymbol.ADD,
+                            description = "작품 추가",
+                            tint = MaterialTheme.colorScheme.primary,
                         )
                     }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(text = "정렬 (준비 중)") },
-                            onClick = {},
-                            enabled = false,
-                        )
+                    Box {
+                        IconButton(onClick = { menuExpanded = true }) {
+                            AppIcon(
+                                symbol = AppSymbol.MORE_VERTICAL,
+                                description = "서재 더보기",
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(text = "작품 선택") },
+                                enabled = shelf.items.orEmpty().any { it.title.contains(search, ignoreCase = true) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onStartSelection()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(text = "정렬 (준비 중)") },
+                                onClick = {},
+                                enabled = false,
+                            )
+                        }
                     }
                 }
             }
@@ -140,9 +174,41 @@ internal fun LibraryScreen(
                 onRefresh = onRefresh,
                 onAdd = onAdd,
                 onOpenWork = onOpenWork,
+                selected = selected,
+                onToggleSelection = onToggleSelection,
             )
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SelectionTopBar(
+    count: Int,
+    onClose: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    TopAppBar(
+        title = { Text(text = "${count}개 선택") },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        navigationIcon = {
+            IconButton(onClick = onClose) {
+                AppIcon(
+                    symbol = AppSymbol.CLOSE,
+                    description = "선택 종료",
+                )
+            }
+        },
+        actions = {
+            TextButton(
+                onClick = onDelete,
+                enabled = count > 0,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) {
+                Text(text = "삭제")
+            }
+        },
+    )
 }
 
 @Composable
@@ -154,6 +220,8 @@ private fun LibraryGrid(
     onRefresh: () -> Unit,
     onAdd: () -> Unit,
     onOpenWork: (Long) -> Unit,
+    selected: Set<Long>?,
+    onToggleSelection: (Long) -> Unit,
 ) {
     val items = shelf.items
     val visible = remember(
@@ -194,6 +262,8 @@ private fun LibraryGrid(
             card = card,
             coverFile = card.coverFileName?.let(savedCoverFile),
             onOpenWork = onOpenWork,
+            checked = selected?.contains(card.workId),
+            onToggleSelection = onToggleSelection,
         )
     }
 }
@@ -286,22 +356,52 @@ private fun ShelfBook(
     card: LibraryCardSummary,
     coverFile: File?,
     onOpenWork: (Long) -> Unit,
+    checked: Boolean?,
+    onToggleSelection: (Long) -> Unit,
 ) {
+    val action = if (checked == null) {
+        Modifier.combinedClickable(
+            role = Role.Button,
+            onClickLabel = "작품 정보 열기",
+            onClick = { onOpenWork(card.workId) },
+            onLongClickLabel = "작품 선택",
+            onLongClick = { onToggleSelection(card.workId) },
+        )
+    } else {
+        Modifier.toggleable(value = checked, role = Role.Checkbox) { onToggleSelection(card.workId) }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClickLabel = "작품 정보 열기") { onOpenWork(card.workId) }
+            .then(action)
             .semantics { contentDescription = "${card.title}, ${kindLabel(card.kind)}" }
             .testTag("book-${card.workId}"),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        BookCover(
-            file = coverFile,
-            title = card.title,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 4.dp),
-        )
+        Box(modifier = Modifier.padding(bottom = 4.dp)) {
+            val outline = if (checked == true) {
+                Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp))
+            } else {
+                Modifier
+            }
+            BookCover(
+                file = coverFile,
+                title = card.title,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(outline),
+            )
+            if (checked != null) {
+                Checkbox(
+                    checked = checked,
+                    onCheckedChange = null,
+                    modifier = Modifier
+                        .padding(6.dp)
+                        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(4.dp))
+                        .clearAndSetSemantics {},
+                )
+            }
+        }
         Text(
             text = card.title,
             style = MaterialTheme.typography.titleSmall,

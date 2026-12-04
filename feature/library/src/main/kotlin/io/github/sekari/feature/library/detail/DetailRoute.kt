@@ -14,6 +14,9 @@ import io.github.sekari.data.metadata.kakaoPageAppUrl
 import io.github.sekari.data.metadata.ridiAppUrl
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.validation.WebUrl
+import io.github.sekari.feature.library.WorkDeletionDialog
+import io.github.sekari.feature.library.WorkDeletionState
+import io.github.sekari.feature.library.WorkDeletionViewModel
 
 private const val RIDI_APP_PACKAGE = "com.initialcoms.ridi"
 private const val KAKAO_PAGE_APP_PACKAGE = "com.kakao.page"
@@ -26,9 +29,12 @@ fun DetailRoute(
     hasIncomingShare: Boolean = false,
     onKeepCurrentDraft: () -> Unit = {},
     onMerge: (() -> Unit)? = null,
+    onMessage: (String) -> Unit = {},
     onClose: () -> Unit,
 ) {
     val model = hiltViewModel<DetailViewModel, DetailViewModel.Factory>(creationCallback = { it.create(workId) })
+    val deletion: WorkDeletionViewModel = hiltViewModel()
+    val deletionState by deletion.state.collectAsStateWithLifecycle()
     val state by model.uiState.collectAsStateWithLifecycle()
     val grouping by model.grouping.collectAsStateWithLifecycle()
     val saveState by model.saveState.collectAsStateWithLifecycle()
@@ -40,7 +46,8 @@ fun DetailRoute(
         savedCoverFile = model::savedCoverFile,
         onClose = onClose,
         onMerge = onMerge,
-        hasIncomingShare = hasIncomingShare,
+        onRequestDelete = { deletion.request(listOf(it)) },
+        hasIncomingShare = hasIncomingShare && deletionState == WorkDeletionState.Idle,
         onKeepCurrentDraft = onKeepCurrentDraft,
         onAddRange = model::addHoldingRange,
         onAddFirstRange = model::addFirstHoldingRange,
@@ -62,6 +69,15 @@ fun DetailRoute(
                 url = url,
                 resolveSeriesContentId = model::naverSeriesContentId,
             )
+        },
+    )
+    WorkDeletionDialog(
+        state = deletionState,
+        model = deletion,
+        savedCoverFile = model::savedCoverFile,
+        onDeleted = { message ->
+            onMessage(message)
+            onClose()
         },
     )
 }

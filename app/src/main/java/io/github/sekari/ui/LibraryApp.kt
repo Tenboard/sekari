@@ -99,12 +99,13 @@ internal fun LibraryShell(
     onSelectTab: (SekariDestination) -> Unit,
     onBack: () -> Unit,
     snackbar: SnackbarHostState,
+    showHomeNavigation: Boolean = true,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val tab = HomeTab.entries.firstOrNull { it.destination == destination }
     val settings = destination as? SettingsDestination
     val topBarTitle = settings?.title ?: tab?.takeUnless { it == HomeTab.LIBRARY }?.label
-    val useRail = tab != null && LocalWindowInfo.current.containerDpSize.width >= 600.dp
+    val useRail = showHomeNavigation && tab != null && LocalWindowInfo.current.containerDpSize.width >= 600.dp
     val shellInsets = when {
         topBarTitle != null -> WindowInsets.safeDrawing
         useRail -> WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
@@ -144,7 +145,7 @@ internal fun LibraryShell(
                 }
             },
             bottomBar = {
-                if (!useRail && tab != null) {
+                if (showHomeNavigation && !useRail && tab != null) {
                     NavigationBar {
                         HomeTab.entries.forEach { target ->
                             val selected = tab == target

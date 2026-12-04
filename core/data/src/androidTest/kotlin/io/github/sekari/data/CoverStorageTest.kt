@@ -15,9 +15,13 @@ import androidx.exifinterface.media.ExifInterface
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
+import io.github.sekari.data.metadata.LocalMetadataServer
+import io.github.sekari.data.repository.CoverRepositoryImpl
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -108,6 +112,48 @@ class CoverStorageTest {
     fun tearDown() {
         root.deleteRecursively()
     }
+
+    @Test
+    fun firstTemporaryCoverWriteRemovesPreviousProcessFilesAndKeepsCurrentCopies() =
+        runBlocking {
+            val abandoned = requireNotNull(storage.fileFor("${UUID.randomUUID()}.jpg"))
+            requireNotNull(abandoned.parentFile).mkdirs()
+            abandoned.writeText("previous draft")
+            val unmanaged = File(abandoned.parentFile, "unmanaged.png").apply { writeText("keep") }
+            val bitmap = Bitmap.createBitmap(8, 6, Bitmap.Config.ARGB_8888)
+            source.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+            bitmap.recycle()
+
+            LocalMetadataServer().use { server ->
+                fun newProcessRepository() = CoverRepositoryImpl(CoverStorage(context), server.coverLoader(context.cacheDir))
+
+                val importing = newProcessRepository()
+                val imported = requireNotNull(importing.fileFor(importing.importCover(uri)))
+                assertFalse(abandoned.exists())
+                val savedName = importing.persistCover(imported)
+                val expected = imported.readBytes()
+
+                val downloading = newProcessRepository()
+                val saved = requireNotNull(downloading.savedFileFor(savedName))
+                assertArrayEquals(expected, saved.readBytes())
+                assertTrue(imported.isFile)
+                server.image(byteArrayOf(1, 2, 3))
+                val preview = requireNotNull(downloading.loadPreview("https://img.ridicdn.net/cover/test"))
+                assertFalse(imported.exists())
+
+                val copying = newProcessRepository()
+                val copies = List(4) {
+                    async(Dispatchers.Default) { requireNotNull(copying.copySavedCover(savedName)) }
+                }.awaitAll()
+                assertFalse(preview.exists())
+                assertEquals(copies.size, copies.distinct().size)
+                val nextImport = copying.importCover(uri)
+                assertTrue(requireNotNull(copying.fileFor(nextImport)).isFile)
+                for (copy in copies) assertArrayEquals(expected, requireNotNull(copying.fileFor(copy)).readBytes())
+                assertArrayEquals(expected, saved.readBytes())
+                assertEquals("keep", unmanaged.readText())
+            }
+        }
 
     @Test
     fun importedCoverSurvivesSourceDeletionAndNormalizesOrientationAndMetadata() =

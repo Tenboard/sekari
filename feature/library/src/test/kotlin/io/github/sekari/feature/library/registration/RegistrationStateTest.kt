@@ -20,6 +20,24 @@ class RegistrationStateTest {
     private val kakaoUrl = "https://link-page.kakao.com/open/content?utm_source=sh_more&series_id=52742170"
 
     @Test
+    fun pendingInputPreservesAnUpdatedTitleAndIgnoresRemovedPlatformFields() {
+        val displayed = linkedState()
+        val draft = displayed.textValues()
+        val input = RegistrationFormInput(
+            draft = draft,
+            values = draft + mapOf(
+                RegistrationTextKey.Title to "이전 화면의 제목",
+                RegistrationTextKey.Author to "방금 입력한 작가",
+                RegistrationTextKey.Link(displayed.items.single().id) to naverUrl,
+            ),
+        )
+        val current = displayed.copy(title = "조회한 제목", titleEdited = false, items = emptyList())
+        val edited = input.editsFor(current).fold(current, ::reduceRegistration)
+        assertEquals(current.copy(author = "방금 입력한 작가"), edited)
+        assertTrue(input.editsFor(edited).isEmpty())
+    }
+
+    @Test
     fun shareInputsKeepExactUrlsWithoutGuessingShortLinkPlatformsOrTitles() {
         assertEquals(RegistrationLinkInfo(), parseRegistrationLink(" \n "))
         assertNotNull(parseRegistrationLink(" ".repeat(MAX_SHARE_LENGTH + 1)).error)
@@ -273,7 +291,7 @@ class RegistrationStateTest {
                 volumes.copy(id = 6, ranges = listOf(RegistrationRange(7, " 1 ", "3"), RegistrationRange(8, "7", "7"))),
             )
 
-        assertEquals("네이버 시리즈 · 리디 6권, 2화", registrationPlatformSummary(items))
+        assertEquals(listOf("네이버 시리즈", "리디 6권, 2화"), registrationPlatformSummaries(items))
     }
 
     @Test
@@ -288,8 +306,8 @@ class RegistrationStateTest {
             )
         val incomplete = listOf(RegistrationItem(7), unknown)
 
-        assertEquals("", registrationPlatformSummary(incomplete))
-        assertEquals("리디", registrationPlatformSummary(incomplete + ridi))
+        assertEquals(emptyList<String>(), registrationPlatformSummaries(incomplete))
+        assertEquals(listOf("리디"), registrationPlatformSummaries(incomplete + ridi))
     }
 
     @Test
@@ -298,7 +316,7 @@ class RegistrationStateTest {
         val volumes = rangeState("1", last).items.single()
         val duplicate = volumes.copy(id = 3, ranges = listOf(RegistrationRange(4, last, last)))
 
-        assertEquals("리디 ${Long.MAX_VALUE}권", registrationPlatformSummary(listOf(volumes, duplicate)))
+        assertEquals(listOf("리디 ${Long.MAX_VALUE}권"), registrationPlatformSummaries(listOf(volumes, duplicate)))
     }
 
     @Test
@@ -451,9 +469,8 @@ class RegistrationStateTest {
                     assertEquals(RegistrationMetadataState.Succeeded(1), succeeded.metadata)
                     assertEquals("마남 이치", succeeded.title)
                     assertEquals(item.copy(platform = resolvedPlatform, metadataResult = result), succeeded.items.single())
-                    val restored = requireNotNull(registrationStateFromSavedValues(succeeded.toSavedValues()))
                     val expected = if (originalUrl == naverUrl) mapOf(naverUrl to resolvedPlatform) else emptyMap()
-                    assertEquals(expected, restored.resolvedShortLinkPlatforms)
+                    assertEquals(expected, succeeded.resolvedShortLinkPlatforms)
                 }
             }
         }
@@ -486,45 +503,11 @@ class RegistrationStateTest {
         assertEquals(item.copy(platform = Platform.NAVER_SERIES, metadataResult = seriesResult), succeeded.items.single())
         assertEquals(state.title, succeeded.title)
         assertEquals("HTML 작가", succeeded.author)
-        val restored = requireNotNull(registrationStateFromSavedValues(succeeded.toSavedValues()))
-        assertEquals(mapOf(naverUrl to Platform.NAVER_SERIES), restored.resolvedShortLinkPlatforms)
-        val saved = restored.toNewWorkRequest().items.single()
+        assertEquals(mapOf(naverUrl to Platform.NAVER_SERIES), succeeded.resolvedShortLinkPlatforms)
+        val saved = succeeded.toNewWorkRequest().items.single()
         assertEquals(Platform.NAVER_SERIES, saved.platform)
         assertEquals(naverUrl, saved.rawInput)
         assertEquals(listOf(4L..6L), saved.ranges)
-    }
-
-    @Test
-    fun aPlatformCorrectionFitsAndRestoresAtTheDraftSizeLimit() {
-        val padding = "x".repeat(13_000)
-        val draft = RegistrationUiState(
-            title = "직접 입력한 제목",
-            kind = RegistrationKind.COMIC,
-            items = listOf(RegistrationItem(1, Platform.RIDI, naverUrl)) + (2L..5L).map { id ->
-                RegistrationItem(id, Platform.RIDI, "https://ridibooks.com/books/$id?padding=$padding")
-            },
-            nextId = 6,
-        )
-        var minimum = 0
-        var maximum = MAX_SHARE_LENGTH
-        while (minimum < maximum) {
-            val length = (minimum + maximum + 1) / 2
-            val fits = registrationDraftFitsSavedState(draft.copy(author = "가".repeat(length)).toSavedValues())
-            if (fits) minimum = length else maximum = length - 1
-        }
-        assertTrue(minimum in 1 until MAX_SHARE_LENGTH)
-        val boundary = draft.copy(author = "가".repeat(minimum))
-        assertFalse(registrationDraftFitsSavedState(boundary.copy(author = boundary.author + "가").toSavedValues()))
-        val loading = reduceRegistration(boundary, RegistrationAction.MetadataStarted(1, 10))
-        assertTrue(registrationDraftFitsSavedState(loading.toSavedValues()))
-        val result =
-            WorkMetadataResult(naverUrl, "https://series.naver.com/comic/detail.series?productNo=17", Platform.NAVER_SERIES, WorkMetadata())
-        val succeeded = reduceRegistration(loading, RegistrationAction.MetadataSucceeded(10, result))
-        val restored = requireNotNull(registrationStateFromSavedValues(succeeded.toSavedValues()))
-
-        assertEquals(boundary.author, restored.author)
-        assertEquals(Platform.NAVER_SERIES, restored.items.first().platform)
-        assertTrue(restored.validation.isValid)
     }
 
     @Test
@@ -676,25 +659,6 @@ class RegistrationStateTest {
     }
 
     @Test
-    fun restoringSuccessfulDraftKeepsFieldsButDropsTransientMetadataAndStatuses() {
-        val loading = reduceRegistration(kakaoState(), RegistrationAction.MetadataStarted(1, 10))
-        val succeeded = reduceRegistration(loading, RegistrationAction.MetadataSucceeded(10, kakaoResult()))
-        val saved = succeeded.toSavedValues()
-        val restored = registrationStateFromSavedValues(saved)!!
-
-        assertEquals(succeeded.title, restored.title)
-        assertEquals(succeeded.author, restored.author)
-        assertEquals(succeeded.items.single().copy(metadataResult = null), restored.items.single())
-        assertEquals(RegistrationMetadataState.NotRequested, restored.metadata)
-        assertFalse(restored.inputLocked)
-        val retrying = reduceRegistration(succeeded, RegistrationAction.MetadataStarted(1, 11))
-        val restoredRetry = registrationStateFromSavedValues(retrying.toSavedValues())!!
-        assertNull(restoredRetry.items.single().metadataResult)
-        assertEquals(RegistrationMetadataState.Cancelled, restoredRetry.metadata)
-        assertEquals(restoredRetry, reduceRegistration(restoredRetry, RegistrationAction.MetadataSucceeded(11, kakaoResult())))
-    }
-
-    @Test
     fun closingPromptsForEnteredContentAndConfirmationEndsFurtherEditing() {
         assertTrue(reduceRegistration(RegistrationUiState(), RegistrationAction.RequestClose).closeRequested)
         val state = reduceRegistration(rangeState("1", "3"), RegistrationAction.RequestClose)
@@ -710,94 +674,6 @@ class RegistrationStateTest {
             confirmed,
             reduceRegistration(confirmed, RegistrationAction.TitleChanged("닫힌 화면")),
         )
-    }
-
-    @Test
-    fun draftRoundTripPreservesRawInputsStableIdsAndExplicitlyClearedFields() {
-        var state = reduceRegistration(rangeState("1", "3"), RegistrationAction.TitleChanged(""))
-        state = reduceRegistration(state, RegistrationAction.AuthorChanged(""))
-        state =
-            reduceRegistration(
-                state,
-                RegistrationAction.LinkChanged(1, "$kakaoUrl\n[카카오페이지] 제목 | 작가"),
-            )
-        state = reduceRegistration(state, RegistrationAction.AddItem)
-        state = reduceRegistration(state, RegistrationAction.AddRange(1))
-        val restored = registrationStateFromSavedValues(state.toSavedValues())
-        assertEquals(state, restored)
-        assertTrue(restored!!.titleEdited)
-        assertEquals("", restored.title)
-        assertEquals(state.items.first().rawLink, restored.items.first().rawLink)
-    }
-
-    @Test
-    fun draftRestoreDoesNotResumeMetadataOrDiscardConfirmation() {
-        val loading = reduceRegistration(linkedState(), RegistrationAction.MetadataStarted(1, 10)).copy(showDiscardConfirmation = true)
-        val restored = registrationStateFromSavedValues(loading.toSavedValues())!!
-        assertEquals(loading.items, restored.items)
-        assertEquals(loading.title, restored.title)
-        assertEquals(RegistrationMetadataState.Cancelled, restored.metadata)
-        assertFalse(restored.inputLocked)
-        assertFalse(restored.showDiscardConfirmation)
-        assertFalse(restored.closeRequested)
-        assertEquals(
-            restored,
-            reduceRegistration(restored, RegistrationAction.MetadataFailed(10, "이전 인스턴스")),
-        )
-    }
-
-    @Test
-    fun malformedDraftsAreRejectedInsteadOfPartiallyRestoringFields() {
-        val values = linkedState().toSavedValues()
-        val malformedEditedFlag = values.toMutableList().apply { this[4] = "2" }
-        assertNull(registrationStateFromSavedValues(malformedEditedFlag))
-        assertNull(registrationStateFromSavedValues(emptyList()))
-        assertNull(registrationStateFromSavedValues(values.dropLast(1)))
-        assertNull(registrationStateFromSavedValues(values + "trailing"))
-        assertNull(
-            registrationStateFromSavedValues(values.toMutableList().apply { this[0] = "unknown-version" }),
-        )
-        assertNull(
-            registrationStateFromSavedValues(values.toMutableList().apply { this[3] = "not-a-kind" }),
-        )
-        assertNull(
-            registrationStateFromSavedValues(values.toMutableList().apply { this[7] = Int.MAX_VALUE.toString() }),
-        )
-        val duplicateIds =
-            linkedState().copy(
-                items =
-                    listOf(
-                        linkedState().items.single().copy(
-                            ranges =
-                                listOf(
-                                    RegistrationRange(1),
-                                ),
-                        ),
-                    ),
-            )
-        assertNull(registrationStateFromSavedValues(duplicateIds.toSavedValues()))
-    }
-
-    @Test
-    fun savedStateBudgetAccountsForBothLongTextAndManyEmptyFields() {
-        val current = linkedState()
-        val values = current.toSavedValues()
-        assertTrue(registrationDraftFitsSavedState(values))
-        val longText =
-            reduceRegistration(
-                current,
-                RegistrationAction.AuthorChanged("가".repeat(70_000)),
-            ).toSavedValues()
-        assertFalse(registrationDraftFitsSavedState(longText))
-        assertNull(registrationStateFromSavedValues(longText))
-        assertFalse(registrationDraftFitsSavedState(List(10_000) { "" }))
-        assertEquals(current, registrationStateFromSavedValues(values))
-        val normalShareDraft =
-            current.copy(
-                author = "가".repeat(16_000),
-                items = current.items.map { it.copy(rawLink = "나".repeat(16_000)) },
-            )
-        assertTrue(registrationDraftFitsSavedState(normalShareDraft.toSavedValues()))
     }
 
     private fun kakaoState() =

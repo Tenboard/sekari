@@ -2,7 +2,6 @@ package io.github.sekari.feature.library.detail
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,7 +10,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -61,7 +59,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -72,6 +72,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.WorkInfoEdit
@@ -103,8 +104,6 @@ import java.io.File
 private class OpeningPlatformLink(
     val row: HoldingRow,
 )
-
-private val DetailListContentPadding = 16.dp
 
 @Composable
 internal fun DetailScreen(
@@ -160,6 +159,7 @@ internal fun DetailScreen(
     var activeEdit by rememberSaveable { mutableStateOf<DetailEdit?>(null) }
     var editingWorkId by rememberSaveable { mutableStateOf<Long?>(null) }
     val workId = detail?.summary?.workId
+    var choosingGrouping by rememberSaveable(workId) { mutableStateOf(false) }
     LaunchedEffect(key1 = saveState) {
         if (saveState is DetailSaveState.Saved) {
             if (activeEdit == saveState.edit) {
@@ -188,17 +188,19 @@ internal fun DetailScreen(
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset >= titleScrollThreshold
         }
     }
-    SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+    DetailViewport { wide ->
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
                 DetailTopBar(
                     onClose = onClose,
                     title = {
-                        DetailTopBarTitle(
-                            summary = detail?.summary,
-                            visible = titleInTopBar,
-                        )
+                        if (!wide) {
+                            DetailTopBarTitle(
+                                summary = detail?.summary,
+                                visible = titleInTopBar,
+                            )
+                        }
                     },
                     addDescription = if (edition?.unit == null) "보유 범위 추가" else "$unitLabel 추가",
                     canAddRange = canAddRange,
@@ -207,8 +209,7 @@ internal fun DetailScreen(
                     } == true,
                     canEditLink = hasPlatformItems,
                     hasWork = detail != null,
-                    grouping = grouping,
-                    onGroupingChange = onGroupingChange,
+                    onChooseGrouping = { choosingGrouping = true },
                     onMerge = onMerge,
                     onEdit = { edit ->
                         editingWorkId = workId
@@ -233,11 +234,13 @@ internal fun DetailScreen(
                 when (state) {
                     is DetailState.Ready -> WorkDetailContent(
                         detail = state.detail,
+                        wide = wide,
                         platformPriority = state.platformPriority,
                         edition = edition,
                         unitHoldings = unitHoldings,
                         unitLabel = unitLabel,
                         grouping = grouping,
+                        onChooseGrouping = { choosingGrouping = true },
                         recentRangeId = recentRangeId,
                         listState = listState,
                         page = page,
@@ -259,14 +262,25 @@ internal fun DetailScreen(
                             }
                         },
                         title = {
-                            DetailHeaderTitle(
-                                summary = state.detail.summary,
-                                visible = !titleInTopBar,
-                            )
+                            if (wide) {
+                                Text(
+                                    text = state.detail.summary.title,
+                                    modifier = Modifier
+                                        .testTag("detailHeaderTitle")
+                                        .semantics { heading() },
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            } else {
+                                DetailHeaderTitle(
+                                    summary = state.detail.summary,
+                                    visible = !titleInTopBar,
+                                )
+                            }
                         },
                     )
 
-                    DetailState.Loading -> CircularProgressIndicator()
+                    DetailState.Loading -> DetailLoading(wide = wide)
 
                     DetailState.Missing -> Text(text = "작품을 찾을 수 없습니다.")
 
@@ -274,6 +288,13 @@ internal fun DetailScreen(
                 }
             }
         }
+    }
+    if (choosingGrouping && detail != null) {
+        DetailGroupingDialog(
+            grouping = grouping,
+            onGroupingChange = onGroupingChange,
+            onDismiss = { choosingGrouping = false },
+        )
     }
     val saving = saveState is DetailSaveState.Saving || saveState is DetailSaveState.Saved
     if (detail == null || editingWorkId != workId || activeEdit == null) {
@@ -362,11 +383,13 @@ internal fun DetailScreen(
 @Composable
 private fun WorkDetailContent(
     detail: LibraryWorkDetail,
+    wide: Boolean,
     platformPriority: PlatformPrioritySettings,
     edition: LibraryUnitHoldings?,
     unitHoldings: List<LibraryUnitHoldings>,
     unitLabel: String,
     grouping: HoldingGrouping,
+    onChooseGrouping: () -> Unit,
     recentRangeId: Long?,
     listState: LazyListState,
     page: Long,
@@ -382,26 +405,26 @@ private fun WorkDetailContent(
         val markedRangeId = recentRangeId.takeIf { grouping == HoldingGrouping.RANGE }
         edition?.holdingRows(groups, markedRangeId)?.toList().orEmpty()
     }
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("detailList"),
-        state = listState,
-        contentPadding = PaddingValues(DetailListContentPadding),
+    val header: @Composable () -> Unit = {
+        DetailHeader(
+            detail = detail,
+            edition = edition,
+            unitLabel = unitLabel,
+            savedCoverFile = savedCoverFile,
+            stacked = wide,
+            grouping = grouping,
+            onChooseGrouping = onChooseGrouping,
+            title = title,
+        )
+    }
+    DetailListLayout(
+        wide = wide,
+        listState = listState,
+        header = header,
     ) {
-        item(key = "header") {
-            DetailHeader(
-                detail = detail,
-                edition = edition,
-                unitLabel = unitLabel,
-                savedCoverFile = savedCoverFile,
-                title = title,
-            )
-            Spacer(modifier = Modifier.height(DetailSectionSpacing))
-        }
         if (edition == null) {
             item { Text(text = "등록된 보유 정보가 없습니다.") }
-            return@LazyColumn
+            return@DetailListLayout
         }
         stickyHeader(key = "tabs") {
             PrimaryTabRow(selectedTabIndex = unitHoldings.indexOfFirst { it.id == edition.id }) {
@@ -428,7 +451,6 @@ private fun WorkDetailContent(
                 rows = rows,
                 ownedCount = edition.ownedCount,
                 page = page,
-                rowSpacing = 4.dp,
                 onPageChange = onPageChange,
             ) { row ->
                 HoldingListItem(
@@ -439,6 +461,7 @@ private fun WorkDetailContent(
                     isOpening = row == openingRow,
                     onOpenLink = { link -> onOpenLink(row, link) },
                 )
+                Spacer(modifier = Modifier.height(4.dp))
             }
         }
     }
@@ -450,34 +473,73 @@ private fun DetailHeader(
     edition: LibraryUnitHoldings?,
     unitLabel: String,
     savedCoverFile: (String) -> File?,
+    stacked: Boolean,
+    grouping: HoldingGrouping,
+    onChooseGrouping: () -> Unit,
     title: @Composable () -> Unit,
 ) {
     val summary = detail.summary
     val count = edition?.ownedCount ?: 0
     WorkDetailHeader(
+        stacked = stacked,
         cover = { modifier ->
             BookCover(
                 file = summary.coverFileName?.let(savedCoverFile),
                 title = summary.title,
-                modifier = modifier,
+                modifier = modifier.testTag("detailCover"),
             )
         },
     ) {
+        if (stacked) {
+            Text(
+                text = kindLabel(summary.kind),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         title()
         Text(
             text = detail.authorDisplay?.takeIf(String::isNotBlank) ?: "작가 미입력",
             style = MaterialTheme.typography.bodyMedium,
         )
-        Text(
-            text = listOfNotNull(kindLabel(summary.kind), edition?.unit?.label).joinToString(" · "),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (!stacked) {
+            Text(
+                text = listOfNotNull(kindLabel(summary.kind), edition?.unit?.label).joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Text(
             text = if (count > 0) "총 $count$unitLabel 보유" else "보유 범위 미입력",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
         )
+        val groupingLabel = when (grouping) {
+            HoldingGrouping.RANGE -> "범위별"
+            HoldingGrouping.PLATFORM -> "플랫폼별"
+            HoldingGrouping.INDIVIDUAL -> "권·화 개별"
+        }
+        Row(
+            modifier = Modifier
+                .clip(MaterialTheme.shapes.small)
+                .clickable(role = Role.Button, onClickLabel = "묶음 기준 변경", onClick = onChooseGrouping),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "묶음 기준 · $groupingLabel",
+                modifier = Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            AppIcon(
+                symbol = AppSymbol.NEXT,
+                modifier = Modifier
+                    .size(16.dp)
+                    .rotate(if (LocalLayoutDirection.current == LayoutDirection.Rtl) -90f else 90f),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
     }
 }
 
@@ -595,13 +657,6 @@ private fun HoldingListItem(
                     )
                 }
                 if (links.isEmpty()) Text(text = "등록된 링크가 없습니다.")
-                if (singleLink != null) {
-                    Text(
-                        text = singleLink.url,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
         },
         trailingContent = {
@@ -616,7 +671,12 @@ private fun HoldingListItem(
                 links.isNotEmpty() -> AppIcon(symbol = AppSymbol.NEXT)
             }
         },
-    ) { Text(text = if (platformFirst) platforms else numbers) }
+    ) {
+        Text(
+            text = if (platformFirst) platforms else numbers,
+            style = MaterialTheme.typography.titleMedium,
+        )
+    }
     if (choosingLink && links.size > 1) {
         PlatformLinkDialog(
             links = links,
@@ -669,13 +729,11 @@ private fun DetailTopBar(
     canEditRange: Boolean,
     canEditLink: Boolean,
     hasWork: Boolean,
-    grouping: HoldingGrouping,
-    onGroupingChange: (HoldingGrouping) -> Unit,
+    onChooseGrouping: () -> Unit,
     onEdit: (DetailEdit) -> Unit,
     onMerge: (() -> Unit)?,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    var choosingGrouping by rememberSaveable { mutableStateOf(false) }
     TopAppBar(
         title = title,
         navigationIcon = {
@@ -745,7 +803,7 @@ private fun DetailTopBar(
                         text = { Text(text = "묶음 정렬") },
                         onClick = {
                             menuExpanded = false
-                            choosingGrouping = true
+                            onChooseGrouping()
                         },
                     )
                     if (onMerge != null) {
@@ -761,68 +819,93 @@ private fun DetailTopBar(
             }
         },
     )
-    if (choosingGrouping && hasWork) {
-        AlertDialog(
-            onDismissRequest = { choosingGrouping = false },
-            title = { Text(text = "묶음 정렬") },
-            text = {
-                LazyColumn(modifier = Modifier.selectableGroup()) {
-                    items(items = HoldingGrouping.entries) { mode ->
-                        val selected = mode == grouping
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .selectable(
-                                    selected = selected,
-                                    role = Role.RadioButton,
-                                    onClick = {
-                                        choosingGrouping = false
-                                        if (!selected) onGroupingChange(mode)
-                                    },
-                                ).padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            RadioButton(
+}
+
+@Composable
+private fun DetailGroupingDialog(
+    grouping: HoldingGrouping,
+    onGroupingChange: (HoldingGrouping) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = "묶음 기준") },
+        text = {
+            LazyColumn(modifier = Modifier.selectableGroup()) {
+                items(items = HoldingGrouping.entries) { mode ->
+                    val selected = mode == grouping
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(
                                 selected = selected,
-                                onClick = null,
-                            )
-                            Text(
-                                text = when (mode) {
-                                    HoldingGrouping.PLATFORM -> "플랫폼별 묶음"
-                                    HoldingGrouping.RANGE -> "범위별 묶음"
-                                    HoldingGrouping.INDIVIDUAL -> "권·화 개별 보기"
+                                role = Role.RadioButton,
+                                onClick = {
+                                    onDismiss()
+                                    if (!selected) onGroupingChange(mode)
                                 },
-                            )
-                        }
+                            ).padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        RadioButton(
+                            selected = selected,
+                            onClick = null,
+                        )
+                        Text(
+                            text = when (mode) {
+                                HoldingGrouping.PLATFORM -> "플랫폼별 묶음"
+                                HoldingGrouping.RANGE -> "범위별 묶음"
+                                HoldingGrouping.INDIVIDUAL -> "권·화 개별 보기"
+                            },
+                        )
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { choosingGrouping = false }) { Text(text = "닫기") }
-            },
-        )
-    }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(text = "닫기") }
+        },
+    )
 }
 
 @Preview(name = "작품 정보", showBackground = true, widthDp = 360)
+@Preview(name = "펼친 작품 상세", showBackground = true, widthDp = 744, heightDp = 620)
 @Preview(name = "큰 글꼴", showBackground = true, widthDp = 320, fontScale = 2f)
 @Composable
 private fun DetailScreenPreview() {
+    var grouping by remember { mutableStateOf(HoldingGrouping.RANGE) }
     val detail = LibraryWorkDetail(
         summary = LibraryCardSummary(
             workId = 1,
-            title = "별을 따라 걷는 밤",
-            kind = "COMIC",
+            title = "별이 내리는 역",
+            kind = "LIGHT_NOVEL",
         ),
-        authorDisplay = "한여름 글 · 은하 그림",
+        authorDisplay = "서이안",
         unitHoldings = listOf(
             LibraryUnitHoldings(
                 id = 1,
                 unit = LibraryHoldingUnit.VOLUME,
                 holdingsByPlatform = mapOf(
                     "RIDI" to listOf(
-                        LibraryPlatformHolding(1, "https://link.ridi.com/m2btumd", null, listOf(LibraryHoldingRange(1, 1L..10L))),
+                        LibraryPlatformHolding(1, "https://ridibooks.com/books/8100101", null, listOf(LibraryHoldingRange(1, 1L..6L))),
+                    ),
+                    "NAVER_SERIES" to listOf(
+                        LibraryPlatformHolding(
+                            2,
+                            "https://series.naver.com/novel/detail.series?productNo=8100102",
+                            null,
+                            listOf(LibraryHoldingRange(2, 4L..8L)),
+                        ),
+                    ),
+                ),
+            ),
+            LibraryUnitHoldings(
+                id = 2,
+                unit = LibraryHoldingUnit.EPISODE,
+                holdingsByPlatform = mapOf(
+                    "KAKAO_PAGE" to listOf(
+                        LibraryPlatformHolding(3, "https://page.kakao.com/content/9200202", null, listOf(LibraryHoldingRange(3, 1L..24L))),
                     ),
                 ),
             ),
@@ -831,6 +914,8 @@ private fun DetailScreenPreview() {
     SekariTheme(darkTheme = isSystemInDarkTheme()) {
         DetailScreen(
             state = DetailState.Ready(detail),
+            grouping = grouping,
+            onGroupingChange = { grouping = it },
             savedCoverFile = { null },
             onClose = {},
             onAddRange = { _, _, _ -> },

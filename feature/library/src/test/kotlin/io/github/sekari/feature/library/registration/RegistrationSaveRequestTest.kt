@@ -74,59 +74,6 @@ class RegistrationSaveRequestTest {
     }
 
     @Test
-    fun legacyDraftsKeepExistingValuesUntilTheUserFetchesAgain() {
-        val url = "https://naver.me/legacy"
-        for (draft in listOf(
-            listOf("1", "기존 제목", "내 작가", "UNKNOWN", "false", "true", "2", "false", "1", "1", "RIDI", url, "", "0"),
-            listOf("2", "기존 제목", "내 작가", "UNKNOWN", "1", "true", "2", "false", "1", "1", "RIDI", url, "", "0"),
-            listOf("3", "기존 제목", "내 작가", "UNKNOWN", "1", "true", "2", "0", "1", "1", "RS", url, "", "0"),
-            listOf("4", "기존 제목", "내 작가", "UNKNOWN", "1", "2", "0", "1", "1", "RS", url, "", "0"),
-        )) {
-            val restored = requireNotNull(registrationStateFromSavedValues(draft))
-            assertEquals(RegistrationKind.UNKNOWN, restored.kind)
-            assertThrows(IllegalArgumentException::class.java) { restored.toNewWorkRequest() }
-            val classified = reduceRegistration(restored, RegistrationAction.KindChanged(RegistrationKind.COMIC))
-            assertEquals("기존 제목", restored.title)
-            assertEquals("내 작가", restored.author)
-            assertEquals(Platform.RIDI, restored.items.single().platform)
-            assertNull(restored.items.single().urlSource)
-            if (draft.first() in listOf("3", "4")) {
-                assertEquals(Platform.NAVER_SERIES, restored.resolvedShortLinkPlatforms[url])
-                assertThrows(IllegalArgumentException::class.java) { classified.toNewWorkRequest() }
-            } else {
-                assertEquals(
-                    Platform.RIDI,
-                    classified
-                        .toNewWorkRequest()
-                        .items
-                        .single()
-                        .platform,
-                )
-            }
-
-            val replaced = classified.loadLink(1, 11, bookB).toNewWorkRequest()
-            assertEquals("작품 B", replaced.title)
-            assertEquals("작가 B", replaced.authorDisplay)
-        }
-    }
-
-    @Test
-    fun restoringAnOlderShortLinkKeepsItsConfirmedPlatformWithoutFetchingAgain() {
-        val url = "https://naver.me/legacy/work"
-        val values = listOf("4", "기존 제목", "기존 작가", "COMIC", "0", "2", "0", "1", "1", "SS", url, "", "0")
-        val restored = requireNotNull(registrationStateFromSavedValues(values))
-
-        assertFalse(parseRegistrationLink(url).canLookupMetadata)
-        val request = restored.toNewWorkRequest()
-        assertEquals("기존 제목", request.title)
-        assertEquals("기존 작가", request.authorDisplay)
-        assertEquals(url, request.items.single().rawInput)
-        assertEquals(Platform.NAVER_SERIES, request.resolvedShortLinkPlatforms[url])
-        val mismatched = reduceRegistration(restored, RegistrationAction.PlatformChanged(1, Platform.RIDI))
-        assertThrows(IllegalArgumentException::class.java) { mismatched.toNewWorkRequest() }
-    }
-
-    @Test
     fun aTitleWithUnspecifiedKindCannotBecomeANewWorkRequest() {
         val initial = RegistrationUiState(title = "종류를 고르지 않은 작품")
         assertFalse(initial.validation.isValid)
@@ -229,7 +176,7 @@ class RegistrationSaveRequestTest {
     }
 
     @Test
-    fun restoredResolutionValidatesEveryRowWithThatUrlAndDoesNotApplyToAReplacementUrl() {
+    fun verifiedResolutionValidatesEveryRowWithThatUrlAndDoesNotApplyToAReplacementUrl() {
         val original = "https://naver.me/book?source=1"
         val draft = RegistrationUiState(
             kind = RegistrationKind.COMIC,
@@ -241,22 +188,21 @@ class RegistrationSaveRequestTest {
             resolvedShortLinkPlatforms = mapOf(original to Platform.NAVER_SERIES),
             nextId = 3,
         )
-        val restored = requireNotNull(registrationStateFromSavedValues(draft.toSavedValues()))
 
         assertNull(
-            restored.validation.items
+            draft.validation.items
                 .getValue(1)
                 .linkError,
         )
-        assertThrows(IllegalArgumentException::class.java) { restored.toNewWorkRequest() }
-        val corrected = reduceRegistration(restored, RegistrationAction.PlatformChanged(2, Platform.NAVER_SERIES))
+        assertThrows(IllegalArgumentException::class.java) { draft.toNewWorkRequest() }
+        val corrected = reduceRegistration(draft, RegistrationAction.PlatformChanged(2, Platform.NAVER_SERIES))
         val request = corrected.toNewWorkRequest()
         assertEquals(listOf(Platform.NAVER_SERIES, Platform.NAVER_SERIES), request.items.map { it.platform })
         assertEquals(mapOf(original to Platform.NAVER_SERIES), request.resolvedShortLinkPlatforms)
         assertNull(request.items.first().metadata)
 
         val newUrl = "https://naver.me/book?source=2"
-        val replaced = reduceRegistration(restored, RegistrationAction.LinkChanged(2, newUrl))
+        val replaced = reduceRegistration(draft, RegistrationAction.LinkChanged(2, newUrl))
         val item = replaced.toNewWorkRequest().items.last()
         assertEquals(Platform.RIDI, item.platform)
         assertEquals(newUrl, item.rawInput)

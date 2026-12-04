@@ -1,8 +1,6 @@
 package io.github.sekari.feature.library.merge
 
 import android.database.sqlite.SQLiteException
-import android.os.Bundle
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sekari.data.Work
@@ -43,39 +41,29 @@ class WorkMergeViewModelTest {
     fun clear() = runBlocking { onMain { models.forEach { it.viewModelScope.cancel() } } }
 
     @Test
-    fun comparisonRestoresChosenValuesAndAsksAgainWhenTheSelectedValueChanged() =
+    fun retryKeepsUnchangedChoicesAndAsksAgainWhenSelectedValuesChange() =
         runBlocking {
-            val handle = SavedStateHandle()
-            val original = start(handle)
-            select(original)
-            onMain { original.chooseInfo(choice) }
-            val restored = start(restoredHandle(handle))
-            assertEquals(choice, restored.comparison().choice)
+            val model = start()
+            select(model)
+            onMain { model.chooseInfo(choice) }
+            repository.failMerge = true
+
+            suspend fun retryMerge() {
+                onMain { model.merge() }
+                val failed = model.await { it.error != null }
+                onMain { requireNotNull(failed.error).retry() }
+            }
+            retryMerge()
+            assertEquals(choice, model.comparison().choice)
             repository.entries = listOf(source, target.copy(authorDisplay = "바뀐 작가"))
-            val changed = start(restoredHandle(handle)).comparison()
+            retryMerge()
+            val changed = model.comparison()
             assertEquals(choice.copy(authorWorkId = null), changed.choice)
             assertEquals("바뀐 작가", changed.pair.authorOptions.values[target.id])
             repository.entries = listOf(source)
-            val missing = start(restoredHandle(handle)).await { it.page is MergePage.Choose }.page as MergePage.Choose
+            retryMerge()
+            val missing = model.await { it.page is MergePage.Choose }.page as MergePage.Choose
             assertNotNull(missing.notice)
-            assertEquals(0, repository.writes)
-        }
-
-    @Test
-    fun failedComparisonRestoreRetriesWithTheSavedSelection() =
-        runBlocking {
-            val handle = SavedStateHandle()
-            val original = start(handle)
-            select(original)
-            onMain { original.chooseInfo(choice) }
-
-            repository.failPair = true
-            val restored = start(restoredHandle(handle))
-            val failed = restored.await { it.error != null }
-            assertEquals(MergePage.Opening, failed.page)
-            repository.failPair = false
-            onMain { requireNotNull(failed.error).retry() }
-            assertEquals(choice, restored.comparison().choice)
             assertEquals(0, repository.writes)
         }
 
@@ -123,8 +111,7 @@ class WorkMergeViewModelTest {
         runBlocking {
             val gate = CompletableDeferred<Unit>()
             repository.commitGate = gate
-            val handle = SavedStateHandle()
-            val model = start(handle)
+            val model = start()
             val picker = model.await { it.page is MergePage.Choose }.page
             select(model)
             var left = false
@@ -145,7 +132,7 @@ class WorkMergeViewModelTest {
             model.await { it.page is MergePage.Merged && !it.busy }
             onMain { model.cancelComparison { left = true } }
             assertFalse(left)
-            val reopened = start(restoredHandle(handle))
+            val reopened = start()
             val page = reopened.await { it.page is MergePage.Merged && !it.busy }.page as MergePage.Merged
             assertEquals(source.id, page.keptWorkId)
             assertEquals(1, repository.writes)
@@ -198,12 +185,9 @@ class WorkMergeViewModelTest {
             assertEquals(0, repository.writes)
         }
 
-    private fun restoredHandle(handle: SavedStateHandle): SavedStateHandle =
-        SavedStateHandle(handle.keys().associateWith { key -> handle.get<Bundle>(key)?.let(::Bundle) })
-
-    private suspend fun start(handle: SavedStateHandle = SavedStateHandle()) =
+    private suspend fun start() =
         onMain {
-            WorkMergeViewModel(repository, handle, source.id, "merge").also(models::add)
+            WorkMergeViewModel(repository, source.id, "merge").also(models::add)
         }
 
     private suspend fun select(model: WorkMergeViewModel) {
@@ -228,7 +212,7 @@ class WorkMergeViewModelTest {
         var writes = 0
         var candidateReads = 0
         var failCandidates = false
-        var failPair = false
+        var failMerge = false
         var failLoadWork = false
         var commitGate: CompletableDeferred<Unit>? = null
         override val works = flow {
@@ -256,7 +240,6 @@ class WorkMergeViewModelTest {
             secondId: Long,
         ): MergePair {
             comparedWorkIds += firstId to secondId
-            check(!failPair)
             val before = snapshot(entries.filter { it.id == firstId || it.id == secondId })
             return MergePair(firstId, secondId, before, emptySet())
         }
@@ -268,6 +251,7 @@ class WorkMergeViewModelTest {
             pair: MergePair,
             choice: MergeChoice,
         ): Long {
+            if (failMerge) throw SQLiteException("합치기 실패")
             writes++
             commitGate?.await()
             committed = choice.keptWorkId

@@ -32,6 +32,8 @@ import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
 import java.io.File
 
+const val BOOK_COVER_ASPECT_RATIO = 2f / 3f
+
 @Composable
 fun BookCover(
     file: File?,
@@ -41,7 +43,7 @@ fun BookCover(
     val minimumTitleWidth = 96.dp * LocalDensity.current.fontScale
     BoxWithConstraints(
         modifier = modifier
-            .aspectRatio(2f / 3f)
+            .aspectRatio(BOOK_COVER_ASPECT_RATIO)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clip(RoundedCornerShape(4.dp))
             .clearAndSetSemantics {},

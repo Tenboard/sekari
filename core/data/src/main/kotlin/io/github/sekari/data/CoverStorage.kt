@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.net.Uri
+import android.util.Log
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import androidx.exifinterface.media.ExifInterface
@@ -30,6 +31,15 @@ class CoverStorage @Inject constructor(
     private val directory = registrationCoverDirectory(context.cacheDir)
     private val cacheDirectory = context.cacheDir
     private val savedDirectory = File(context.filesDir, "covers")
+
+    internal suspend fun deleteStaleTemporaryCovers() =
+        withContext(Dispatchers.IO) {
+            for (file in directory.listFiles().orEmpty()) {
+                if (isValidFileName(file.name) && file.isFile && !file.delete() && file.exists()) {
+                    Log.w("CoverStorage", "이전 임시 표지를 삭제하지 못했습니다.")
+                }
+            }
+        }
 
     suspend fun importCover(uri: Uri): String {
         require(uri.scheme == "content") { "사진 선택기로 이미지를 선택해 주세요." }
@@ -103,7 +113,7 @@ class CoverStorage @Inject constructor(
                         drawColor(Color.WHITE)
                         drawBitmap(oriented, 0f, 0f, null)
                     }
-                    check(directory.isDirectory || directory.mkdirs()) { "표지 저장 공간을 만들 수 없습니다." }
+                    check(directory.mkdirs() || directory.isDirectory) { "표지 저장 공간을 만들 수 없습니다." }
                     val output = File(directory, "${UUID.randomUUID()}.jpg")
                     destination = output
                     output.outputStream().use {
@@ -153,7 +163,7 @@ class CoverStorage @Inject constructor(
         try {
             return withContext(Dispatchers.IO) {
                 val source = savedFileFor(fileName)?.takeIf { it.isFile } ?: return@withContext null
-                check(directory.isDirectory || directory.mkdirs()) { "표지 저장 공간을 만들 수 없습니다." }
+                check(directory.mkdirs() || directory.isDirectory) { "표지 저장 공간을 만들 수 없습니다." }
                 val target = File(directory, "${UUID.randomUUID()}.${source.extension}")
                 check(target.createNewFile()) { "새 표지 파일을 만들 수 없습니다." }
                 created = target

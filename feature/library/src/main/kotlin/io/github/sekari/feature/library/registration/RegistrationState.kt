@@ -100,7 +100,8 @@ internal data class RegistrationUiState(
     val workInfoOverride: RegistrationWorkInfoOverride? = null,
     val workInfoLoading: Boolean = false,
 ) {
-    val inputLocked: Boolean get() = metadata is Loading || workInfoLoading || closeRequested
+    val lookingUp: Boolean get() = metadata is Loading || workInfoLoading
+    val inputLocked: Boolean get() = lookingUp || closeRequested
     val hasInput: Boolean
         get() = title.isNotEmpty() || author.isNotEmpty() || kind != RegistrationKind.UNKNOWN || items.any { it.hasInput }
     val validation: RegistrationValidation get() = validateRegistration(this)
@@ -233,6 +234,8 @@ private fun validateRegistration(state: RegistrationUiState): RegistrationValida
 }
 
 internal sealed interface RegistrationAction {
+    data object Register : RegistrationAction
+
     data class ApplyWorkInfo(
         val itemId: Long,
         val originalUrl: String,
@@ -355,7 +358,7 @@ internal fun reduceRegistration(
             }
         }
 
-        is RegistrationAction.FetchMetadata -> {
+        RegistrationAction.Register, is RegistrationAction.FetchMetadata -> {
             return state
         }
 

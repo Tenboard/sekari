@@ -40,6 +40,8 @@ import io.github.sekari.feature.library.registration.RegistrationScreen
 import io.github.sekari.feature.library.registration.RegistrationUiState
 import io.github.sekari.feature.library.registration.parseRegistrationLink
 import io.github.sekari.feature.library.registration.reduceRegistration
+import io.github.sekari.feature.library.registration.textValue
+import io.github.sekari.feature.library.registration.textValues
 import io.github.sekari.ui.theme.SekariTheme
 import kotlinx.coroutines.awaitCancellation
 import org.json.JSONObject
@@ -513,7 +515,16 @@ class RegistrationWebViewProbeTest {
                         coverLoading = false,
                         snackbar = remember { SnackbarHostState() },
                         onPickCover = {},
-                        onAction = { action -> session.state = reduceRegistration(session.state, action) },
+                        onFieldEdit = { edit ->
+                            val action = edit.actionIfCurrent(session.state.textValue(edit.key))
+                            if (action != null) session.state = reduceRegistration(session.state, action)
+                            session.state.textValue(edit.key)
+                        },
+                        onAction = { action, input ->
+                            val edited = input?.editsFor(session.state).orEmpty().fold(session.state, ::reduceRegistration)
+                            session.state = reduceRegistration(edited, action)
+                            if (input != null || action == RegistrationAction.Reset) session.state.textValues() else null
+                        },
                     )
                 }
             }

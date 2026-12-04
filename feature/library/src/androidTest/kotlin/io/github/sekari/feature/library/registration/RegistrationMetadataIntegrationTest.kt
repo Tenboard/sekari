@@ -9,12 +9,14 @@ import android.view.View
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -29,8 +31,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.test.espresso.Espresso.closeSoftKeyboard
@@ -39,12 +41,18 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.CoverStorage
 import io.github.sekari.data.EditionUnit
+import io.github.sekari.data.Work
 import io.github.sekari.data.metadata.KakaoPageTarget
 import io.github.sekari.data.metadata.LocalMetadataServer
+import io.github.sekari.data.metadata.MetadataCandidate
 import io.github.sekari.data.metadata.MetadataLookupResult
+import io.github.sekari.data.metadata.WorkMetadata
+import io.github.sekari.data.metadata.WorkMetadataResult
+import io.github.sekari.data.model.MAX_WORK_TITLE_LENGTH
 import io.github.sekari.data.model.NewWorkItem
 import io.github.sekari.data.model.NewWorkRequest
 import io.github.sekari.data.model.Platform
+import io.github.sekari.data.model.ValueSource
 import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.InMemoryLibrary
 import io.github.sekari.data.repository.LibraryRepository
@@ -108,8 +116,7 @@ class RegistrationMetadataIntegrationTest {
         }
 
     @Test
-    fun restoringACancelledShareHidesItsFormAndClosesAfterCleanup() {
-        val fileName = "${UUID.randomUUID()}.jpg"
+    fun closingHidesTheFormAndWaitsForCoverCleanup() {
         val deletion = CompletableDeferred<Unit>()
         val files = TestCoverRepository(CoverStorage(instrumentation.targetContext))
         val recovering = object : CoverRepository by files {
@@ -118,16 +125,16 @@ class RegistrationMetadataIntegrationTest {
                 files.delete(fileName)
             }
         }
-        val saved = SavedStateHandle(mapOf("sharedDraftStarted" to true, "closingCoverFiles" to arrayListOf(fileName)))
         try {
-            val session = showRegistration(sharedText = ORIGINAL_URL, saved = saved, covers = recovering)
+            val session = showRegistration(covers = recovering)
+            val file = selectManualCover(session)
+            compose.runOnIdle { session.model.closeRegistration() }
             compose.onNodeWithContentDescription("등록 화면 닫는 중").assertIsDisplayed()
-            compose.onNodeWithText("공유한 작품").assertDoesNotExist()
             compose.onNodeWithTag("link-1").assertDoesNotExist()
             assertFalse(session.closeRequested.isCompleted)
             deletion.complete(Unit)
             compose.waitUntil(5.seconds.inWholeMilliseconds) { session.closeRequested.isCompleted }
-            assertTrue(session.resolvedUrls.isEmpty())
+            assertFalse(file.exists())
         } finally {
             deletion.complete(Unit)
         }
@@ -228,7 +235,6 @@ class RegistrationMetadataIntegrationTest {
             compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             compose
                 .onNodeWithTag("registerBook")
-                .performScrollTo()
                 .assertIsEnabled()
                 .performClick()
             compose.waitUntil(5_000) { session.model.closed.value }
@@ -462,7 +468,6 @@ class RegistrationMetadataIntegrationTest {
                 compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
                 compose
                     .onNodeWithTag("registerBook")
-                    .performScrollTo()
                     .assertIsEnabled()
                     .performClick()
                 compose.waitUntil(5_000) { session.model.closed.value }
@@ -630,7 +635,6 @@ class RegistrationMetadataIntegrationTest {
                 compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
                 compose
                     .onNodeWithTag("registerBook")
-                    .performScrollTo()
                     .assertIsEnabled()
                     .performClick()
                 compose.waitUntil(5_000) { session.model.closed.value }
@@ -659,7 +663,7 @@ class RegistrationMetadataIntegrationTest {
             val title = "표지 없는 작품"
             compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
             compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
-            val button = compose.onNodeWithTag("registerBook").performScrollTo().assertIsEnabled()
+            val button = compose.onNodeWithTag("registerBook").assertIsEnabled()
             try {
                 button.performSemanticsAction(SemanticsActions.OnClick) { click ->
                     click()
@@ -696,7 +700,7 @@ class RegistrationMetadataIntegrationTest {
             compose.onNodeWithTag("unit-volume-1").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             compose.onNodeWithTag("range-start-2").performScrollTo().performTextReplacement("2")
             compose.onNodeWithTag("range-end-2").performScrollTo().performTextReplacement("4")
-            compose.onNodeWithTag("registerBook").performScrollTo().performClick()
+            compose.onNodeWithTag("registerBook").performClick()
 
             compose.waitUntil(5_000) {
                 session.model.workChoice.value != null && !session.model.saving.value
@@ -764,7 +768,6 @@ class RegistrationMetadataIntegrationTest {
             compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             compose
                 .onNodeWithTag("registerBook")
-                .performScrollTo()
                 .assertIsEnabled()
                 .performSemanticsAction(SemanticsActions.OnClick)
 
@@ -805,7 +808,6 @@ class RegistrationMetadataIntegrationTest {
                 compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
                 compose
                     .onNodeWithTag("registerBook")
-                    .performScrollTo()
                     .assertIsEnabled()
                     .performSemanticsAction(SemanticsActions.OnClick)
 
@@ -841,7 +843,6 @@ class RegistrationMetadataIntegrationTest {
             compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             compose
                 .onNodeWithTag("registerBook")
-                .performScrollTo()
                 .assertIsEnabled()
                 .performSemanticsAction(SemanticsActions.OnClick)
 
@@ -871,7 +872,6 @@ class RegistrationMetadataIntegrationTest {
             compose.onNodeWithTag("link-1").performScrollTo().performTextReplacement(url)
             compose
                 .onNodeWithTag("registerBook")
-                .performScrollTo()
                 .assertIsEnabled()
                 .performSemanticsAction(SemanticsActions.OnClick)
             compose.waitUntil(5_000) {
@@ -916,7 +916,6 @@ class RegistrationMetadataIntegrationTest {
                 compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
                 compose
                     .onNodeWithTag("registerBook")
-                    .performScrollTo()
                     .assertIsEnabled()
                     .performClick()
                 compose.waitUntil(5_000) { committed.isCompleted }
@@ -959,7 +958,7 @@ class RegistrationMetadataIntegrationTest {
                 val previousNames = savedDirectory.list().orEmpty().toSet()
                 preview.writeBytes(byteArrayOf())
 
-                val button = compose.onNodeWithTag("registerBook").performScrollTo().assertIsEnabled()
+                val button = compose.onNodeWithTag("registerBook").assertIsEnabled()
                 button.performClick()
                 compose.waitUntil(5_000) { session.messages.isNotEmpty() && !session.model.saving.value }
                 assertEquals("표지 파일이 비어 있습니다.", session.messages.single())
@@ -972,7 +971,7 @@ class RegistrationMetadataIntegrationTest {
 
                 val replacement = selectManualCover(session, Color.BLUE)
                 val expectedBytes = replacement.readBytes()
-                button.performScrollTo().performClick()
+                button.performClick()
                 compose.waitUntil(5_000) { session.model.closed.value }
                 val name = requireNotNull(library.coverNames(title).single())
                 assertEquals(draft.toNewWorkRequest().copy(coverFileName = name), requests.single())
@@ -1001,7 +1000,7 @@ class RegistrationMetadataIntegrationTest {
                 val preview = selectManualCover(session)
                 val expected = preview.readBytes()
                 compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
-                val button = compose.onNodeWithTag("registerBook").performScrollTo().assertIsEnabled()
+                val button = compose.onNodeWithTag("registerBook").assertIsEnabled()
                 button.performClick()
                 compose.waitUntil(5_000) { attempts.size == 1 && !session.model.saving.value }
                 assertTrue(library.coverNames(title).isEmpty())
@@ -1128,6 +1127,173 @@ class RegistrationMetadataIntegrationTest {
     }
 
     @Test
+    fun savingUsesTheLastEditAndTheCollapsedPlatformsAfterAnInvalidTitle() {
+        val requests = CopyOnWriteArrayList<NewWorkRequest>()
+        val repository = TestRegistrationRepository { request ->
+            requests += request
+            1L
+        }
+        val session = showRegistration(library = repository)
+        compose.runOnIdle {
+            with(session.model) {
+                onAction(RegistrationAction.TitleChanged("저장 전 제목"))
+                onAction(RegistrationAction.KindChanged(RegistrationKind.COMIC))
+                onAction(RegistrationAction.PlatformChanged(1, Platform.RIDI))
+                onAction(RegistrationAction.UnitChanged(1, RegistrationUnit.VOLUME))
+                onAction(RegistrationAction.RangeStartChanged(1, 2, "1"))
+                onAction(RegistrationAction.RangeEndChanged(1, 2, "3"))
+                onAction(RegistrationAction.AddItem)
+                onAction(RegistrationAction.PlatformChanged(3, Platform.NAVER_SERIES))
+                onAction(RegistrationAction.UnitChanged(3, RegistrationUnit.EPISODE))
+                onAction(RegistrationAction.RangeStartChanged(3, 4, "5"))
+                onAction(RegistrationAction.RangeEndChanged(3, 4, "8"))
+            }
+        }
+        compose.onNodeWithTag("togglePlatform-1").performScrollTo().performClick()
+        compose.onNodeWithTag("range-end-2").assertDoesNotExist()
+
+        val setTitle = setTextAction("registrationTitle")
+        val setAuthor = setTextAction("registrationAuthor")
+        val setEnd = setTextAction("range-end-4")
+        val save = compose.onNodeWithTag("registerBook").clickAction()
+        compose.runOnIdle {
+            setAuthor(AnnotatedString("유지할 작가"))
+            setTitle(AnnotatedString("가".repeat(MAX_WORK_TITLE_LENGTH + 1)))
+            save()
+        }
+        compose.waitForIdle()
+        assertTrue(requests.isEmpty())
+        assertFalse(session.model.state.value.validation.isValid)
+        assertEquals("유지할 작가", session.model.state.value.author)
+        compose.runOnIdle {
+            setTitle(AnnotatedString("마지막 입력"))
+            setEnd(AnnotatedString("12"))
+            save()
+        }
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { session.model.closed.value }
+        val request = requests.single()
+        assertEquals("마지막 입력", request.title)
+        assertEquals("유지할 작가", request.authorDisplay)
+        assertEquals(listOf(1L..3L), request.items.single { it.platform == Platform.RIDI }.ranges)
+        assertEquals(listOf(5L..12L), request.items.single { it.platform == Platform.NAVER_SERIES }.ranges)
+    }
+
+    @Test
+    fun lookupReadsTheJustEditedUrlAndSavesTheOtherPendingText() {
+        val session = showRegistration { awaitCancellation() }
+        val link = compose.onNodeWithTag("link-1")
+        link.performScrollTo().performTextReplacement(ORIGINAL_URL)
+        val setLink = setTextAction("link-1")
+        val setAuthor = setTextAction("registrationAuthor")
+        val fetch = compose.onNodeWithTag("fetchMetadata-1").clickAction()
+        compose.runOnIdle {
+            setAuthor(AnnotatedString("방금 입력한 작가"))
+            setLink(AnnotatedString(TARGET_URL))
+            fetch()
+        }
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { session.resolvedUrls.isNotEmpty() }
+        assertEquals(listOf(TARGET_URL), session.resolvedUrls)
+        assertEquals(
+            TARGET_URL,
+            session.model.state.value.items
+                .single()
+                .rawLink,
+        )
+        assertEquals("방금 입력한 작가", session.model.state.value.author)
+    }
+
+    @Test
+    fun closingWithAnOversizedTitleKeepsTheAuthorAndAsksBeforeDiscarding() {
+        val session = showRegistration()
+        val setAuthor = setTextAction("registrationAuthor")
+        val setTitle = setTextAction("registrationTitle")
+        val close = compose.onNodeWithContentDescription("작품 추가 닫기").clickAction()
+        compose.runOnIdle {
+            setAuthor(AnnotatedString("남겨 둘 작가"))
+            setTitle(AnnotatedString("가".repeat(MAX_WORK_TITLE_LENGTH + 1)))
+            close()
+        }
+        compose.waitUntil(5.seconds.inWholeMilliseconds) {
+            session.closeRequested.isCompleted || session.model.state.value.showDiscardConfirmation
+        }
+        assertFalse(session.closeRequested.isCompleted)
+        compose.onNodeWithTag("keepRegistration").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("registrationAuthor").assertTextContains("남겨 둘 작가")
+        assertEquals(MAX_WORK_TITLE_LENGTH + 1, session.model.state.value.title.length)
+        assertEquals("남겨 둘 작가", session.model.state.value.author)
+    }
+
+    @Test
+    fun immediateResetClearsBothTheFieldAndTheDraft() {
+        val session = showRegistration()
+        val title = compose.onNodeWithTag("registrationTitle").performScrollTo()
+        title.performTextReplacement("유지할 제목")
+        val setTitle = setTextAction("registrationTitle")
+        val setAuthor = setTextAction("registrationAuthor")
+        compose.runOnIdle {
+            setTitle(AnnotatedString("수정한 제목"))
+            setAuthor(AnnotatedString("같은 순간에 입력한 작가"))
+        }
+        compose.waitForIdle()
+        assertEquals("수정한 제목", session.model.state.value.title)
+        assertEquals("같은 순간에 입력한 작가", session.model.state.value.author)
+        compose.onNodeWithContentDescription("작품 초기화").performClick()
+        val reset = requireNotNull(
+            compose
+                .onNodeWithContentDescription("작품 초기화")
+                .fetchSemanticsNode()
+                .config[SemanticsActions.OnClick]
+                .action,
+        )
+        compose.runOnIdle {
+            setTitle(AnnotatedString("초기화 직전 입력"))
+            reset()
+        }
+        assertEquals("", title.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        assertEquals("", session.model.state.value.title)
+    }
+
+    @Test
+    fun recreatingTheActivityContinuesTheSameSharedLookup() {
+        val response = CompletableDeferred<MetadataLookupResult>()
+        val session = showRegistration(sharedText = ORIGINAL_URL) { response.await() }
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { session.resolvedUrls.isNotEmpty() }
+        val pending = session.model.state.value.metadata
+        assertTrue(pending is RegistrationMetadataState.Loading)
+
+        compose.activityRule.scenario.recreate()
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                SekariTheme(darkTheme = false) {
+                    RegistrationContent(
+                        model = session.model,
+                        snackbar = remember { SnackbarHostState() },
+                        onMessage = {},
+                        onClose = {},
+                        sharedText = ORIGINAL_URL,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("metadataStatus").assertIsDisplayed()
+        assertEquals(pending, session.model.state.value.metadata)
+        response.complete(
+            MetadataLookupResult.Success(
+                WorkMetadataResult(
+                    originalUrl = ORIGINAL_URL,
+                    finalUrl = TARGET_URL,
+                    resolvedPlatform = Platform.KAKAO_PAGE,
+                    metadata = WorkMetadata(title = MetadataCandidate("다시 펼친 작품", ValueSource.HTML)),
+                ),
+            ),
+        )
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { !session.model.state.value.lookingUp }
+        compose.onNodeWithTag("registrationTitle").assertTextContains("다시 펼친 작품")
+        assertFalse(session.model.state.value.titleEdited)
+        assertEquals(listOf(ORIGINAL_URL), session.resolvedUrls)
+    }
+
+    @Test
     fun stoppingTheScreenCancelsTheHttpPhaseBeforeAWebViewExists() {
         val cancelled = AtomicBoolean(false)
         val session = showRegistration {
@@ -1227,7 +1393,6 @@ class RegistrationMetadataIntegrationTest {
         metadataTimeoutMillis: Long = REGISTRATION_METADATA_TIMEOUT_MILLIS,
         loadCoverPreview: suspend (String) -> File? = { null },
         library: LibraryRepository = TestRegistrationRepository(),
-        saved: SavedStateHandle = SavedStateHandle(),
         covers: CoverRepository = TestCoverRepository(CoverStorage(instrumentation.targetContext), loadCoverPreview),
         lookupMetadata: suspend (String) -> MetadataLookupResult = ::target,
     ): Session {
@@ -1238,7 +1403,6 @@ class RegistrationMetadataIntegrationTest {
         instrumentation.runOnMainSync {
             val model = RegistrationViewModel(
                 covers = covers,
-                saved = saved,
                 lookupMetadata = LookupRegistrationMetadataUseCase(
                     repository = WorkMetadataRepository { url ->
                         created.resolvedUrls += url
@@ -1307,6 +1471,16 @@ class RegistrationMetadataIntegrationTest {
     private fun startFetch(rawLink: String = ORIGINAL_URL) {
         compose.onNodeWithTag("link-1").performScrollTo().performTextReplacement(rawLink)
         clickFetchButton()
+    }
+
+    private fun setTextAction(tag: String): (AnnotatedString) -> Boolean {
+        val node = compose.onNodeWithTag(tag).fetchSemanticsNode()
+        return requireNotNull(node.config[SemanticsActions.SetText].action)
+    }
+
+    private fun SemanticsNodeInteraction.clickAction(): () -> Boolean {
+        val node = assertIsEnabled().fetchSemanticsNode()
+        return requireNotNull(node.config[SemanticsActions.OnClick].action)
     }
 
     private fun clickFetchButton() {

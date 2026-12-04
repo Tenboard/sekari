@@ -3,11 +3,14 @@ package io.github.sekari.feature.library.registration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -25,8 +28,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import io.github.sekari.feature.library.SkeletonBlock
+import io.github.sekari.feature.library.rememberSkeletonProgress
 import io.github.sekari.ui.component.BookCover
 import io.github.sekari.ui.component.CoverFileImage
+import io.github.sekari.ui.icon.AppIcon
+import io.github.sekari.ui.icon.AppSymbol
 import java.io.File
 
 private enum class CoverDisplay(
@@ -45,6 +52,7 @@ internal fun RegistrationCoverPicker(
     title: String,
     preview: RegistrationCoverPreview,
     inputLocked: Boolean,
+    shimmer: State<Float>?,
     coverLoading: Boolean,
     enabled: Boolean,
     onPickCover: () -> Unit,
@@ -57,7 +65,7 @@ internal fun RegistrationCoverPicker(
             preview == RegistrationCoverPreview.Loading -> CoverDisplay.LOADING
             preview is RegistrationCoverPreview.Ready && decodeState != CoverDisplay.FAILED -> decodeState
             file != null -> CoverDisplay.SELECTED
-            inputLocked || coverLoading -> CoverDisplay.LOADING
+            shimmer != null || coverLoading -> CoverDisplay.LOADING
             preview == RegistrationCoverPreview.Failed || decodeState == CoverDisplay.FAILED -> CoverDisplay.FAILED
             else -> CoverDisplay.EMPTY
         }
@@ -98,16 +106,30 @@ internal fun RegistrationCoverPicker(
             }
         }
         if (display == CoverDisplay.EMPTY || display == CoverDisplay.FAILED) {
-            Text(
-                text = if (display == CoverDisplay.EMPTY) "표지\n미확인" else "표지\n오류",
+            Column(
                 modifier = Modifier.clearAndSetSemantics {},
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                AppIcon(
+                    symbol = AppSymbol.BOOK,
+                    modifier = Modifier.size(22.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = if (display == CoverDisplay.EMPTY) "표지 선택" else "표지 오류",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         if (coverLoading || (display == CoverDisplay.LOADING && file == null)) {
-            RegistrationSkeleton(modifier = Modifier.fillMaxSize())
+            SkeletonBlock(
+                progress = shimmer ?: rememberSkeletonProgress(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("registrationCoverLoading"),
+            )
         }
     }
 }

@@ -1,7 +1,5 @@
 package io.github.sekari.feature.library.merge
 
-import android.os.Bundle
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.assisted.Assisted
@@ -61,7 +59,6 @@ internal data class MergeFailure(
 @HiltViewModel(assistedFactory = WorkMergeViewModel.Factory::class)
 internal class WorkMergeViewModel @AssistedInject constructor(
     private val repository: WorkMergeRepository,
-    private val savedState: SavedStateHandle,
     @Assisted private val workId: Long,
     @Assisted private val operationId: String,
 ) : ViewModel() {
@@ -88,12 +85,11 @@ internal class WorkMergeViewModel @AssistedInject constructor(
         open()
     }
 
-    private fun open(): Unit =
-        transition(retry = ::open) {
+    private fun open(comparison: MergePage.Compare? = null): Unit =
+        transition(retry = { open(comparison) }) {
             val committed = repository.completedWorkId(operationId)
             if (committed != null) return@transition resultPage(committed)
-            val saved = savedState.get<Bundle>("comparison")
-            if (saved == null) choosePage() else comparePage(saved.getLong("target"), saved)
+            if (comparison == null) choosePage() else comparePage(comparison.pair.secondId, comparison)
         }
 
     private suspend fun choosePage(notice: String? = null): MergePage.Choose {
@@ -111,48 +107,37 @@ internal class WorkMergeViewModel @AssistedInject constructor(
 
     private suspend fun comparePage(
         targetId: Long,
-        saved: Bundle? = null,
+        previous: MergePage.Compare? = null,
     ): MergePage {
         val pair = repository.pair(workId, targetId)
         if (pair.snapshot.works.size != 2) {
-            savedState.remove<Bundle>("comparison")
             return choosePage("상대 작품을 찾을 수 없어요. 다시 선택해 주세요.")
         }
-        val keptId = saved?.getLong("kept")?.takeIf { it == workId || it == targetId } ?: targetId
-        // A restored field selection is valid only while its displayed value still matches.
-        val authorId = saved?.matchingSelection("author", pair.authorOptions.values)
-        val coverId = saved?.matchingSelection("cover", pair.coverOptions.values)
-        return rememberChoice(pair, MergeChoice(keptId, authorId, coverId))
+        if (previous == null) return MergePage.Compare(pair, MergeChoice(targetId))
+        val choice = previous.choice
+        val authorId = choice.authorWorkId?.takeIf { id ->
+            id in pair.authorOptions.values && previous.pair.authorOptions.values[id] == pair.authorOptions.values[id]
+        }
+        val coverId = choice.coverWorkId?.takeIf { id ->
+            id in pair.coverOptions.values && previous.pair.coverOptions.values[id] == pair.coverOptions.values[id]
+        }
+        return MergePage.Compare(pair, choice.copy(authorWorkId = authorId, coverWorkId = coverId))
     }
 
     fun chooseInfo(choice: MergeChoice) {
         val state = _uiState.value
         val page = state.page as? MergePage.Compare ?: return
-        if (!state.busy && state.error == null) _uiState.value = state.copy(page = rememberChoice(page.pair, choice))
-    }
-
-    private fun rememberChoice(
-        pair: MergePair,
-        choice: MergeChoice,
-    ): MergePage.Compare {
-        savedState["comparison"] = Bundle().apply {
-            putLong("target", pair.secondId)
-            putLong("kept", choice.keptWorkId)
-            choice.authorWorkId?.let { putSelection("author", it, pair.authorOptions.values) }
-            choice.coverWorkId?.let { putSelection("cover", it, pair.coverOptions.values) }
-        }
-        return MergePage.Compare(pair, choice)
+        if (!state.busy && state.error == null) _uiState.value = state.copy(page = page.copy(choice = choice))
     }
 
     fun merge() {
         val state = _uiState.value
         val page = state.page as? MergePage.Compare ?: return
         if (state.error != null) return
-        transition(retry = ::open) { resultPage(repository.merge(operationId, page.pair, page.choice)) }
+        transition(retry = { open(page) }) { resultPage(repository.merge(operationId, page.pair, page.choice)) }
     }
 
     private suspend fun resultPage(keptId: Long): MergePage.Merged {
-        savedState.remove<Bundle>("comparison")
         val completed = MergePage.Merged(keptId)
         _uiState.value = _uiState.value.copy(page = completed)
         val result = requireNotNull(repository.loadWork(keptId)) { "남긴 작품을 찾을 수 없어요." }
@@ -177,8 +162,7 @@ internal class WorkMergeViewModel @AssistedInject constructor(
     ) = ifIdle {
         when (val page = _uiState.value.page) {
             is MergePage.Compare -> {
-                savedState.remove<Bundle>("comparison")
-                transition(retry = ::open) { choosePage() }
+                transition(retry = { open() }) { choosePage() }
             }
 
             is MergePage.Merged -> {
@@ -209,22 +193,4 @@ internal class WorkMergeViewModel @AssistedInject constructor(
             }
         }
     }
-}
-
-private fun Bundle.putSelection(
-    key: String,
-    id: Long,
-    options: Map<Long, String>,
-) {
-    val value = options[id] ?: return
-    putLong(key, id)
-    putString("${key}Value", value)
-}
-
-private fun Bundle.matchingSelection(
-    key: String,
-    options: Map<Long, String>,
-): Long? {
-    val savedValue = getString("${key}Value") ?: return null
-    return getLong(key).takeIf { options[it] == savedValue }
 }

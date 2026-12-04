@@ -2,6 +2,7 @@ package io.github.sekari.data.repository
 
 import android.database.sqlite.SQLiteConstraintException
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.CoverStorage
@@ -75,6 +76,33 @@ class WorkDeletionRepositoryTest {
                 shared.delete()
                 exclusive.delete()
             }
+        }
+
+    @Test
+    fun deletingOneThousandWorksRollsBackTheFirstChunkWhenTheLastWorkFails() =
+        runBlocking {
+            val workIds = db.withTransaction {
+                List(1_000) { index -> dao.insertWork(Work(title = "작품 $index", kind = "COMIC")) }
+            }
+            db.openHelper.writableDatabase.execSQL(
+                """
+                CREATE TRIGGER fail_last_work BEFORE DELETE ON works
+                WHEN OLD.id = ${workIds.last()} AND (SELECT COUNT(*) FROM works) = 1
+                BEGIN
+                    SELECT RAISE(ABORT, 'last work deletion failed');
+                END
+                """.trimIndent(),
+            )
+
+            val selected = workIds.toSet()
+            try {
+                repository.deleteWorks(selected)
+                fail("Expected the last work deletion to fail")
+            } catch (error: SQLiteConstraintException) {
+                assertTrue(error.message.orEmpty().contains("last work deletion failed"))
+            }
+            val remainingWorks = dao.observeWorks().first()
+            assertEquals(selected, remainingWorks.map { it.id }.toSet())
         }
 
     private suspend fun seed(cover: String): Long {

@@ -179,6 +179,9 @@ interface LibraryDao {
     @Query("SELECT EXISTS(SELECT 1 FROM works WHERE coverFileName = :fileName)")
     suspend fun isCoverInUse(fileName: String): Boolean
 
+    @Query("SELECT DISTINCT coverFileName FROM works WHERE coverFileName IS NOT NULL")
+    suspend fun referencedCoverNames(): List<String>
+
     @Query("SELECT DISTINCT coverFileName FROM works WHERE id IN (:ids) AND coverFileName IS NOT NULL")
     suspend fun coverNamesForWorks(ids: List<Long>): List<String>
 

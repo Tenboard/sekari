@@ -1,6 +1,8 @@
 package io.github.sekari
 
 import android.database.sqlite.SQLiteDatabase
+import android.os.Build
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
@@ -32,6 +34,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 @RunWith(AndroidJUnit4::class)
@@ -74,6 +78,35 @@ class WorkDeletionNavigationTest {
         card(first).assertDoesNotExist()
         card(second).assertDoesNotExist()
         card(kept).assertIsDisplayed()
+    }
+
+    @Test
+    fun deletingOneWorkTwiceRestartsTheSnackbarTimeout() {
+        register(first)
+        register(second)
+        val message = "작품 1개를 서재에서 삭제했어요."
+        val timeout = shortSnackbarTimeout()
+
+        fun deleteOne(title: String) {
+            card(title).performSemanticsAction(SemanticsActions.OnLongClick)
+            compose.onNodeWithText("삭제").performClick()
+            dialogText("작품 삭제").performClick()
+            compose.waitUntil(5.seconds.inWholeMilliseconds) {
+                compose.onAllNodesWithContentDescription("$title, 만화").fetchSemanticsNodes().isEmpty()
+            }
+        }
+
+        deleteOne(first)
+        awaitText(message)
+        compose.mainClock.advanceTimeBy((timeout / 2).inWholeMilliseconds)
+        compose.onNodeWithText(message).assertIsDisplayed()
+        deleteOne(second)
+
+        // Past the first snackbar's deadline, still within the second one's display time.
+        compose.mainClock.advanceTimeBy((timeout * 2 / 3).inWholeMilliseconds)
+        compose.onNodeWithText(message).assertIsDisplayed()
+        compose.mainClock.advanceTimeBy((timeout / 2).inWholeMilliseconds)
+        compose.onNodeWithText(message).assertDoesNotExist()
     }
 
     @Test
@@ -157,6 +190,17 @@ class WorkDeletionNavigationTest {
 
     private fun awaitText(text: String) {
         compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun shortSnackbarTimeout(): Duration {
+        val shortDuration = 4.seconds
+        if (Build.VERSION.SDK_INT < 29) return shortDuration
+        val accessibility = compose.activity.getSystemService(AccessibilityManager::class.java)
+        return accessibility
+            .getRecommendedTimeoutMillis(
+                shortDuration.inWholeMilliseconds.toInt(),
+                AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_ICONS,
+            ).milliseconds
     }
 
     @After

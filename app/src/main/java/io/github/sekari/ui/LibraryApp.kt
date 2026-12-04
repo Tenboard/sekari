@@ -75,10 +75,10 @@ internal fun LibraryApp(
         }
     onTheme(dark)
     val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(key1 = message) {
-        message?.let {
-            snackbar.showSnackbar(it)
-            appModel.clearMessage()
+    message?.let { current ->
+        LaunchedEffect(key1 = current.id) {
+            snackbar.showSnackbar(message = current.text)
+            appModel.clearMessage(current)
         }
     }
     SekariTheme(darkTheme = dark) {

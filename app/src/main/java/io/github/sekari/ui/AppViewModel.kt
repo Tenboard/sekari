@@ -11,27 +11,33 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.stateIn
+import java.util.UUID
 import javax.inject.Inject
+
+data class AppMessage(
+    val id: UUID,
+    val text: String,
+)
 
 @HiltViewModel
 class AppViewModel @Inject constructor(
     themeSettings: ThemeSettingsRepository,
 ) : ViewModel() {
-    private val _message = MutableStateFlow<String?>(null)
-    val message: StateFlow<String?> = _message.asStateFlow()
+    private val _message = MutableStateFlow<AppMessage?>(null)
+    val message: StateFlow<AppMessage?> = _message.asStateFlow()
 
     val theme: StateFlow<ThemeMode> =
         themeSettings.theme
             .catch {
-                _message.value = "테마 설정을 읽지 못해 시스템 설정을 사용합니다."
+                notify("테마 설정을 읽지 못해 시스템 설정을 사용합니다.")
                 emit(ThemeMode.SYSTEM)
             }.stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.SYSTEM)
 
-    fun notify(value: String) {
-        _message.value = value
+    fun notify(text: String) {
+        _message.value = AppMessage(id = UUID.randomUUID(), text = text)
     }
 
-    fun clearMessage() {
-        _message.value = null
+    fun clearMessage(shown: AppMessage) {
+        _message.compareAndSet(shown, null)
     }
 }

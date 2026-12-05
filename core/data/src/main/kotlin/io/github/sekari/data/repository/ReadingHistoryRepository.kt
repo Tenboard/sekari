@@ -1,0 +1,10 @@
+package io.github.sekari.data.repository
+
+import io.github.sekari.data.ReadingHistoryEntry
+import kotlinx.coroutines.flow.Flow
+
+interface ReadingHistoryRepository {
+    fun observeHistory(): Flow<List<ReadingHistoryEntry>>
+
+    suspend fun record(entry: ReadingHistoryEntry)
+}

@@ -391,6 +391,32 @@ class RegistrationResultTest {
         detailText("네이버 시리즈").assertHasClickAction()
     }
 
+    @Test
+    fun openingARangeAndTheSameIndividualVolumeTwicePersistsThreeVisits() {
+        registerWork(includeEpisode = false)
+        val workId = workIdFor(title)
+        compose.onNodeWithContentDescription(title, substring = true).performClick()
+        val ridiAppUrl = "ridi://ContentsHome/1019109406/share"
+        assertOpensUrl(detailText("1~3권"), ridiAppUrl)
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("묶음 정렬").performClick()
+        compose.onNodeWithText("권·화 개별 보기").performClick()
+        repeat(2) { assertOpensUrl(detailText("3권"), ridiAppUrl) }
+
+        fun storedSelections() =
+            SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                db
+                    .rawQuery(
+                        "SELECT platform, url, selectionLabel FROM reading_history WHERE workId = ? ORDER BY id",
+                        arrayOf(workId.toString()),
+                    ).use { rows ->
+                        buildList { while (rows.moveToNext()) add(Triple(rows.getString(0), rows.getString(1), rows.getString(2))) }
+                    }
+            }
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { storedSelections().size >= 3 }
+        assertEquals(listOf("1~3권", "3권", "3권").map { Triple("RIDI", volumeUrl, it) }, storedSelections())
+    }
+
     private fun assertOpensUrl(
         item: SemanticsNodeInteraction,
         expectedUrl: String,

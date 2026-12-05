@@ -9,6 +9,8 @@ import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.CoverRepositoryImpl
 import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.data.repository.LibraryRepositoryImpl
+import io.github.sekari.data.repository.ReadingHistoryRepository
+import io.github.sekari.data.repository.ReadingHistoryRepositoryImpl
 import io.github.sekari.data.repository.WorkDeletionRepository
 import io.github.sekari.data.repository.WorkDeletionRepositoryImpl
 import io.github.sekari.data.repository.WorkMergeRepository
@@ -28,6 +30,9 @@ internal abstract class DataModule {
     @Binds
     @Singleton
     abstract fun bindLibraryRepository(repository: LibraryRepositoryImpl): LibraryRepository
+
+    @Binds
+    abstract fun bindReadingHistoryRepository(repository: ReadingHistoryRepositoryImpl): ReadingHistoryRepository
 
     @Binds
     abstract fun bindWorkDeletionRepository(repository: WorkDeletionRepositoryImpl): WorkDeletionRepository

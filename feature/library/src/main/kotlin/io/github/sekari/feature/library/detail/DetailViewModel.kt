@@ -1,5 +1,6 @@
 package io.github.sekari.feature.library.detail
 
+import android.database.SQLException
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -9,11 +10,13 @@ import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.sekari.data.EditionUnit
+import io.github.sekari.data.ReadingHistoryEntry
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.WorkInfoEdit
 import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.data.repository.NaverSeriesLinkRepository
+import io.github.sekari.data.repository.ReadingHistoryRepository
 import io.github.sekari.domain.model.HoldingGrouping
 import io.github.sekari.domain.model.LibraryHoldingRange
 import io.github.sekari.domain.model.LibraryHoldingUnit
@@ -45,6 +48,7 @@ internal class DetailViewModel @AssistedInject constructor(
     @Assisted private val workId: Long,
     observeWorkDetail: ObserveWorkDetailUseCase,
     private val library: LibraryRepository,
+    private val history: ReadingHistoryRepository,
     private val covers: CoverRepository,
     private val naverSeriesLinks: NaverSeriesLinkRepository,
     private val groupingSettings: HoldingGroupingSettingsRepository,
@@ -113,6 +117,18 @@ internal class DetailViewModel @AssistedInject constructor(
     }
 
     fun savedCoverFile(fileName: String): File? = covers.savedFileFor(fileName)
+
+    // The external launch has succeeded. A new tap or leaving detail must not cancel its insert.
+    suspend fun recordLinkOpened(entry: ReadingHistoryEntry): Boolean =
+        withContext(NonCancellable) {
+            try {
+                history.record(entry)
+                true
+            } catch (error: SQLException) {
+                Log.w("Sekari", "Could not save link history", error)
+                false
+            }
+        }
 
     fun updateWorkInfo(
         edit: WorkInfoEdit,

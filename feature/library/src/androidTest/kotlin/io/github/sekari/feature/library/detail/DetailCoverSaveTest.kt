@@ -3,12 +3,25 @@ package io.github.sekari.feature.library.detail
 import android.content.ContextWrapper
 import android.database.sqlite.SQLiteException
 import android.net.Uri
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.v2.runAndroidComposeUiTest
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.CoverStorage
+import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.di.MetadataModule
+import io.github.sekari.data.model.NewWorkItem
 import io.github.sekari.data.model.NewWorkRequest
+import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.WorkFieldEdit
 import io.github.sekari.data.model.WorkInfoEdit
 import io.github.sekari.data.repository.CoverRepository
@@ -40,6 +53,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
+import kotlin.time.Duration.Companion.seconds
 
 @RunWith(AndroidJUnit4::class)
 class DetailCoverSaveTest {
@@ -194,6 +208,67 @@ class DetailCoverSaveTest {
             assertFalse(preview.exists())
         }
 
+    @Test
+    fun recordsOneVisitWithTheNewCoverWhenCoverChangesWhileOpeningLink() =
+        runAndroidComposeUiTest<ComponentActivity> {
+            val seriesUrl = "https://series.naver.com/comic/detail.series?productNo=30"
+            library.repository.addToWork(
+                workId,
+                NewWorkRequest(
+                    title = "이전 제목",
+                    kind = "COMIC",
+                    items = listOf(NewWorkItem(Platform.NAVER_SERIES, EditionUnit.VOLUME, seriesUrl, ranges = listOf(1L..3L))),
+                ),
+            )
+            createModel { write -> write() }
+            val linkResult = CompletableDeferred<Boolean>()
+            setContent {
+                val state by model.uiState.collectAsStateWithLifecycle()
+                DetailScreen(
+                    state = state,
+                    savedCoverFile = model::savedCoverFile,
+                    onClose = {},
+                    onAddRange = { _, _, _ -> },
+                    onAddPlatform = { _, _, _, _ -> },
+                    onUpdateWorkInfo = model::updateWorkInfo,
+                    onOpenLink = { platform, url ->
+                        assertEquals(Platform.NAVER_SERIES.name, platform)
+                        assertEquals(seriesUrl, url)
+                        linkResult.await()
+                    },
+                    onLinkOpened = model::recordLinkOpened,
+                )
+            }
+            waitUntil(timeoutMillis = 5.seconds.inWholeMilliseconds) { onAllNodesWithText("1~3권").fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithText("1~3권").performClick()
+            onNodeWithContentDescription("링크를 여는 중", useUnmergedTree = true).assertIsDisplayed()
+            save()
+            waitUntil(timeoutMillis = 5.seconds.inWholeMilliseconds) { model.saveState.value !is DetailSaveState.Saving }
+            assertTrue(model.saveState.value.toString(), model.saveState.value is DetailSaveState.Saved)
+            assertFalse(original.exists())
+            val newCover = savedFiles().single()
+            assertTrue(
+                library.history
+                    .observeHistory()
+                    .first()
+                    .isEmpty(),
+            )
+            linkResult.complete(true)
+            waitUntil(timeoutMillis = 5.seconds.inWholeMilliseconds) {
+                onAllNodesWithContentDescription("링크를 여는 중", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+            }
+            val visit = library.history
+                .observeHistory()
+                .first()
+                .single()
+            assertEquals(workId, visit.workId)
+            assertEquals(Platform.NAVER_SERIES.name, visit.platform)
+            assertEquals(seriesUrl, visit.url)
+            assertEquals("1~3권", visit.selectionLabel)
+            assertEquals(newCover.name, visit.coverFileName)
+            assertArrayEquals(replacementBytes, newCover.readBytes())
+        }
+
     private fun createModel(aroundWrite: suspend (suspend () -> String?) -> String?) {
         val repository = object : LibraryRepository by library.repository {
             override suspend fun updateWorkInfo(
@@ -221,6 +296,7 @@ class DetailCoverSaveTest {
             workId = workId,
             observeWorkDetail = ObserveWorkDetailUseCase(repository),
             library = repository,
+            history = library.history,
             covers = covers,
             naverSeriesLinks = NaverSeriesLinkRepository(MetadataModule.provideHtmlFetcher()),
             groupingSettings = HoldingGroupingSettingsRepository(context),

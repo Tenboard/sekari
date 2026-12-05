@@ -62,6 +62,7 @@ fun DetailRoute(
         onGroupingChange = model::setGrouping,
         groupingError = groupingError,
         onClearGroupingError = model::clearGroupingError,
+        onLinkOpened = model::recordLinkOpened,
         onOpenLink = { platform, url ->
             openPlatformLink(
                 context = context,

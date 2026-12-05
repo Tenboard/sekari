@@ -140,6 +140,12 @@ data class PlatformLinkWithRanges(
 
 @Dao
 interface LibraryDao {
+    @Insert
+    suspend fun insertHistory(entry: ReadingHistoryEntry)
+
+    @Query("SELECT * FROM reading_history ORDER BY openedAt DESC, id DESC")
+    fun observeHistory(): Flow<List<ReadingHistoryEntry>>
+
     @Query("SELECT * FROM works ORDER BY id DESC")
     fun observeWorks(): Flow<List<Work>>
 
@@ -176,10 +182,16 @@ interface LibraryDao {
     @Update
     suspend fun updateWork(work: Work)
 
-    @Query("SELECT EXISTS(SELECT 1 FROM works WHERE coverFileName = :fileName)")
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM works WHERE coverFileName = :fileName) " +
+            "OR EXISTS(SELECT 1 FROM reading_history WHERE coverFileName = :fileName)",
+    )
     suspend fun isCoverInUse(fileName: String): Boolean
 
-    @Query("SELECT DISTINCT coverFileName FROM works WHERE coverFileName IS NOT NULL")
+    @Query(
+        "SELECT coverFileName FROM works WHERE coverFileName IS NOT NULL " +
+            "UNION SELECT coverFileName FROM reading_history WHERE coverFileName IS NOT NULL",
+    )
     suspend fun referencedCoverNames(): List<String>
 
     @Query("SELECT DISTINCT coverFileName FROM works WHERE id IN (:ids) AND coverFileName IS NOT NULL")
@@ -310,7 +322,7 @@ interface LibraryDao {
 @Database(
     entities = [
         Work::class, Edition::class, PlatformLink::class, HoldingRange::class,
-        WorkMergeCommit::class,
+        WorkMergeCommit::class, ReadingHistoryEntry::class,
     ],
     version = 1,
     exportSchema = true,

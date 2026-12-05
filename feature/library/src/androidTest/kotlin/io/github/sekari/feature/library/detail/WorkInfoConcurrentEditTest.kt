@@ -50,6 +50,7 @@ class WorkInfoConcurrentEditTest {
             workId = workId,
             observeWorkDetail = ObserveWorkDetailUseCase(library.repository),
             library = library.repository,
+            history = library.history,
             covers = TestCoverRepository(CoverStorage(context)),
             naverSeriesLinks = NaverSeriesLinkRepository(MetadataModule.provideHtmlFetcher()),
             groupingSettings = HoldingGroupingSettingsRepository(context),

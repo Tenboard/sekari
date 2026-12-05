@@ -18,6 +18,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "works")
@@ -140,11 +141,14 @@ data class PlatformLinkWithRanges(
 
 @Dao
 interface LibraryDao {
-    @Insert
-    suspend fun insertHistory(entry: ReadingHistoryEntry)
+    @Upsert
+    suspend fun upsertHistory(entry: ReadingHistoryEntry)
 
-    @Query("SELECT * FROM reading_history ORDER BY openedAt DESC, id DESC")
-    fun observeHistory(): Flow<List<ReadingHistoryEntry>>
+    @Query("SELECT * FROM reading_history WHERE workId = :workId")
+    suspend fun findHistory(workId: Long): ReadingHistoryEntry?
+
+    @Query("SELECT * FROM reading_history ORDER BY openedAt DESC, workId DESC")
+    fun observeLatestVisitPerWork(): Flow<List<ReadingHistoryEntry>>
 
     @Query("SELECT * FROM works ORDER BY id DESC")
     fun observeWorks(): Flow<List<Work>>

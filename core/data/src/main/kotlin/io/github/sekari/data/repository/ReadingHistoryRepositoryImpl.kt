@@ -11,11 +11,14 @@ internal class ReadingHistoryRepositoryImpl @Inject constructor(
 ) : ReadingHistoryRepository {
     private val dao = database.dao()
 
-    override fun observeHistory(): Flow<List<ReadingHistoryEntry>> = dao.observeHistory()
+    override fun observeLatestVisitPerWork(): Flow<List<ReadingHistoryEntry>> = dao.observeLatestVisitPerWork()
 
     override suspend fun record(entry: ReadingHistoryEntry) =
         database.withTransaction {
-            val currentCover = dao.findWork(entry.workId)?.coverFileName
-            dao.insertHistory(entry.copy(coverFileName = currentCover))
+            val previous = dao.findHistory(entry.workId)
+            if (previous != null && previous.openedAt > entry.openedAt) return@withTransaction
+            val work = dao.findWork(entry.workId)
+            val cover = if (work == null) previous?.coverFileName else work.coverFileName
+            dao.upsertHistory(entry.copy(coverFileName = cover))
         }
 }

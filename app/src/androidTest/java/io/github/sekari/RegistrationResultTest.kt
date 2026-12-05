@@ -392,29 +392,71 @@ class RegistrationResultTest {
     }
 
     @Test
-    fun openingARangeAndTheSameIndividualVolumeTwicePersistsThreeVisits() {
+    fun openingAnIndividualVolumeReplacesTheRangeAndARepeatUpdatesItsTime() {
         registerWork(includeEpisode = false)
         val workId = workIdFor(title)
         compose.onNodeWithContentDescription(title, substring = true).performClick()
         val ridiAppUrl = "ridi://ContentsHome/1019109406/share"
         assertOpensUrl(detailText("1~3권"), ridiAppUrl)
+        awaitRidiVisit(workId, "1~3권")
         compose.onNodeWithContentDescription("더보기").performClick()
         compose.onNodeWithText("묶음 정렬").performClick()
         compose.onNodeWithText("권·화 개별 보기").performClick()
-        repeat(2) { assertOpensUrl(detailText("3권"), ridiAppUrl) }
+        assertOpensUrl(detailText("3권"), ridiAppUrl)
+        val firstOpen = awaitRidiVisit(workId, "3권")
+        assertOpensUrl(detailText("3권"), ridiAppUrl)
+        awaitRidiVisit(workId, "3권", after = firstOpen)
+    }
 
-        fun storedSelections() =
+    @Test
+    fun historyTabReopensTheLatestRangeAndKeepsOneRowForTheWork() {
+        registerWork(includeEpisode = false)
+        val workId = workIdFor(title)
+        compose.onNodeWithContentDescription(title, substring = true).performClick()
+        val appUrl = "ridi://ContentsHome/1019109406/share"
+        assertOpensUrl(detailText("1~3권"), appUrl)
+        val firstOpen = awaitRidiVisit(workId, "1~3권")
+        pressBack()
+        compose.onNodeWithTag("tab-HISTORY").performClick()
+
+        val row = hasText(title) and hasText("리디 · 1~3권")
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodes(row).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText("오늘").assertIsDisplayed()
+        assertOpensUrl(compose.onNode(row), appUrl)
+        awaitRidiVisit(workId, "1~3권", after = firstOpen)
+        compose.onAllNodesWithText(title).assertCountEquals(1)
+
+        compose.onNodeWithTag("tab-MORE").performClick()
+        compose.onNodeWithTag("historyList").assertDoesNotExist()
+        compose.onNodeWithTag("tab-HISTORY").performClick()
+        compose.onNode(row).assertIsDisplayed()
+        compose.onAllNodesWithText(title).assertCountEquals(1)
+        compose.onNodeWithTag("historySkeleton").assertDoesNotExist()
+    }
+
+    private fun awaitRidiVisit(
+        workId: Long,
+        selection: String,
+        after: Long = 0L,
+    ): Long {
+        var openedAt = 0L
+        compose.waitUntil(5.seconds.inWholeMilliseconds) {
             SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
                 db
                     .rawQuery(
-                        "SELECT platform, url, selectionLabel FROM reading_history WHERE workId = ? ORDER BY id",
+                        "SELECT platform, url, selectionLabel, openedAt FROM reading_history WHERE workId = ?",
                         arrayOf(workId.toString()),
                     ).use { rows ->
-                        buildList { while (rows.moveToNext()) add(Triple(rows.getString(0), rows.getString(1), rows.getString(2))) }
+                        if (rows.count == 1 && rows.moveToFirst() && rows.getString(2) == selection) {
+                            assertEquals("RIDI", rows.getString(0))
+                            assertEquals(volumeUrl, rows.getString(1))
+                            openedAt = rows.getLong(3)
+                        }
                     }
             }
-        compose.waitUntil(5.seconds.inWholeMilliseconds) { storedSelections().size >= 3 }
-        assertEquals(listOf("1~3권", "3권", "3권").map { Triple("RIDI", volumeUrl, it) }, storedSelections())
+            openedAt > after
+        }
+        return openedAt
     }
 
     private fun assertOpensUrl(

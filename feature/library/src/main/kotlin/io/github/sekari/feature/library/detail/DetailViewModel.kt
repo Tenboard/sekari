@@ -1,6 +1,5 @@
 package io.github.sekari.feature.library.detail
 
-import android.database.SQLException
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -22,6 +21,7 @@ import io.github.sekari.domain.model.LibraryHoldingRange
 import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.domain.model.LibraryWorkDetail
 import io.github.sekari.domain.usecase.ObserveWorkDetailUseCase
+import io.github.sekari.feature.library.history.recordOpenedLink
 import io.github.sekari.settings.HoldingGroupingSettingsRepository
 import io.github.sekari.settings.PlatformPrioritySettings
 import io.github.sekari.settings.PlatformPrioritySettingsRepository
@@ -118,17 +118,7 @@ internal class DetailViewModel @AssistedInject constructor(
 
     fun savedCoverFile(fileName: String): File? = covers.savedFileFor(fileName)
 
-    // The external launch has succeeded. A new tap or leaving detail must not cancel its insert.
-    suspend fun recordLinkOpened(entry: ReadingHistoryEntry): Boolean =
-        withContext(NonCancellable) {
-            try {
-                history.record(entry)
-                true
-            } catch (error: SQLException) {
-                Log.w("Sekari", "Could not save link history", error)
-                false
-            }
-        }
+    suspend fun recordLinkOpened(entry: ReadingHistoryEntry): Boolean = history.recordOpenedLink(entry)
 
     fun updateWorkInfo(
         edit: WorkInfoEdit,

@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "2e914cf0de4954a05cd1ab36ecfff983",
+    "identityHash": "aa9775eb282a51d5b53b5c3ecf6e7daa",
     "entities": [
       {
         "tableName": "works",
@@ -286,14 +286,8 @@
       },
       {
         "tableName": "reading_history",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `workId` INTEGER NOT NULL, `title` TEXT NOT NULL, `coverFileName` TEXT, `platform` TEXT NOT NULL, `url` TEXT NOT NULL, `selectionLabel` TEXT, `openedAt` INTEGER NOT NULL)",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`workId` INTEGER NOT NULL, `title` TEXT NOT NULL, `coverFileName` TEXT, `platform` TEXT NOT NULL, `url` TEXT NOT NULL, `selectionLabel` TEXT, `openedAt` INTEGER NOT NULL, PRIMARY KEY(`workId`))",
         "fields": [
-          {
-            "fieldPath": "id",
-            "columnName": "id",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
           {
             "fieldPath": "workId",
             "columnName": "workId",
@@ -336,21 +330,12 @@
           }
         ],
         "primaryKey": {
-          "autoGenerate": true,
+          "autoGenerate": false,
           "columnNames": [
-            "id"
+            "workId"
           ]
         },
         "indices": [
-          {
-            "name": "index_reading_history_workId",
-            "unique": false,
-            "columnNames": [
-              "workId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_reading_history_workId` ON `${TABLE_NAME}` (`workId`)"
-          },
           {
             "name": "index_reading_history_openedAt",
             "unique": false,
@@ -365,7 +350,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '2e914cf0de4954a05cd1ab36ecfff983')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'aa9775eb282a51d5b53b5c3ecf6e7daa')"
     ]
   }
 }

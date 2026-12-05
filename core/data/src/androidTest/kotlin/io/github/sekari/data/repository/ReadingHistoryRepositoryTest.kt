@@ -9,6 +9,7 @@ import io.github.sekari.data.Work
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,42 +18,52 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class ReadingHistoryRepositoryTest {
     @Test
-    fun reopensSnapshotsNewestFirstAndRetainsTheirCoverReference() {
+    fun reopeningDatabaseKeepsOnlyTheLatestVisitPerWorkAndItsCover() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "history-${UUID.randomUUID()}.db"
-        val cover = "${UUID.randomUUID()}.jpg"
+        val oldCover = "${UUID.randomUUID()}.jpg"
+        val newCover = "${UUID.randomUUID()}.jpg"
         val volume = ReadingHistoryEntry(
             workId = 17,
             title = "같은 작품",
-            coverFileName = cover,
             platform = "RIDI",
             url = "https://ridibooks.com/books/123",
             selectionLabel = "3권",
-            openedAt = 2_000L,
+            openedAt = 1_000L,
         )
         val episode = volume.copy(
             platform = "NAVER_SERIES",
             url = "https://series.naver.com/comic/detail.series?productNo=7",
             selectionLabel = "12화",
+            openedAt = 2_000L,
         )
-        val earlier = volume.copy(selectionLabel = null, openedAt = 1_000L)
+        val otherWork = volume.copy(workId = 18, selectionLabel = null, openedAt = 1_500L)
 
         fun openDatabase() = Room.databaseBuilder(context, LibraryDatabase::class.java, name).build()
         var db = openDatabase()
         try {
             runBlocking {
                 val repository = ReadingHistoryRepositoryImpl(db)
-                db.dao().insertWork(Work(id = volume.workId, title = volume.title, kind = "COMIC", coverFileName = cover))
-                for (visit in listOf(volume, episode, volume, earlier)) repository.record(visit.copy(coverFileName = null))
+                val work = Work(id = volume.workId, title = volume.title, kind = "COMIC", coverFileName = oldCover)
+                db.dao().insertWork(work)
+                db.dao().insertWork(work.copy(id = otherWork.workId, coverFileName = null))
+                repository.record(volume)
+                repository.record(otherWork)
+                assertEquals(oldCover, db.dao().findHistory(work.id)?.coverFileName)
+                db.dao().updateWork(work.copy(coverFileName = newCover))
+                repository.record(episode)
+                repository.record(volume)
+                assertFalse(db.dao().isCoverInUse(oldCover))
                 db.dao().deleteWorks(listOf(volume.workId))
                 db.close()
                 db = openDatabase()
-                val visits = ReadingHistoryRepositoryImpl(db).observeHistory().first()
-                assertEquals(listOf(volume, episode, volume, earlier), visits.map { it.copy(id = 0) })
-                assertEquals(4, visits.map { it.id }.distinct().size)
-                assertTrue(visits[0].id > visits[1].id && visits[1].id > visits[2].id)
-                assertTrue(db.dao().isCoverInUse(cover))
-                assertEquals(listOf(cover), db.dao().referencedCoverNames())
+                val reopened = ReadingHistoryRepositoryImpl(db)
+                assertEquals(listOf(episode.copy(coverFileName = newCover), otherWork), reopened.observeLatestVisitPerWork().first())
+                val revisit = episode.copy(openedAt = 3_000L)
+                reopened.record(revisit)
+                assertEquals(listOf(revisit.copy(coverFileName = newCover), otherWork), reopened.observeLatestVisitPerWork().first())
+                assertTrue(db.dao().isCoverInUse(newCover))
+                assertEquals(listOf(newCover), db.dao().referencedCoverNames())
             }
         } finally {
             db.close()

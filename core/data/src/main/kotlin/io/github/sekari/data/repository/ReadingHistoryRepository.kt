@@ -4,7 +4,7 @@ import io.github.sekari.data.ReadingHistoryEntry
 import kotlinx.coroutines.flow.Flow
 
 interface ReadingHistoryRepository {
-    fun observeHistory(): Flow<List<ReadingHistoryEntry>>
+    fun observeLatestVisitPerWork(): Flow<List<ReadingHistoryEntry>>
 
     suspend fun record(entry: ReadingHistoryEntry)
 }

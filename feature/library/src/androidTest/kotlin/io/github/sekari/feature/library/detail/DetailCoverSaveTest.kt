@@ -249,7 +249,7 @@ class DetailCoverSaveTest {
             val newCover = savedFiles().single()
             assertTrue(
                 library.history
-                    .observeHistory()
+                    .observeLatestVisitPerWork()
                     .first()
                     .isEmpty(),
             )
@@ -258,7 +258,7 @@ class DetailCoverSaveTest {
                 onAllNodesWithContentDescription("링크를 여는 중", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
             }
             val visit = library.history
-                .observeHistory()
+                .observeLatestVisitPerWork()
                 .first()
                 .single()
             assertEquals(workId, visit.workId)

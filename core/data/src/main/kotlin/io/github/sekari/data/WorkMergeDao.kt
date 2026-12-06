@@ -55,6 +55,18 @@ interface WorkMergeDao {
     @Query("SELECT * FROM work_merge_commits WHERE operationId = :operationId")
     suspend fun commit(operationId: String): WorkMergeCommit?
 
+    @Query(
+        """
+        WITH RECURSIVE successors(id) AS (
+            SELECT keptWorkId FROM work_merge_commits WHERE movedWorkId = :movedWorkId
+            UNION
+            SELECT c.keptWorkId FROM work_merge_commits c JOIN successors s ON c.movedWorkId = s.id
+        )
+        SELECT w.* FROM works w JOIN successors s ON w.id = s.id
+        """,
+    )
+    suspend fun findMergedWork(movedWorkId: Long): Work?
+
     @Insert
     suspend fun insertCommit(commit: WorkMergeCommit)
 }

@@ -1,5 +1,7 @@
 package io.github.sekari
 
+import android.app.Activity
+import android.app.Instrumentation
 import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
@@ -36,8 +38,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.intent.IntentStubberRegistry
 import io.github.sekari.data.CoverStorage
 import io.github.sekari.data.validation.MAX_SHARE_LENGTH
+import io.github.sekari.domain.model.HoldingGrouping
 import io.github.sekari.settings.HoldingGroupingSettingsRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -47,6 +51,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.time.Duration.Companion.seconds
 
 @RunWith(AndroidJUnit4::class)
@@ -58,6 +63,61 @@ class WorkMergeNavigationTest {
     private val suffix = UUID.randomUUID().toString().take(8)
     private val source = "처음 작품 $suffix"
     private val target = "상대 작품 $suffix"
+
+    @Test
+    fun mergedHistoryShowsTheKeptTitleAndReopensTheMovedWorksLatestRangeUrl() =
+        runBlocking {
+            val sourceUrl = "https://link.ridi.com/source-$suffix"
+            val targetUrl = "https://link.ridi.com/target-$suffix"
+            val grouping = HoldingGroupingSettingsRepository(context)
+            val previousGrouping = grouping.groupingName.first()
+            val opened = ConcurrentLinkedQueue<String>()
+            IntentStubberRegistry.load { intent ->
+                if (intent.action == Intent.ACTION_VIEW) {
+                    opened.add(requireNotNull(intent.dataString))
+                    Instrumentation.ActivityResult(Activity.RESULT_OK, null)
+                } else {
+                    null
+                }
+            }
+            try {
+                grouping.setGroupingName(HoldingGrouping.RANGE.name)
+                launch().use {
+                    register(target, 4..10, targetUrl)
+                    register(source, 3..7, sourceUrl)
+
+                    fun openRange(
+                        title: String,
+                        label: String,
+                    ) {
+                        openCard(title)
+                        compose.onNodeWithTag("detailList").performScrollToNode(hasText(label))
+                        compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag("detailList"))).performClick()
+                    }
+                    openRange(target, "4~10권")
+                    compose.onNodeWithContentDescription("뒤로 가기").performClick()
+                    openRange(source, "3~7권")
+                    searchTarget()
+                    mergeText("이 내용으로 합치기").performClick()
+                    awaitText("한 작품으로 합쳤어요")
+                    mergeText("작품 정보 보기").performClick()
+                    awaitText("총 8권 보유")
+                    compose.onNodeWithContentDescription("뒤로 가기").performClick()
+                    compose.onNodeWithTag("tab-HISTORY").performClick()
+
+                    val row = hasText(target) and hasText("리디 · 3~7권")
+                    compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodes(row).fetchSemanticsNodes().size == 1 }
+                    compose.onNodeWithText(source).assertDoesNotExist()
+                    compose.onNode(row and hasText("서재에서 삭제됨")).assertDoesNotExist()
+                    compose.onNode(row).assertIsDisplayed().performClick()
+                    compose.waitUntil(5.seconds.inWholeMilliseconds) { opened.size == 3 }
+                    assertEquals(listOf(targetUrl, sourceUrl, sourceUrl), opened.toList())
+                }
+            } finally {
+                IntentStubberRegistry.reset()
+                grouping.setGroupingName(previousGrouping)
+            }
+        }
 
     @Test
     fun confirmedMergeLeavesOneEditableWorkAfterReopening() {
@@ -496,6 +556,7 @@ class WorkMergeNavigationTest {
     private fun register(
         title: String,
         range: IntRange? = null,
+        url: String? = null,
     ) {
         compose.onNodeWithTag("addBook").performClick()
         compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
@@ -508,6 +569,7 @@ class WorkMergeNavigationTest {
             compose.onNodeWithTag("platform-1").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             compose.onNodeWithTag("platform-1-RIDI").performSemanticsAction(SemanticsActions.OnClick)
             compose.onNodeWithTag("platform-1").assertTextContains("리디")
+            url?.let { compose.onNodeWithTag("link-1").performScrollTo().performTextReplacement(it) }
             compose
                 .onNodeWithTag("unit-volume-1")
                 .performScrollTo()

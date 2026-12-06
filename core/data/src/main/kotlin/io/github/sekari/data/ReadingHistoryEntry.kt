@@ -15,7 +15,19 @@ data class ReadingHistoryEntry(
     val url: String,
     val selectionLabel: String?,
     val openedAt: Long,
-)
+) {
+    internal fun forWork(work: Work) = copy(workId = work.id, title = work.title, coverFileName = work.coverFileName)
+
+    internal fun canReplace(previous: ReadingHistoryEntry?): Boolean =
+        when {
+            previous == null -> true
+
+            openedAt != previous.openedAt -> openedAt > previous.openedAt
+
+            // At the same millisecond, keep the surviving work's visit over an absorbed work's visit.
+            else -> workId == previous.workId
+        }
+}
 
 data class ReadingHistoryItem(
     @Embedded val entry: ReadingHistoryEntry,

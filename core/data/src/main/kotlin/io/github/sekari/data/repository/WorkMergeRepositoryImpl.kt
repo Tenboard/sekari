@@ -58,15 +58,27 @@ internal class WorkMergeRepositoryImpl @Inject constructor(
             val retainedEditions = result.editions.mapTo(hashSetOf(), Edition::id)
             dao.deleteEditions(live.snapshot.editions.filter { it.id !in retainedEditions })
             library.updateWork(kept)
+            val historyCovers = mergeReadingHistory(kept, moved.id)
             dao.deleteWork(moved)
             dao.insertCommit(WorkMergeCommit(operationId, kept.id, moved.id))
-            live.snapshot.works
-                .mapNotNull(Work::coverFileName)
+            (live.snapshot.works.mapNotNull(Work::coverFileName) + historyCovers)
                 .distinct()
                 .filter { it != kept.coverFileName }
         }
         database.deleteUnreferencedCovers(covers, discardedCovers)
         return choice.keptWorkId
+    }
+
+    private suspend fun mergeReadingHistory(
+        kept: Work,
+        movedId: Long,
+    ): List<String> {
+        val keptVisit = library.findHistory(kept.id)
+        val movedVisit = library.findHistory(movedId)
+        val latest = movedVisit?.takeIf { it.canReplace(keptVisit) } ?: keptVisit
+        if (latest != null) library.upsertHistory(latest.forWork(kept))
+        if (movedVisit != null) library.deleteVisits(listOf(movedVisit))
+        return listOfNotNull(keptVisit?.coverFileName, movedVisit?.coverFileName)
     }
 
     private suspend fun readPair(

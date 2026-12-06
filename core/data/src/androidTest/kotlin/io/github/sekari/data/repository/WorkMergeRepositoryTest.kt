@@ -10,6 +10,8 @@ import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.HoldingRange
 import io.github.sekari.data.LibraryDatabase
 import io.github.sekari.data.PlatformLink
+import io.github.sekari.data.ReadingHistoryEntry
+import io.github.sekari.data.ReadingHistoryItem
 import io.github.sekari.data.Work
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -38,6 +40,85 @@ class WorkMergeRepositoryTest {
         database.close()
         context.deleteDatabase(name)
     }
+
+    @Test
+    fun finalWorkKeepsTheLatestLaunchEvenWhenHistoryChangesAfterThePreview() =
+        runBlocking {
+            suspend fun check(
+                keptAt: Long?,
+                movedAt: Long?,
+                movedWins: Boolean,
+            ) {
+                val pair = seed()
+                val kept = pair.snapshot.works.single { it.id == pair.secondId }
+                val keptVisit = keptAt?.let { volumeVisit(kept.id, it) }
+                val movedVisit = movedAt?.let {
+                    volumeVisit(pair.firstId, it).copy(platform = "NAVER_SERIES", url = SERIES_URL, selectionLabel = null)
+                }
+                listOfNotNull(keptVisit, movedVisit).forEach { dao.upsertHistory(it) }
+                val choice = MergeChoice(kept.id, authorWorkId = kept.id)
+                merge.merge("history-${kept.id}", pair, choice)
+
+                val winner = if (movedWins) movedVisit else keptVisit
+                assertEquals(winner?.copy(workId = kept.id, title = kept.title), dao.findHistory(kept.id))
+                assertNull(dao.findHistory(pair.firstId))
+            }
+            check(100, 200, movedWins = true)
+            check(200, 100, movedWins = false)
+            check(100, 100, movedWins = false)
+            check(null, 100, movedWins = true)
+            check(100, null, movedWins = false)
+            check(null, null, movedWins = false)
+        }
+
+    @Test
+    fun delayedLaunchFollowsTwoMergesAndOnlyANewerLaunchReplacesTheKeptVisit() =
+        runBlocking {
+            val pair = seed()
+            val lastId = dao.insertWork(Work(title = "최종 작품", kind = "COMIC"))
+            val keptVisit = volumeVisit(lastId, 200).copy(title = "최종 작품")
+            val delayed = volumeVisit(pair.firstId, 300).copy(platform = "NAVER_SERIES", url = SERIES_URL, selectionLabel = "3~7권")
+            dao.upsertHistory(keptVisit)
+            merge.merge("first", pair, MergeChoice(pair.secondId, authorWorkId = pair.firstId))
+            merge.merge("second", merge.pair(pair.secondId, lastId), MergeChoice(lastId))
+            database.close()
+            database = openDatabase()
+
+            val history = ReadingHistoryRepositoryImpl(database)
+            history.record(delayed.copy(openedAt = 100))
+            history.record(delayed.copy(openedAt = keptVisit.openedAt))
+            assertEquals(listOf(keptVisit), history.observeLatestVisitPerWork().first().map { it.entry })
+            history.record(delayed)
+            val finalVisit = delayed.copy(workId = lastId, title = "최종 작품")
+            assertEquals(listOf(ReadingHistoryItem(finalVisit, removedFromLibrary = false)), history.observeLatestVisitPerWork().first())
+        }
+
+    @Test
+    fun deletingTheMergedWorkAppliesThePolicyToItsSingleHistoryRow() =
+        runBlocking {
+            val history = ReadingHistoryRepositoryImpl(database)
+            val deletion = WorkDeletionRepositoryImpl(database, covers)
+            for (deleteHistory in listOf(false, true)) {
+                val pair = seed()
+                val kept = pair.snapshot.works.single { it.id == pair.secondId }
+                val movedVisit = volumeVisit(pair.firstId, 200)
+                history.record(volumeVisit(kept.id, 100))
+                history.record(movedVisit)
+                merge.merge("policy-$deleteHistory", pair, MergeChoice(kept.id, authorWorkId = kept.id))
+                deletion.deleteWorks(setOf(kept.id), deleteHistory)
+
+                val expected = movedVisit.copy(workId = kept.id, title = kept.title)
+                val visits = history.observeLatestVisitPerWork().first().filter { it.entry.workId in setOf(kept.id, pair.firstId) }
+                if (deleteHistory) {
+                    history.record(movedVisit.copy(openedAt = 300))
+                    assertTrue(visits.isEmpty())
+                    assertNull(dao.findHistory(pair.firstId))
+                    assertNull(dao.findHistory(kept.id))
+                } else {
+                    assertEquals(listOf(ReadingHistoryItem(expected, removedFromLibrary = true)), visits)
+                }
+            }
+        }
 
     @Test
     fun loadWorkReturnsOnlyItsRecordsAndMissingCoversFromTheComparison() =
@@ -162,21 +243,39 @@ class WorkMergeRepositoryTest {
             assertNull(merge.completedWorkId("retry"))
 
             val fresh = merge.pair(original.firstId, original.secondId)
+            val movedVisit = volumeVisit(fresh.firstId, 200)
+            val keptVisit = volumeVisit(fresh.secondId, 100)
+            dao.upsertHistory(movedVisit)
+            dao.upsertHistory(keptVisit)
             sql("CREATE TRIGGER stop_merge BEFORE DELETE ON works BEGIN SELECT RAISE(ABORT, 'merge failed'); END")
             expectFailure<SQLiteConstraintException> { merge.merge("retry", fresh, choice) }
             assertNull(merge.completedWorkId("retry"))
             assertEquals(fresh, merge.pair(original.firstId, original.secondId))
+            assertEquals(movedVisit, dao.findHistory(fresh.firstId))
+            assertEquals(keptVisit, dao.findHistory(fresh.secondId))
             sql("DROP TRIGGER stop_merge")
             assertEquals(fresh.secondId, merge.merge("retry", fresh, choice))
             assertEquals(fresh.merged(choice), merge.loadWork(fresh.secondId)?.snapshot)
+            val newer = keptVisit.copy(
+                title = fresh
+                    .merged(choice)
+                    .works
+                    .single()
+                    .title,
+                openedAt = 300,
+            )
+            ReadingHistoryRepositoryImpl(database).record(newer)
+            merge.merge("retry", fresh, choice)
+            assertEquals(newer, dao.findHistory(fresh.secondId))
+            assertNull(dao.findHistory(fresh.firstId))
         }
 
     @Test
     fun onlyUnreferencedCoversAreDeletedAfterCommit() =
         runBlocking {
             val original = seed()
-            val files = List(3) { requireNotNull(covers.savedFileFor("${UUID.randomUUID()}.jpg")) }
-            val (keptCover, sharedCover, discardedCover) = files
+            val files = List(4) { requireNotNull(covers.savedFileFor("${UUID.randomUUID()}.jpg")) }
+            val (keptCover, sharedCover, discardedCover, oldHistoryCover) = files
             try {
                 for (file in files) {
                     file.parentFile?.mkdirs()
@@ -184,15 +283,20 @@ class WorkMergeRepositoryTest {
                 }
                 val kept = requireNotNull(dao.findWork(original.secondId))
                 val moved = requireNotNull(dao.findWork(original.firstId))
-                dao.updateWork(kept.copy(coverFileName = keptCover.name))
-                dao.updateWork(moved.copy(coverFileName = sharedCover.name))
+                dao.updateWork(kept.copy(coverFileName = sharedCover.name))
+                dao.updateWork(moved.copy(coverFileName = keptCover.name))
                 dao.insertWork(Work(title = "같은 표지", kind = "COMIC", coverFileName = sharedCover.name))
-                val choice = MergeChoice(kept.id, authorWorkId = kept.id, coverWorkId = kept.id)
-                merge.merge("shared", merge.pair(moved.id, kept.id), choice)
+                val visit = volumeVisit(moved.id, 200).copy(coverFileName = oldHistoryCover.name)
+                dao.upsertHistory(visit)
+                val keepMovedCover = MergeChoice(kept.id, authorWorkId = kept.id, coverWorkId = moved.id)
+                merge.merge("shared", merge.pair(moved.id, kept.id), keepMovedCover)
                 assertTrue(keptCover.isFile && sharedCover.isFile)
+                assertFalse(oldHistoryCover.exists())
+                assertEquals(visit.copy(workId = kept.id, title = kept.title, coverFileName = keptCover.name), dao.findHistory(kept.id))
 
                 val lastId = dao.insertWork(Work(title = "다른 표지", kind = "COMIC", coverFileName = discardedCover.name))
                 val pair = merge.pair(lastId, kept.id)
+                val choice = keepMovedCover.copy(coverWorkId = kept.id)
                 sql("CREATE TRIGGER stop_commit BEFORE INSERT ON work_merge_commits BEGIN SELECT RAISE(ABORT, 'stop'); END")
                 expectFailure<SQLiteConstraintException> { merge.merge("last", pair, choice) }
                 assertTrue(discardedCover.isFile)
@@ -247,6 +351,18 @@ class WorkMergeRepositoryTest {
 
     private fun openDatabase() = Room.databaseBuilder(context, LibraryDatabase::class.java, name).build()
 
+    private fun volumeVisit(
+        workId: Long,
+        openedAt: Long,
+    ) = ReadingHistoryEntry(
+        workId = workId,
+        title = "합치기 전 제목",
+        platform = "RIDI",
+        url = "https://ridibooks.com/books/202",
+        selectionLabel = "4~10권",
+        openedAt = openedAt,
+    )
+
     private fun sql(statement: String) = database.openHelper.writableDatabase.execSQL(statement)
 
     private suspend inline fun <reified T : Exception> expectFailure(crossinline action: suspend () -> Unit) {
@@ -256,5 +372,6 @@ class WorkMergeRepositoryTest {
 
     private companion object {
         const val SHARED_URL = "https://naver.me/shared"
+        const val SERIES_URL = "https://series.naver.com/comic/detail.series?productNo=1"
     }
 }

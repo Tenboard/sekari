@@ -23,12 +23,14 @@ internal class ReadingHistoryRepositoryImpl @Inject constructor(
 
     override suspend fun record(entry: ReadingHistoryEntry) =
         database.withTransaction {
-            val previous = dao.findHistory(entry.workId)
-            if (previous != null && previous.openedAt > entry.openedAt) return@withTransaction
-            val work = dao.findWork(entry.workId)
-            // A launch that completes after both the work and its history were deleted must stay deleted.
-            if (work == null && previous == null) return@withTransaction
-            val cover = if (work == null) previous?.coverFileName else work.coverFileName
-            dao.upsertHistory(entry.copy(coverFileName = cover))
+            val work = dao.findWork(entry.workId) ?: database.workMergeDao().findMergedWork(entry.workId)
+            val previous = dao.findHistory(work?.id ?: entry.workId)
+            if (!entry.canReplace(previous)) return@withTransaction
+            val visit = when {
+                work != null -> entry.forWork(work)
+                previous != null -> entry.copy(title = previous.title, coverFileName = previous.coverFileName)
+                else -> return@withTransaction
+            }
+            dao.upsertHistory(visit)
         }
 }

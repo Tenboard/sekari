@@ -261,6 +261,7 @@ class DetailCoverSaveTest {
                 .observeLatestVisitPerWork()
                 .first()
                 .single()
+                .entry
             assertEquals(workId, visit.workId)
             assertEquals(Platform.NAVER_SERIES.name, visit.platform)
             assertEquals(seriesUrl, visit.url)

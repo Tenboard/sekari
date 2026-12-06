@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import io.github.sekari.feature.settings.component.SettingItem
 import io.github.sekari.feature.settings.component.ThemeSettingItem
+import io.github.sekari.feature.settings.navigation.SettingsDestination
 import io.github.sekari.settings.ThemeMode
 import io.github.sekari.ui.component.screenPadding
 import io.github.sekari.ui.theme.SekariTheme
@@ -26,6 +27,8 @@ internal fun SettingsScreen(
     onTheme: (ThemeMode) -> Unit,
     priority: PlatformPriorityUiState,
     onOpenPlatformPriority: () -> Unit,
+    deleteHistoryWithWork: Boolean?,
+    onOpenWorkDeletionHistory: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier
@@ -56,6 +59,17 @@ internal fun SettingsScreen(
                     ),
             )
         }
+        item {
+            SettingItem(
+                title = SettingsDestination.WorkDeletionHistory.title,
+                description = deleteHistoryWithWork?.let(::workDeletionHistoryLabel),
+                modifier = Modifier
+                    .clickable(
+                        onClickLabel = "작품 삭제 시 기록 설정 열기",
+                        onClick = onOpenWorkDeletionHistory,
+                    ),
+            )
+        }
     }
 }
 
@@ -72,6 +86,8 @@ private fun SettingsScreenPreview() {
                 onTheme = {},
                 priority = PlatformPriorityUiState(isLoading = false),
                 onOpenPlatformPriority = {},
+                deleteHistoryWithWork = false,
+                onOpenWorkDeletionHistory = {},
             )
         }
     }

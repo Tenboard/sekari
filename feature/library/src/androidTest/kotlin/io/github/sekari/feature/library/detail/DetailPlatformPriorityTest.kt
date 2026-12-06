@@ -222,8 +222,9 @@ class DetailPlatformPriorityTest {
             withTimeout(5.seconds) {
                 library.history
                     .observeLatestVisitPerWork()
-                    .first { it.singleOrNull()?.url == url }
+                    .first { it.singleOrNull()?.entry?.url == url }
                     .single()
+                    .entry
             }
         }
         assertEquals(platform.name, visit.platform)

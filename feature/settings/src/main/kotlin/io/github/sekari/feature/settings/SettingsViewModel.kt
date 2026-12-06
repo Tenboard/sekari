@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.sekari.data.model.Platform
+import io.github.sekari.settings.HistorySettingsRepository
 import io.github.sekari.settings.PlatformPrioritySettings
 import io.github.sekari.settings.PlatformPrioritySettingsRepository
 import io.github.sekari.settings.ThemeMode
@@ -19,12 +20,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.IOException
 import javax.inject.Inject
 
 @HiltViewModel
 internal class SettingsViewModel @Inject constructor(
     private val themeSettings: ThemeSettingsRepository,
     private val prioritySettings: PlatformPrioritySettingsRepository,
+    private val historySettings: HistorySettingsRepository,
 ) : ViewModel() {
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
@@ -60,6 +63,20 @@ internal class SettingsViewModel @Inject constructor(
                         _message.value = "플랫폼 설정을 저장하지 못했습니다. 다시 시도해 주세요."
                     }
                 }
+            }
+        }
+    }
+
+    val deleteHistoryWithWork: StateFlow<Boolean?> = historySettings.deleteHistoryWithWork
+        .catch { _message.value = "기록 설정을 불러오지 못했어요. 설정을 다시 열어 주세요." }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), null)
+
+    fun setDeleteHistoryWithWork(enabled: Boolean) {
+        viewModelScope.launch {
+            try {
+                historySettings.setDeleteHistoryWithWork(enabled)
+            } catch (error: IOException) {
+                _message.value = "기록 설정을 저장하지 못했어요. 다시 시도해 주세요."
             }
         }
     }

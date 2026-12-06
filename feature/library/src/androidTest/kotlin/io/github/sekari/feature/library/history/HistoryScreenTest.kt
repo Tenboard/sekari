@@ -153,7 +153,15 @@ class HistoryScreenTest {
             ).also { library.history.record(it) }
         }
 
-    private fun storedVisits() = runBlocking { library.history.observeLatestVisitPerWork().first() }
+    private fun storedVisits() =
+        runBlocking {
+            library.history
+                .observeLatestVisitPerWork()
+                .first()
+                .map { it.entry }
+        }
+
+    private fun newWork(title: String) = runBlocking { library.repository.saveNewWork(NewWorkRequest(title = title, kind = "COMIC")) }
 
     private fun shelfDetail(visit: ReadingHistoryEntry) =
         runBlocking { requireNotNull(library.repository.observeWorkDetail(visit.workId).first()) }
@@ -272,7 +280,7 @@ class HistoryScreenTest {
         val olderDate = today.minusDays(3)
         val title = "이 제목은 휴대폰 너비에서 두 줄을 넘어갈 만큼 깁니다 ".repeat(4).trimEnd()
         val ridi = ReadingHistoryEntry(
-            workId = 9,
+            workId = newWork(title),
             title = title,
             platform = "RIDI",
             url = "https://ridibooks.com/books/10",
@@ -284,7 +292,7 @@ class HistoryScreenTest {
                 .toEpochMilli(),
         )
         val series = ridi.copy(
-            workId = 10,
+            workId = newWork(title),
             platform = "NAVER_SERIES",
             url = "https://series.naver.com/comic/detail.series?productNo=30",
             selectionLabel = "12화",
@@ -295,7 +303,11 @@ class HistoryScreenTest {
                 .toInstant()
                 .toEpochMilli(),
         )
-        val older = ridi.copy(workId = 11, selectionLabel = null, openedAt = olderDate.atStartOfDay(zone).toInstant().toEpochMilli())
+        val older = ridi.copy(
+            workId = newWork(title),
+            selectionLabel = null,
+            openedAt = olderDate.atStartOfDay(zone).toInstant().toEpochMilli(),
+        )
         val range = ridi.copy(selectionLabel = "1~3권")
         runBlocking {
             for (entry in listOf(older, ridi, series, range, series.copy(workId = ridi.workId))) library.history.record(entry)
@@ -334,7 +346,7 @@ class HistoryScreenTest {
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val visit = ReadingHistoryEntry(
-            workId = 3,
+            workId = newWork("이미 열어 본 작품"),
             title = "이미 열어 본 작품",
             platform = "NAVER_SERIES",
             url = "https://series.naver.com/comic/detail.series?productNo=30",

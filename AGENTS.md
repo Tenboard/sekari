@@ -16,6 +16,11 @@
 - 필요한 아이콘만 `core/ui/src/main/res/drawable/ms_<name>_24.xml`에 추가하고, 공통 `AppSymbol`·`AppIcon`을 통해 사용하세요. 기존 기본값(weight 400, grade 0, fill 0, optical size 24)을 따르며, 출처·변환 내역과 `core/ui/src/main/assets/licenses/material-symbols.txt`의 아이콘 목록을 함께 갱신하세요.
 - 프로젝트 맞춤 설정과 원본 자료의 구분 및 업데이트 절차는 `docs/ui-ux-pro-max.md`에 있습니다. 업데이트 후에도 Compose 기본값과 이 프로젝트 지침을 보존하세요.
 
+## 설정 화면 구성
+
+- 새 설정은 ‘플랫폼 바로가기’처럼 설정 목록에 항목명과 현재 값 요약을 한 행으로 표시하세요. 행을 누르면 해당 항목의 상세 화면으로 이동하고, 라디오 버튼·스위치 등 값을 바꾸는 컨트롤은 상세 화면에 배치하세요.
+- 상단 뒤로 가기와 시스템 뒤로 가기는 모두 설정 목록으로 돌아가야 합니다. 상세에서 변경한 값이 목록 요약과 다시 연 상세 화면에 반영되는지 검증하세요.
+
 ## 시간값 작성 규칙
 
 - 시간 간격·지연·타임아웃은 `kotlin.time.Duration`을 우선 사용하고, `5_000.milliseconds`, `5.seconds`처럼 단위를 명시하세요. `withTimeoutOrNull` 등 `Duration` 오버로드를 지원하는 API에는 단위 없는 숫자 대신 `Duration`을 전달하세요.

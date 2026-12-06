@@ -3,6 +3,7 @@ package io.github.sekari.data.repository
 import androidx.room.withTransaction
 import io.github.sekari.data.LibraryDatabase
 import io.github.sekari.data.ReadingHistoryEntry
+import io.github.sekari.data.ReadingHistoryItem
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 
@@ -11,7 +12,7 @@ internal class ReadingHistoryRepositoryImpl @Inject constructor(
 ) : ReadingHistoryRepository {
     private val dao = database.dao()
 
-    override fun observeLatestVisitPerWork(): Flow<List<ReadingHistoryEntry>> = dao.observeLatestVisitPerWork()
+    override fun observeLatestVisitPerWork(): Flow<List<ReadingHistoryItem>> = dao.observeLatestVisitPerWork()
 
     override suspend fun deleteVisits(visits: List<ReadingHistoryEntry>) = dao.deleteVisits(visits)
 
@@ -20,6 +21,8 @@ internal class ReadingHistoryRepositoryImpl @Inject constructor(
             val previous = dao.findHistory(entry.workId)
             if (previous != null && previous.openedAt > entry.openedAt) return@withTransaction
             val work = dao.findWork(entry.workId)
+            // A launch that completes after both the work and its history were deleted must stay deleted.
+            if (work == null && previous == null) return@withTransaction
             val cover = if (work == null) previous?.coverFileName else work.coverFileName
             dao.upsertHistory(entry.copy(coverFileName = cover))
         }

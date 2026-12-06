@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.model.Platform
+import io.github.sekari.settings.HistorySettingsRepository
 import io.github.sekari.settings.PlatformPrioritySettings
 import io.github.sekari.settings.PlatformPrioritySettingsRepository
 import io.github.sekari.settings.ThemeSettingsRepository
@@ -162,7 +163,14 @@ class SettingsViewModelTest {
 
     private fun newModel(key: String = "settings"): SettingsViewModel =
         onMain {
-            SettingsViewModel(ThemeSettingsRepository(instrumentation.targetContext), repository).also {
+            val historySettings = object : HistorySettingsRepository {
+                override val deleteHistoryWithWork = MutableStateFlow(false)
+
+                override suspend fun setDeleteHistoryWithWork(enabled: Boolean) {
+                    deleteHistoryWithWork.value = enabled
+                }
+            }
+            SettingsViewModel(ThemeSettingsRepository(instrumentation.targetContext), repository, historySettings).also {
                 store.put(key, it)
             }
         }

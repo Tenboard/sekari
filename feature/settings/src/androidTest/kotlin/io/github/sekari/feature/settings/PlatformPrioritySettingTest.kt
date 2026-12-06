@@ -756,6 +756,7 @@ class PlatformPrioritySettingTest {
     fun settingsListShowsTheSummaryAndOpensDetailWithoutToggling() {
         var selectedTheme: ThemeMode? = null
         var opened = 0
+        var historyOpened = 0
         compose.setContent {
             SekariTheme(darkTheme = false) {
                 SettingsScreen(
@@ -764,11 +765,16 @@ class PlatformPrioritySettingTest {
                     onTheme = { selectedTheme = it },
                     priority = PlatformPriorityUiState(settings = PlatformPrioritySettings(enabled = true), isLoading = false),
                     onOpenPlatformPriority = { opened++ },
+                    deleteHistoryWithWork = false,
+                    onOpenWorkDeletionHistory = { historyOpened++ },
                 )
             }
         }
         compose.onNodeWithTag("platformPriorityEnabled").assertDoesNotExist()
         row(Platform.RIDI).assertDoesNotExist()
+        compose.onNodeWithText("기록도 함께 삭제").assertDoesNotExist()
+        compose.onNodeWithText("서재에서 작품을 삭제할 때").assertTextContains("기록 남기기").performClick()
+        compose.runOnIdle { assertEquals(1, historyOpened) }
         compose.onNodeWithText("사용").performClick()
         compose.runOnIdle { assertEquals(1, opened) }
         compose.onNodeWithText("사용").assertIsDisplayed()

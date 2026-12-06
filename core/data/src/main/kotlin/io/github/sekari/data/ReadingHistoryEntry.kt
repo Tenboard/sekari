@@ -1,5 +1,6 @@
 package io.github.sekari.data
 
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -14,4 +15,9 @@ data class ReadingHistoryEntry(
     val url: String,
     val selectionLabel: String?,
     val openedAt: Long,
+)
+
+data class ReadingHistoryItem(
+    @Embedded val entry: ReadingHistoryEntry,
+    val removedFromLibrary: Boolean,
 )

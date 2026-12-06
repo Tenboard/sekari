@@ -74,7 +74,7 @@ internal fun HistoryScreen(
         key1 = state,
         key2 = zone,
     ) {
-        (state as? HistoryState.Ready)?.visits.orEmpty().groupBy { Instant.ofEpochMilli(it.openedAt).atZone(zone).toLocalDate() }
+        (state as? HistoryState.Ready)?.visits.orEmpty().groupBy { Instant.ofEpochMilli(it.entry.openedAt).atZone(zone).toLocalDate() }
     }
     LazyColumn(
         modifier = Modifier
@@ -118,10 +118,11 @@ internal fun HistoryScreen(
                 }
                 items(
                     items = visits,
-                    key = { it.workId },
-                ) { visit ->
+                    key = { it.entry.workId },
+                ) { (visit, removedFromLibrary) ->
                     HistoryRow(
                         visit = visit,
+                        removedFromLibrary = removedFromLibrary,
                         cover = visit.coverFileName?.let(savedCoverFile),
                         zone = zone,
                         checked = if (selected.isEmpty()) null else visit.workId in selected,
@@ -159,6 +160,7 @@ internal fun HistoryDateHeader(label: @Composable () -> Unit) {
 @Composable
 private fun HistoryRow(
     visit: ReadingHistoryEntry,
+    removedFromLibrary: Boolean,
     cover: File?,
     zone: ZoneId,
     checked: Boolean?,
@@ -199,6 +201,7 @@ private fun HistoryRow(
                 text = visit.title,
                 textAlign = TextAlign.Start,
                 style = MaterialTheme.typography.titleMedium,
+                color = if (removedFromLibrary) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -212,6 +215,13 @@ private fun HistoryRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (removedFromLibrary) {
+                Text(
+                    text = "서재에서 삭제됨",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         if (checked == null) {
             IconButton(onClick = onDelete) {

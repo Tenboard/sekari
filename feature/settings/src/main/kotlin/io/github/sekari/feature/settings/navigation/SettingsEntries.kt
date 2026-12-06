@@ -15,6 +15,7 @@ import androidx.navigation3.runtime.metadata
 import androidx.navigation3.ui.NavDisplay
 import io.github.sekari.feature.settings.PlatformPriorityRoute
 import io.github.sekari.feature.settings.SettingsRoute
+import io.github.sekari.feature.settings.WorkDeletionHistoryRoute
 
 private val settingsTransitions = metadata {
     put(NavDisplay.TransitionKey) {
@@ -39,6 +40,16 @@ fun EntryProviderScope<NavKey>.settingsEntries(
                 onMessage = onMessage,
                 activityOwner = activityOwner,
                 onOpenPlatformPriority = { onNavigate(destination, SettingsDestination.PlatformPriority) },
+                onOpenWorkDeletionHistory = { onNavigate(destination, SettingsDestination.WorkDeletionHistory) },
+            )
+        }
+    }
+    entry<SettingsDestination.WorkDeletionHistory>(metadata = settingsTransitions) { destination ->
+        contentWrapper(destination) { padding ->
+            WorkDeletionHistoryRoute(
+                padding = padding,
+                activityOwner = activityOwner,
+                onMessage = onMessage,
             )
         }
     }

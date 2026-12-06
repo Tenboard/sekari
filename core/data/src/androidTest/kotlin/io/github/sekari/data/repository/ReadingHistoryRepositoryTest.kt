@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.LibraryDatabase
 import io.github.sekari.data.ReadingHistoryEntry
+import io.github.sekari.data.ReadingHistoryItem
 import io.github.sekari.data.Work
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -58,10 +59,15 @@ class ReadingHistoryRepositoryTest {
                 db.close()
                 db = openDatabase()
                 val reopened = ReadingHistoryRepositoryImpl(db)
-                assertEquals(listOf(episode.copy(coverFileName = newCover), otherWork), reopened.observeLatestVisitPerWork().first())
+                val retained = ReadingHistoryItem(episode.copy(coverFileName = newCover), removedFromLibrary = true)
+                val present = ReadingHistoryItem(otherWork, removedFromLibrary = false)
+                assertEquals(listOf(retained, present), reopened.observeLatestVisitPerWork().first())
                 val revisit = episode.copy(openedAt = 3_000L)
                 reopened.record(revisit)
-                assertEquals(listOf(revisit.copy(coverFileName = newCover), otherWork), reopened.observeLatestVisitPerWork().first())
+                assertEquals(
+                    listOf(retained.copy(entry = revisit.copy(coverFileName = newCover)), present),
+                    reopened.observeLatestVisitPerWork().first(),
+                )
                 assertTrue(db.dao().isCoverInUse(newCover))
                 assertEquals(listOf(newCover), db.dao().referencedCoverNames())
             }

@@ -85,7 +85,11 @@ internal fun HistoryContent(
                         onClose = model::endSelection,
                         onDelete = {
                             model.requestDeletion(
-                                (state as? HistoryState.Ready)?.visits.orEmpty().filter { it.workId in selected },
+                                (state as? HistoryState.Ready)
+                                    ?.visits
+                                    .orEmpty()
+                                    .map { it.entry }
+                                    .filter { it.workId in selected },
                             )
                         },
                     )

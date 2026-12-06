@@ -14,11 +14,13 @@ internal fun SettingsRoute(
     onMessage: (String) -> Unit,
     activityOwner: ViewModelStoreOwner,
     onOpenPlatformPriority: () -> Unit,
+    onOpenWorkDeletionHistory: () -> Unit,
 ) {
     // Keep pending settings writes alive when this navigation entry is removed.
     val model: SettingsViewModel = viewModel(viewModelStoreOwner = activityOwner)
     val mode by model.theme.collectAsStateWithLifecycle()
     val priority by model.platformPriority.collectAsStateWithLifecycle()
+    val deleteHistoryWithWork by model.deleteHistoryWithWork.collectAsStateWithLifecycle()
     SettingsMessageEffect(
         model = model,
         onMessage = onMessage,
@@ -28,6 +30,8 @@ internal fun SettingsRoute(
         padding = padding,
         onTheme = model::setTheme,
         priority = priority,
+        deleteHistoryWithWork = deleteHistoryWithWork,
+        onOpenWorkDeletionHistory = onOpenWorkDeletionHistory,
         onOpenPlatformPriority = onOpenPlatformPriority,
     )
 }

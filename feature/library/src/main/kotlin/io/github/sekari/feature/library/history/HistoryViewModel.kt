@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.sekari.data.ReadingHistoryEntry
+import io.github.sekari.data.ReadingHistoryItem
 import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.NaverSeriesLinkRepository
 import io.github.sekari.data.repository.ReadingHistoryRepository
@@ -26,7 +27,7 @@ internal sealed interface HistoryState {
     data object Failed : HistoryState
 
     data class Ready(
-        val visits: List<ReadingHistoryEntry>,
+        val visits: List<ReadingHistoryItem>,
     ) : HistoryState
 }
 
@@ -44,7 +45,7 @@ internal class HistoryViewModel @Inject constructor(
 ) : ViewModel() {
     val state: StateFlow<HistoryState> = history
         .observeLatestVisitPerWork()
-        .map<List<ReadingHistoryEntry>, HistoryState>(HistoryState::Ready)
+        .map<List<ReadingHistoryItem>, HistoryState>(HistoryState::Ready)
         .catch { emit(HistoryState.Failed) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds.inWholeMilliseconds), HistoryState.Loading)
 

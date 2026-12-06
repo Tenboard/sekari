@@ -150,8 +150,16 @@ interface LibraryDao {
     @Query("SELECT * FROM reading_history WHERE workId = :workId")
     suspend fun findHistory(workId: Long): ReadingHistoryEntry?
 
-    @Query("SELECT * FROM reading_history ORDER BY openedAt DESC, workId DESC")
-    fun observeLatestVisitPerWork(): Flow<List<ReadingHistoryEntry>>
+    @Query(
+        """
+        SELECT h.*, w.id IS NULL AS removedFromLibrary FROM reading_history h
+        LEFT JOIN works w ON w.id = h.workId ORDER BY h.openedAt DESC, h.workId DESC
+        """,
+    )
+    fun observeLatestVisitPerWork(): Flow<List<ReadingHistoryItem>>
+
+    @Query("SELECT h.* FROM reading_history h JOIN works w ON w.id = h.workId WHERE w.id IN (:ids)")
+    suspend fun historyForExistingWorks(ids: List<Long>): List<ReadingHistoryEntry>
 
     @Query("SELECT * FROM works ORDER BY id DESC")
     fun observeWorks(): Flow<List<Work>>

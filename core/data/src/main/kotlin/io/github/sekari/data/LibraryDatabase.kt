@@ -144,6 +144,9 @@ interface LibraryDao {
     @Upsert
     suspend fun upsertHistory(entry: ReadingHistoryEntry)
 
+    @Delete
+    suspend fun deleteVisits(visits: List<ReadingHistoryEntry>)
+
     @Query("SELECT * FROM reading_history WHERE workId = :workId")
     suspend fun findHistory(workId: Long): ReadingHistoryEntry?
 

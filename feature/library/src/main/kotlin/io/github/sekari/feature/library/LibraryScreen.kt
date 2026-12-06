@@ -183,7 +183,7 @@ internal fun LibraryScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SelectionTopBar(
+internal fun SelectionTopBar(
     count: Int,
     onClose: () -> Unit,
     onDelete: () -> Unit,

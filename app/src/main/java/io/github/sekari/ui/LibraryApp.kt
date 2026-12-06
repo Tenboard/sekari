@@ -104,7 +104,7 @@ internal fun LibraryShell(
 ) {
     val tab = HomeTab.entries.firstOrNull { it.destination == destination }
     val settings = destination as? SettingsDestination
-    val topBarTitle = settings?.title ?: tab?.takeUnless { it == HomeTab.LIBRARY }?.label
+    val topBarTitle = settings?.title ?: tab?.takeIf { it == HomeTab.MORE }?.label
     val useRail = showHomeNavigation && tab != null && LocalWindowInfo.current.containerDpSize.width >= 600.dp
     val shellInsets = when {
         topBarTitle != null -> WindowInsets.safeDrawing

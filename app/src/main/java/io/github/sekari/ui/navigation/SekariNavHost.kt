@@ -200,11 +200,14 @@ internal fun SekariNavHost(
                         }
 
                         SekariDestination.History -> {
-                            Shell(destination = destination) { padding ->
-                                HistoryRoute(
-                                    padding = padding,
-                                    onMessage = onMessage,
-                                    activityOwner = activityOwner,
+                            HistoryRoute(
+                                onMessage = onMessage,
+                                activityOwner = activityOwner,
+                            ) { selecting, content ->
+                                Shell(
+                                    destination = destination,
+                                    showHomeNavigation = !selecting,
+                                    content = content,
                                 )
                             }
                         }

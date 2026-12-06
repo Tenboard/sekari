@@ -1,37 +1,50 @@
 package io.github.sekari.feature.library.history
 
+import android.graphics.Bitmap
+import android.graphics.Color
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.width
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.CoverStorage
+import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.ReadingHistoryEntry
 import io.github.sekari.data.di.MetadataModule
+import io.github.sekari.data.model.NewWorkItem
+import io.github.sekari.data.model.NewWorkRequest
+import io.github.sekari.data.model.Platform
 import io.github.sekari.data.repository.InMemoryLibrary
 import io.github.sekari.data.repository.NaverSeriesLinkRepository
 import io.github.sekari.data.repository.ReadingHistoryRepository
@@ -39,6 +52,7 @@ import io.github.sekari.feature.library.registration.TestCoverRepository
 import io.github.sekari.ui.theme.SekariTheme
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -50,10 +64,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 
 @RunWith(AndroidJUnit4::class)
@@ -63,6 +79,7 @@ class HistoryScreenTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val library = InMemoryLibrary(context)
+    private val coverFiles = mutableListOf<File>()
 
     // Hold the actual Room result until the test has inspected the preceding screen.
     private val delivery = Mutex(locked = true)
@@ -84,17 +101,17 @@ class HistoryScreenTest {
     fun close() {
         model.viewModelScope.cancel()
         library.close()
+        coverFiles.forEach(File::delete)
     }
 
     private fun showHistory(onOpen: (ReadingHistoryEntry) -> Unit = {}) {
         compose.setContent {
-            val state by model.state.collectAsStateWithLifecycle()
             SekariTheme(darkTheme = false) {
                 Box(modifier = Modifier.width(320.dp)) {
-                    HistoryScreen(
-                        state = state,
-                        padding = PaddingValues(0.dp),
-                        savedCoverFile = model::savedCoverFile,
+                    HistoryContent(
+                        model = model,
+                        scaffold = { _, content -> content(PaddingValues(0.dp)) },
+                        cancelOpening = {},
                         onOpen = onOpen,
                     )
                 }
@@ -104,6 +121,132 @@ class HistoryScreenTest {
 
     private fun awaitRoomRead() {
         runBlocking { withTimeout(5.seconds) { roomRead.receive() } }
+    }
+
+    private fun seedVisit(
+        title: String,
+        number: Long,
+        coverFileName: String? = null,
+    ): ReadingHistoryEntry =
+        runBlocking {
+            val ridi = "https://ridibooks.com/books/$number"
+            val series = "https://series.naver.com/comic/detail.series?productNo=$number"
+            val workId = library.repository.saveNewWork(
+                NewWorkRequest(
+                    title = title,
+                    kind = "COMIC",
+                    coverFileName = coverFileName,
+                    items = listOf(
+                        NewWorkItem(Platform.RIDI, EditionUnit.VOLUME, ridi, ranges = listOf(3L..7L)),
+                        NewWorkItem(Platform.NAVER_SERIES, EditionUnit.EPISODE, series, ranges = listOf(10L..12L)),
+                    ),
+                ),
+            )
+            ReadingHistoryEntry(
+                workId = workId,
+                title = title,
+                coverFileName = coverFileName,
+                platform = Platform.RIDI.name,
+                url = ridi,
+                selectionLabel = "3~7권",
+                openedAt = number,
+            ).also { library.history.record(it) }
+        }
+
+    private fun storedVisits() = runBlocking { library.history.observeLatestVisitPerWork().first() }
+
+    private fun shelfDetail(visit: ReadingHistoryEntry) =
+        runBlocking { requireNotNull(library.repository.observeWorkDetail(visit.workId).first()) }
+
+    private fun dialogText(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(isDialog()))
+
+    private fun saveTestCover(color: Int): String {
+        val file = requireNotNull(model.savedCoverFile("${UUID.randomUUID()}.png"))
+        coverFiles.add(file)
+        file.parentFile?.mkdirs()
+        val bitmap = Bitmap.createBitmap(8, 12, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(color)
+        file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        bitmap.recycle()
+        return file.name
+    }
+
+    private fun assertDialogCover(
+        visit: ReadingHistoryEntry,
+        color: Int,
+    ) {
+        val cover = compose.onNode(hasTestTag("historyDeletionCover-${visit.workId}") and hasAnyAncestor(isDialog()))
+        compose.waitUntil(5.seconds.inWholeMilliseconds) {
+            val image = cover.assertIsDisplayed().captureToImage().asAndroidBitmap()
+            image.getPixel(image.width / 2, image.height / 2) == color
+        }
+    }
+
+    @Test
+    fun trashOffersCancelThenDeletesOnlyThatHistoryAndKeepsTheWholeShelfDetail() {
+        val keep = seedVisit("남길 작품", 10)
+        val target = seedVisit("지울 기록의 작품", 20)
+        val before = shelfDetail(target)
+        val visits = storedVisits()
+        val opened = mutableListOf<ReadingHistoryEntry>()
+        delivery.unlock()
+        showHistory { opened.add(it) }
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithText(target.title).fetchSemanticsNodes().isNotEmpty() }
+        val trash = compose.onNodeWithContentDescription("${target.title} 기록 삭제")
+        trash.performTouchInput { click() }
+        dialogText(target.title).assertIsDisplayed()
+        compose.onNodeWithTag("historyDeletionCover-${target.workId}").assertIsDisplayed()
+        dialogText("리디 · 3~7권").assertIsDisplayed()
+        dialogText("취소").performClick()
+        assertEquals(visits, storedVisits())
+        assertTrue(opened.isEmpty())
+        compose.onNodeWithTag("history-${target.workId}").performClick()
+        assertEquals(listOf(target), opened)
+        trash.performClick()
+        dialogText("기록 삭제").performClick()
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithText(target.title).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText(keep.title).assertIsDisplayed()
+        assertEquals(listOf(keep), storedVisits())
+        assertEquals(before, shelfDetail(target))
+    }
+
+    @Test
+    fun longPressSelectsWorksCancelKeepsTheSelectionAndDeletingTheLastRecordShowsEmptyState() {
+        val kept = seedVisit("남길 작품", 11)
+        val second = seedVisit("두 번째 작품", 22, saveTestCover(Color.BLUE))
+        val first = seedVisit("첫 작품", 33, saveTestCover(Color.RED))
+        val before = listOf(first, second, kept).map(::shelfDetail)
+        delivery.unlock()
+        showHistory { error("선택 중에는 플랫폼 링크를 열면 안 됩니다.") }
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithText(first.title).fetchSemanticsNodes().isNotEmpty() }
+        val firstRow = compose.onNodeWithTag("history-${first.workId}")
+        val secondRow = compose.onNodeWithTag("history-${second.workId}")
+        firstRow.performTouchInput { longClick() }
+        firstRow.assertIsOn()
+        secondRow.assertIsOff().performClick()
+        compose.onNodeWithText("2개 선택").assertIsDisplayed()
+        compose.onNodeWithContentDescription("${first.title} 기록 삭제").assertDoesNotExist()
+        compose.onNodeWithText("삭제").performClick()
+        dialogText(first.title).assertIsDisplayed()
+        dialogText(second.title).assertIsDisplayed()
+        assertDialogCover(first, Color.RED)
+        assertDialogCover(second, Color.BLUE)
+        dialogText("취소").performClick()
+        firstRow.assertIsOn()
+        secondRow.assertIsOn()
+        assertEquals(listOf(first, second, kept), storedVisits())
+        compose.onNodeWithText("삭제").performClick()
+        dialogText("기록 삭제").performClick()
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithText(first.title).fetchSemanticsNodes().isEmpty() }
+        assertEquals(listOf(kept), storedVisits())
+        compose.onNodeWithText("2개 선택").assertDoesNotExist()
+        compose.onNodeWithContentDescription("${kept.title} 기록 삭제").performClick()
+        dialogText("기록 삭제").performClick()
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithText("아직 기록이 없어요").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("아직 기록이 없어요").assertIsDisplayed()
+        compose.onNodeWithTag("historySkeleton").assertDoesNotExist()
+        assertTrue(storedVisits().isEmpty())
+        assertEquals(before, listOf(first, second, kept).map(::shelfDetail))
     }
 
     private fun assertFirstLoad() {

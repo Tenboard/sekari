@@ -434,6 +434,30 @@ class RegistrationResultTest {
         compose.onNodeWithTag("historySkeleton").assertDoesNotExist()
     }
 
+    @Test
+    fun historySelectionRetainsConfirmationAcrossRotationAndBackRestoresHomeNavigation() {
+        registerWork(includeEpisode = false)
+        val workId = workIdFor(title)
+        compose.onNodeWithContentDescription(title, substring = true).performClick()
+        assertOpensUrl(detailText("1~3권"), "ridi://ContentsHome/1019109406/share")
+        val openedAt = awaitRidiVisit(workId, "1~3권")
+        pressBack()
+        compose.onNodeWithTag("tab-HISTORY").performClick()
+        val row = compose.onNodeWithTag("history-$workId")
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithTag("history-$workId").fetchSemanticsNodes().isNotEmpty() }
+        row.performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.onNodeWithTag("tab-HISTORY").assertDoesNotExist()
+        compose.onNodeWithText("삭제").performClick()
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithText("이 기록을 삭제할까요?").assertIsDisplayed()
+        compose.onNodeWithText("취소").performClick()
+        compose.onNodeWithText("1개 선택").assertIsDisplayed()
+        pressBack()
+        compose.onNodeWithTag("tab-HISTORY").assertIsSelected()
+        row.assertIsDisplayed()
+        assertEquals(openedAt, awaitRidiVisit(workId, "1~3권"))
+    }
+
     private fun awaitRidiVisit(
         workId: Long,
         selection: String,

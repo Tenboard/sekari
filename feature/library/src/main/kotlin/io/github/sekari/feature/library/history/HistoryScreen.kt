@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,7 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -37,11 +41,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.sekari.data.ReadingHistoryEntry
-import io.github.sekari.feature.library.platformLabel
 import io.github.sekari.ui.component.BookCover
 import io.github.sekari.ui.component.EmptyState
 import io.github.sekari.ui.component.ErrorState
 import io.github.sekari.ui.component.screenPadding
+import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
 import java.io.File
 import java.time.Instant
@@ -59,6 +63,9 @@ internal fun HistoryScreen(
     state: HistoryState,
     padding: PaddingValues,
     savedCoverFile: (String) -> File?,
+    selected: Set<Long>,
+    onToggle: (Long) -> Unit,
+    onDelete: (ReadingHistoryEntry) -> Unit,
     onOpen: (ReadingHistoryEntry) -> Unit,
 ) {
     val now = rememberHistoryCalendar()
@@ -117,6 +124,9 @@ internal fun HistoryScreen(
                         visit = visit,
                         cover = visit.coverFileName?.let(savedCoverFile),
                         zone = zone,
+                        checked = if (selected.isEmpty()) null else visit.workId in selected,
+                        onToggle = { onToggle(visit.workId) },
+                        onDelete = { onDelete(visit) },
                         onOpen = { onOpen(visit) },
                     )
                 }
@@ -151,13 +161,27 @@ private fun HistoryRow(
     visit: ReadingHistoryEntry,
     cover: File?,
     zone: ZoneId,
+    checked: Boolean?,
+    onToggle: () -> Unit,
+    onDelete: () -> Unit,
     onOpen: () -> Unit,
 ) {
+    val action = if (checked == null) {
+        Modifier.combinedClickable(
+            role = Role.Button,
+            onClickLabel = "플랫폼 링크 다시 열기",
+            onClick = onOpen,
+            onLongClickLabel = "기록 선택",
+            onLongClick = onToggle,
+        )
+    } else {
+        Modifier.toggleable(value = checked, role = Role.Checkbox) { onToggle() }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("history-${visit.workId}")
-            .clickable(onClickLabel = "플랫폼 링크 다시 열기", onClick = onOpen)
+            .then(action)
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -179,7 +203,7 @@ private fun HistoryRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = listOfNotNull(platformLabel(visit.platform), visit.selectionLabel).joinToString(" · "),
+                text = visit.platformAndSelection(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -187,6 +211,20 @@ private fun HistoryRow(
                 text = Instant.ofEpochMilli(visit.openedAt).atZone(zone).format(visitTime),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (checked == null) {
+            IconButton(onClick = onDelete) {
+                AppIcon(
+                    symbol = AppSymbol.DELETE,
+                    description = "${visit.title} 기록 삭제",
+                )
+            }
+        } else {
+            Checkbox(
+                checked = checked,
+                onCheckedChange = null,
+                modifier = Modifier.width(48.dp),
             )
         }
     }

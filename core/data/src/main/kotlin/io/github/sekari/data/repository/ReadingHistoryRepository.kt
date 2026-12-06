@@ -7,4 +7,6 @@ interface ReadingHistoryRepository {
     fun observeLatestVisitPerWork(): Flow<List<ReadingHistoryEntry>>
 
     suspend fun record(entry: ReadingHistoryEntry)
+
+    suspend fun deleteVisits(visits: List<ReadingHistoryEntry>)
 }

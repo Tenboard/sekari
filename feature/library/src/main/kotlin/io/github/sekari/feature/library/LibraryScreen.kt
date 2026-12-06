@@ -146,11 +146,6 @@ internal fun LibraryScreen(
                                     onStartSelection()
                                 },
                             )
-                            DropdownMenuItem(
-                                text = { Text(text = "정렬 (준비 중)") },
-                                onClick = {},
-                                enabled = false,
-                            )
                         }
                     }
                 }

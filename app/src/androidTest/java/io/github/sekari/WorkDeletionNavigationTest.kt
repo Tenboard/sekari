@@ -113,7 +113,10 @@ class WorkDeletionNavigationTest {
     fun expandingFourWorksThenCancellingKeepsAllFourSelected() {
         val works = listOf(first, second, third, fourth)
         works.forEach(::register)
-        card(first).performTouchInput { longClick() }
+        compose.onNodeWithContentDescription("서재 더보기").performClick()
+        compose.onNodeWithText("작품 선택").performClick()
+        compose.onNodeWithText("0개 선택").assertIsDisplayed()
+        card(first).performClick()
         card(second).performClick()
         card(third).performClick()
         compose.onNodeWithText("삭제").performClick()

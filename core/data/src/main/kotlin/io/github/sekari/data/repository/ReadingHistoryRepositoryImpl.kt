@@ -14,7 +14,12 @@ internal class ReadingHistoryRepositoryImpl @Inject constructor(
 
     override fun observeLatestVisitPerWork(): Flow<List<ReadingHistoryItem>> = dao.observeLatestVisitPerWork()
 
-    override suspend fun deleteVisits(visits: List<ReadingHistoryEntry>) = dao.deleteVisits(visits)
+    override suspend fun deleteVisitsIfUnchanged(visits: List<ReadingHistoryEntry>): Boolean =
+        database.withTransaction {
+            if (visits.any { dao.findHistory(it.workId) != it }) return@withTransaction false
+            dao.deleteVisits(visits)
+            true
+        }
 
     override suspend fun record(entry: ReadingHistoryEntry) =
         database.withTransaction {

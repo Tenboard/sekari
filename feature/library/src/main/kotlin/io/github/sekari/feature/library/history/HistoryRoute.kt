@@ -12,6 +12,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,14 +35,18 @@ fun HistoryRoute(
     activityOwner: ViewModelStoreOwner,
     scaffold: @Composable (Boolean, @Composable (PaddingValues) -> Unit) -> Unit,
 ) {
-    // Switching home tabs removes the history entry. Keep its last Room result for the return visit.
-    val model: HistoryViewModel = hiltViewModel(viewModelStoreOwner = activityOwner)
+    // Keep the last Room result across tab visits. Selection and confirmation belong to this entry.
+    val listModel: HistoryListViewModel = hiltViewModel(viewModelStoreOwner = activityOwner)
+    val state by listModel.state.collectAsStateWithLifecycle()
+    val model: HistoryViewModel = hiltViewModel()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var opening by remember { mutableStateOf<Job?>(null) }
     HistoryContent(
+        state = state,
         model = model,
         scaffold = scaffold,
+        onMessage = onMessage,
         cancelOpening = { opening?.cancel() },
     ) { visit ->
         opening?.cancel()
@@ -58,12 +63,13 @@ fun HistoryRoute(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HistoryContent(
+    state: HistoryState,
     model: HistoryViewModel,
     scaffold: @Composable (Boolean, @Composable (PaddingValues) -> Unit) -> Unit,
+    onMessage: (String) -> Unit,
     cancelOpening: () -> Unit,
     onOpen: (ReadingHistoryEntry) -> Unit,
 ) {
-    val state by model.state.collectAsStateWithLifecycle()
     val selected by model.selected.collectAsStateWithLifecycle()
     val deletion by model.deletion.collectAsStateWithLifecycle()
     val selecting = selected.isNotEmpty()
@@ -115,12 +121,18 @@ internal fun HistoryContent(
             )
         }
     }
-    deletion?.let { request ->
-        HistoryDeletionDialog(
+    when (val request = deletion) {
+        is HistoryDeletion.Confirming -> HistoryDeletionDialog(
             request = request,
             savedCoverFile = model::savedCoverFile,
             onDismiss = model::dismissDeletion,
             onConfirm = model::confirmDeletion,
         )
+
+        HistoryDeletion.Changed -> LaunchedEffect(key1 = request) {
+            if (model.consumeChangedDeletion()) onMessage("기록이 변경되어 삭제하지 않았어요.")
+        }
+
+        null -> Unit
     }
 }

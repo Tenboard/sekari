@@ -19,6 +19,36 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class ReadingHistoryRepositoryTest {
     @Test
+    fun aMissingVisitPreventsDeletionOfTheOtherConfirmedVisits() =
+        runBlocking {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val db = Room.inMemoryDatabaseBuilder(context, LibraryDatabase::class.java).build()
+            try {
+                val retained = ReadingHistoryEntry(
+                    workId = 11,
+                    title = "서재에서 삭제한 작품",
+                    platform = "RIDI",
+                    url = "https://ridibooks.com/books/1",
+                    selectionLabel = null,
+                    openedAt = 100L,
+                )
+                val removed = retained.copy(workId = 12, title = "이미 지운 기록")
+                val confirmed = listOf(retained, removed)
+                val dao = db.dao()
+                confirmed.forEach { dao.upsertHistory(it) }
+                dao.deleteVisits(listOf(removed))
+
+                val history = ReadingHistoryRepositoryImpl(db)
+                assertFalse(history.deleteVisitsIfUnchanged(confirmed))
+                assertEquals(listOf(retained), history.observeLatestVisitPerWork().first().map { it.entry })
+                assertTrue(history.deleteVisitsIfUnchanged(listOf(retained)))
+                assertTrue(history.observeLatestVisitPerWork().first().isEmpty())
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
     fun reopeningDatabaseKeepsOnlyTheLatestVisitPerWorkAndItsCover() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "history-${UUID.randomUUID()}.db"

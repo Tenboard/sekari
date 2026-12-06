@@ -24,7 +24,7 @@ internal fun ReadingHistoryEntry.platformAndSelection(): String = listOfNotNull(
 
 @Composable
 internal fun HistoryDeletionDialog(
-    request: HistoryDeletion,
+    request: HistoryDeletion.Confirming,
     savedCoverFile: (String) -> File?,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,

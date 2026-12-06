@@ -9,5 +9,6 @@ interface ReadingHistoryRepository {
 
     suspend fun record(entry: ReadingHistoryEntry)
 
-    suspend fun deleteVisits(visits: List<ReadingHistoryEntry>)
+    /** Deletes the whole selection only if every visit still matches the one shown for confirmation. */
+    suspend fun deleteVisitsIfUnchanged(visits: List<ReadingHistoryEntry>): Boolean
 }

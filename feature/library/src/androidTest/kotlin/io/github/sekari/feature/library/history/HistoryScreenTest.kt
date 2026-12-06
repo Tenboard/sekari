@@ -6,6 +6,12 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
@@ -35,6 +41,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -54,6 +61,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -91,14 +99,16 @@ class HistoryScreenTest {
                 delivery.withLock { }
             }
     }
+    private val listModel = HistoryListViewModel(gatedHistory)
     private val model = HistoryViewModel(
-        gatedHistory,
+        library.history,
         TestCoverRepository(CoverStorage(context)),
         NaverSeriesLinkRepository(MetadataModule.provideHtmlFetcher()),
     )
 
     @After
     fun close() {
+        listModel.viewModelScope.cancel()
         model.viewModelScope.cancel()
         library.close()
         coverFiles.forEach(File::delete)
@@ -107,12 +117,21 @@ class HistoryScreenTest {
     private fun showHistory(onOpen: (ReadingHistoryEntry) -> Unit = {}) {
         compose.setContent {
             SekariTheme(darkTheme = false) {
+                val state by listModel.state.collectAsStateWithLifecycle()
+                val snackbar = remember { SnackbarHostState() }
+                val scope = rememberCoroutineScope()
                 Box(modifier = Modifier.width(320.dp)) {
                     HistoryContent(
+                        state = state,
                         model = model,
                         scaffold = { _, content -> content(PaddingValues(0.dp)) },
+                        onMessage = { message -> scope.launch { snackbar.showSnackbar(message = message) } },
                         cancelOpening = {},
                         onOpen = onOpen,
+                    )
+                    SnackbarHost(
+                        hostState = snackbar,
+                        modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
             }
@@ -255,6 +274,44 @@ class HistoryScreenTest {
         compose.onNodeWithTag("historySkeleton").assertDoesNotExist()
         assertTrue(storedVisits().isEmpty())
         assertEquals(before, listOf(first, second, kept).map(::shelfDetail))
+    }
+
+    @Test
+    fun oneChangedVisitPreservesTheWholeSelectionAndShowsWhyDeletionStopped() {
+        val first = seedVisit("첫 번째 작품", 20)
+        val second = seedVisit("두 번째 작품", 10)
+        delivery.unlock()
+        showHistory()
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithText(first.title).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("history-${first.workId}").performTouchInput { longClick() }
+        compose.onNodeWithTag("history-${second.workId}").performClick()
+        compose.onNodeWithText("삭제").performClick()
+        dialogText("선택한 기록 2건을 삭제할까요?").assertIsDisplayed()
+        dialogText(first.title).assertIsDisplayed()
+        dialogText(second.title).assertIsDisplayed()
+
+        // Keep the old Room result on screen. Even equal timestamps can refer to different selections.
+        val updated = second.copy(selectionLabel = "4권")
+        runBlocking {
+            delivery.lock()
+            library.history.record(updated)
+        }
+        compose.onAllNodes(hasText("리디 · 3~7권") and hasAnyAncestor(isDialog())).assertCountEquals(2)
+        dialogText("기록 삭제").performClick()
+        val notice = "기록이 변경되어 삭제하지 않았어요."
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithText(notice).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(notice).assertIsDisplayed()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNodeWithText("2개 선택").assertDoesNotExist()
+        assertEquals(listOf(first, updated), storedVisits())
+
+        delivery.unlock()
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithText("리디 · 4권").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("${second.title} 기록 삭제").performClick()
+        dialogText("리디 · 4권").assertIsDisplayed()
+        dialogText("기록 삭제").performClick()
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithText(second.title).fetchSemanticsNodes().isEmpty() }
+        assertEquals(listOf(first), storedVisits())
     }
 
     private fun assertFirstLoad() {

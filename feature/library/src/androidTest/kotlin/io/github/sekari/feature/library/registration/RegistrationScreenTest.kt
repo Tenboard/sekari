@@ -897,6 +897,10 @@ class RegistrationScreenTest {
         assertKeyboardScrollAcrossWidths(shared = true, dragWithKeyboard = true, keepKeyboardOpen = true)
 
     @Test
+    fun wideningTheDirectFormWithTheKeyboardOpenKeepsTheManuallyScrolledPlatform() =
+        assertKeyboardScrollAcrossWidths(shared = false, dragWithKeyboard = true, keepKeyboardOpen = true)
+
+    @Test
     fun recreatingTheSingleColumnAsTwoPanesKeepsThePlatformAndFocusedLink() {
         val restoration = StateRestorationTester(compose)
         var launchWidth = 360.dp
@@ -981,6 +985,7 @@ class RegistrationScreenTest {
             assertTrue(form.scrollOffset() > beforeDrag)
             assertTrue(keyboardVisible())
         }
+        val secondPlatformOffset = form.headerOffset(2)
         if (!keepKeyboardOpen) {
             hideKeyboard()
             compose.waitUntil(5.seconds.inWholeMilliseconds) {
@@ -988,12 +993,16 @@ class RegistrationScreenTest {
             }
         }
         val visiblePlatform = requireNotNull(form.platformAtTop())
-        if (dragWithKeyboard) assertEquals(2L, visiblePlatform)
+        if (dragWithKeyboard) {
+            assertEquals(2L, visiblePlatform)
+            assertEquals(secondPlatformOffset.value, form.headerOffset(2).value, 1f)
+        }
         compose.runOnIdle { width = 720.dp }
         compose.waitUntil(5.seconds.inWholeMilliseconds) { keyboardVisible() == keepKeyboardOpen }
         assertEquals(visiblePlatform, form.platformAtTop())
         link.assertIsFocused()
         if (dragWithKeyboard) {
+            assertEquals(secondPlatformOffset.value, form.headerOffset(2).value, 1f)
             link.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(3)))
             link.performTextInput("x")
             link.assertTextContains("httxps://", substring = true).assertIsDisplayed()

@@ -680,6 +680,37 @@ class RegistrationMetadataIntegrationTest {
     }
 
     @Test
+    fun singleMatchingWorkShowsTheCurrentDraftAgainAfterCancel() {
+        val title = "달빛 우체국"
+        InMemoryLibrary(instrumentation.targetContext).use { library ->
+            val holdings = NewWorkItem(Platform.RIDI, EditionUnit.VOLUME, ranges = listOf(1L..3L))
+            runBlocking {
+                library.repository.saveNewWork(NewWorkRequest(title, "COMIC", "한서윤", items = listOf(holdings)))
+            }
+            val session = showRegistration(library = library.repository)
+            compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+            compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            choosePlatform(Platform.RIDI)
+            compose.onNodeWithTag("unit-volume-1").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithTag("range-start-2").performScrollTo().performTextReplacement("4")
+            compose.onNodeWithTag("range-end-2").performScrollTo().performTextReplacement("6")
+            compose.onNodeWithTag("registerBook").performClick()
+            compose.waitUntil(5.seconds.inWholeMilliseconds) { session.model.workChoice.value != null && !session.model.saving.value }
+            compose.onNodeWithText("리디 · 4~6권").assertIsDisplayed()
+            compose.onNodeWithText("리디 · 1~3권").assertIsDisplayed()
+            compose.onNodeWithTag("addToExistingWork").assertIsEnabled()
+            compose.onNodeWithText("취소").performClick()
+
+            compose.onNodeWithTag("range-end-2").performScrollTo().performTextReplacement("7")
+            compose.onNodeWithTag("registerBook").performClick()
+            compose.waitUntil(5.seconds.inWholeMilliseconds) { session.model.workChoice.value != null && !session.model.saving.value }
+            compose.onNodeWithText("리디 · 4~7권").assertIsDisplayed()
+            compose.onNodeWithText("리디 · 4~6권").assertDoesNotExist()
+            compose.onNodeWithText("리디 · 1~3권").assertIsDisplayed()
+        }
+    }
+
+    @Test
     fun matchingTitleAndKindLetsTheUserChooseWhichWorkReceivesTheHoldings() {
         val title = "동명 작품"
         InMemoryLibrary(instrumentation.targetContext).use { library ->
@@ -712,6 +743,9 @@ class RegistrationMetadataIntegrationTest {
             )
             compose.onNodeWithText("리디 · 1~3권", useUnmergedTree = true).assertIsDisplayed()
             compose.onNodeWithText("네이버 시리즈 · 4~6화", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("이번에 입력한 항목").assertIsDisplayed()
+            compose.onNodeWithText("네이버 시리즈 · 2~4권").assertIsDisplayed()
+            compose.onNodeWithTag("addToExistingWork").assertTextContains("선택한 작품에 추가")
             compose.onNodeWithText("작품 #", substring = true, useUnmergedTree = true).assertDoesNotExist()
             compose.onNodeWithTag("saveAsNewWork").assertIsEnabled()
             compose.onNodeWithTag("addToExistingWork").assertIsNotEnabled()
@@ -850,6 +884,9 @@ class RegistrationMetadataIntegrationTest {
                 session.model.workChoice.value != null && !session.model.saving.value
             }
             compose.onNodeWithTag("matchingWorkDialog").assertIsDisplayed()
+            compose.onNodeWithText("입력한 항목 없음").assertIsDisplayed()
+            compose.onNodeWithText("내 서재의 작품").assertIsDisplayed()
+            compose.onNodeWithTag("addToExistingWork").assertTextContains("이 작품에 추가")
             compose.onNodeWithText("리디 · 1~3권", useUnmergedTree = true).assertIsDisplayed()
             compose.onNodeWithText("네이버 시리즈 · 4~6화", useUnmergedTree = true).assertIsDisplayed()
             compose.onNodeWithTag("addToExistingWork").assertIsNotEnabled()
@@ -878,6 +915,7 @@ class RegistrationMetadataIntegrationTest {
                 session.model.workChoice.value != null && !session.model.saving.value
             }
             compose.onNodeWithTag("addToExistingWork").assertIsNotEnabled()
+            compose.onNodeWithText("리디 · 권·화 미선택").assertIsDisplayed()
             compose.onNodeWithTag("saveAsNewWork").assertIsEnabled().performClick()
             compose.waitUntil(5_000) { session.model.closed.value }
 

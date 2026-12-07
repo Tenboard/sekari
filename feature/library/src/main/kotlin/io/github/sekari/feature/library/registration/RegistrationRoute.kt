@@ -189,10 +189,8 @@ internal fun RegistrationContent(
         val choice = workChoice
         if (choice != null) {
             RegistrationWorkChoiceDialog(
-                works = choice.works,
-                coverFiles = choice.coverFiles,
+                choice = choice,
                 saving = saving,
-                canAddToExistingWork = choice.canAddToExistingWork,
                 onDismiss = model::dismissWorkChoice,
                 onSaveAsNew = model::saveAsNewWork,
                 onAdd = model::addToExistingWork,

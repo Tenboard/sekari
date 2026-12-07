@@ -406,18 +406,26 @@ class RegistrationWorkInfoUiTest {
     @Test
     fun otherwiseIdenticalWorkChoicesShowAndSubmitTheirStoredWorkId() {
         val twins = listOf(2L, 7L).map { id -> WorkDetailRecord(Work(id, title, "COMIC"), emptyList()) }
+        val request = NewWorkRequest(
+            title = title,
+            kind = "COMIC",
+            items = listOf(
+                NewWorkItem(Platform.RIDI, EditionUnit.VOLUME, ranges = listOf(1L..1L, 4L..6L)),
+                NewWorkItem(Platform.NAVER_SERIES, EditionUnit.EPISODE, ranges = listOf(9L..9L)),
+            ),
+        )
         var addedTo: Long? = null
         compose.setContent {
             RegistrationWorkChoiceDialog(
-                works = twins,
-                coverFiles = emptyMap(),
+                choice = RegistrationWorkChoice(twins, request, emptyMap()),
                 saving = false,
-                canAddToExistingWork = true,
                 onDismiss = {},
                 onSaveAsNew = {},
                 onAdd = { addedTo = it },
             )
         }
+        compose.onNodeWithText("리디 · 1권, 4~6권").assertIsDisplayed()
+        compose.onNodeWithText("네이버 시리즈 · 9화").assertIsDisplayed()
         compose.onNodeWithText("작가 미상 · 만화 · 작품 #2").performScrollTo().performClick()
         compose.onNodeWithTag("addToExistingWork").performClick()
         compose.runOnIdle { assertEquals(2L, addedTo) }

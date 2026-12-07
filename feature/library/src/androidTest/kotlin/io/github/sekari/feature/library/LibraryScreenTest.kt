@@ -24,7 +24,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -358,7 +358,8 @@ class LibraryScreenTest {
         compose.runOnIdle { assertEquals(1, additions) }
         searchInput().assertTextEquals("별")
         compose.onNodeWithContentDescription("서재 더보기").assertIsDisplayed().performClick()
-        compose.onNodeWithText("정렬 (준비 중)").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithText("작품 선택").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("정렬 (준비 중)").assertDoesNotExist()
     }
 
     @Test

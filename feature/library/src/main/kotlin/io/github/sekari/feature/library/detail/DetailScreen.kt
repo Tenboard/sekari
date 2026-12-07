@@ -75,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.github.sekari.data.ReadingHistoryEntry
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.WorkInfoEdit
 import io.github.sekari.domain.model.HoldingGrouping
@@ -88,6 +89,7 @@ import io.github.sekari.domain.model.LibraryWorkDetail
 import io.github.sekari.domain.model.PlatformLinkOption
 import io.github.sekari.domain.model.holdingRows
 import io.github.sekari.domain.model.platformLinkOptions
+import io.github.sekari.domain.model.summarizeOwnedRanges
 import io.github.sekari.feature.library.IncomingShareDialog
 import io.github.sekari.feature.library.WorkDetailHeader
 import io.github.sekari.feature.library.kindLabel
@@ -120,6 +122,7 @@ internal fun DetailScreen(
     ) -> Unit,
     onUpdateWorkInfo: (edit: WorkInfoEdit, replacementCover: Uri?) -> Unit,
     onOpenLink: suspend (platform: String, url: String) -> Boolean,
+    onLinkOpened: suspend (ReadingHistoryEntry) -> Boolean = { true },
     recentRangeId: Long? = null,
     onAddFirstRange: (editionId: Long, linkId: Long, range: LongRange, unit: LibraryHoldingUnit?) -> Unit = { _, _, _, _ -> },
     onUpdateHoldingRange: (
@@ -256,12 +259,24 @@ internal fun DetailScreen(
                             val request = OpeningPlatformLink(row)
                             openingLink = request
                             openLinkJob = scope.launch {
-                                val opened = try {
-                                    onOpenLink(link.platform, link.url)
+                                val errorMessage = try {
+                                    if (onOpenLink(link.platform, link.url)) {
+                                        val visit = ReadingHistoryEntry(
+                                            workId = state.detail.summary.workId,
+                                            title = state.detail.summary.title,
+                                            platform = link.platform,
+                                            url = link.url,
+                                            openedAt = System.currentTimeMillis(),
+                                            selectionLabel = row.selectionLabel(link, grouping, unitLabel),
+                                        )
+                                        if (onLinkOpened(visit)) null else "링크는 열었지만 기록을 저장하지 못했어요."
+                                    } else {
+                                        "링크를 열 수 없습니다."
+                                    }
                                 } finally {
                                     if (openingLink === request) openingLink = null
                                 }
-                                if (!opened) snackbar.showSnackbar(message = "링크를 열 수 없습니다.")
+                                if (errorMessage != null) snackbar.showSnackbar(message = errorMessage)
                             }
                         },
                         title = {
@@ -693,6 +708,24 @@ private fun HoldingListItem(
 }
 
 internal fun LibraryPlatformHolding.rangeLabel(unitLabel: String): String = numberRanges.rangeLabel(unitLabel)
+
+private fun HoldingRow.selectionLabel(
+    link: PlatformLinkOption,
+    grouping: HoldingGrouping,
+    unitLabel: String,
+): String? {
+    // A platform row can combine holdings for several different URLs.
+    val selectedRanges = if (grouping == HoldingGrouping.PLATFORM) {
+        sources
+            .filter { it.platform == link.platform && it.holding.originalUrl == link.url }
+            .flatMap { it.holding.numberRanges }
+            .summarizeOwnedRanges()
+            .ranges
+    } else {
+        ranges
+    }
+    return selectedRanges.takeIf { it.isNotEmpty() }?.rangeLabel(unitLabel)
+}
 
 @Composable
 private fun PlatformLinkDialog(

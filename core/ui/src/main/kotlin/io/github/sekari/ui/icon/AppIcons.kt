@@ -21,6 +21,7 @@ enum class AppSymbol(
     BACK(R.drawable.ms_arrow_back_24),
     SEARCH(R.drawable.ms_search_24),
     CLOSE(R.drawable.ms_close_24),
+    DELETE(R.drawable.ms_delete_24),
     SETTINGS(R.drawable.ms_settings_24),
     NEXT(R.drawable.ms_chevron_right_24),
     BOOK(R.drawable.ms_book_24),

@@ -2,6 +2,7 @@ package io.github.sekari
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.app.UiAutomation
 import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
@@ -10,6 +11,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.provider.MediaStore
+import android.provider.Settings
+import android.view.Surface
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -31,6 +34,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -391,6 +395,252 @@ class RegistrationResultTest {
         detailText("네이버 시리즈").assertHasClickAction()
     }
 
+    @Test
+    fun openingAnIndividualVolumeReplacesTheRangeAndARepeatUpdatesItsTime() {
+        registerWork(includeEpisode = false)
+        val workId = workIdFor(title)
+        compose.onNodeWithContentDescription(title, substring = true).performClick()
+        val ridiAppUrl = "ridi://ContentsHome/1019109406/share"
+        assertOpensUrl(detailText("1~3권"), ridiAppUrl)
+        awaitRidiVisit(workId, "1~3권")
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("묶음 정렬").performClick()
+        compose.onNodeWithText("권·화 개별 보기").performClick()
+        assertOpensUrl(detailText("3권"), ridiAppUrl)
+        val firstOpen = awaitRidiVisit(workId, "3권")
+        assertOpensUrl(detailText("3권"), ridiAppUrl)
+        awaitRidiVisit(workId, "3권", after = firstOpen)
+    }
+
+    @Test
+    fun historyTabReopensTheLatestRangeAndKeepsOneRowForTheWork() {
+        registerWork(includeEpisode = false)
+        val workId = workIdFor(title)
+        compose.onNodeWithContentDescription(title, substring = true).performClick()
+        val appUrl = "ridi://ContentsHome/1019109406/share"
+        assertOpensUrl(detailText("1~3권"), appUrl)
+        val firstOpen = awaitRidiVisit(workId, "1~3권")
+        pressBack()
+        compose.onNodeWithTag("tab-HISTORY").performClick()
+
+        val row = hasText(title) and hasText("리디 · 1~3권")
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodes(row).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText("오늘").assertIsDisplayed()
+        assertOpensUrl(compose.onNode(row), appUrl)
+        awaitRidiVisit(workId, "1~3권", after = firstOpen)
+        compose.onAllNodesWithText(title).assertCountEquals(1)
+
+        compose.onNodeWithTag("tab-MORE").performClick()
+        compose.onNodeWithTag("historyList").assertDoesNotExist()
+        compose.onNodeWithTag("tab-HISTORY").performClick()
+        compose.onNode(row).assertIsDisplayed()
+        compose.onAllNodesWithText(title).assertCountEquals(1)
+        compose.onNodeWithTag("historySkeleton").assertDoesNotExist()
+    }
+
+    @Test
+    fun historySelectionRetainsConfirmationAcrossRotationAndBackRestoresHomeNavigation() {
+        val workId = openSelectedHistoryDeletion()
+        val openedAt = awaitRidiVisit(workId, "1~3권")
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val orientation = context.resources.configuration.orientation
+        val rotation = compose.activity.window.decorView.display.rotation
+        val autoRotate = Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) != 0
+        val rotated = if (rotation == Surface.ROTATION_0 || rotation == Surface.ROTATION_180) {
+            UiAutomation.ROTATION_FREEZE_90
+        } else {
+            UiAutomation.ROTATION_FREEZE_0
+        }
+        try {
+            assertTrue(automation.setRotation(rotated))
+            compose.waitUntil(10.seconds.inWholeMilliseconds) { context.resources.configuration.orientation != orientation }
+            compose.onNodeWithText("이 기록을 삭제할까요?").assertIsDisplayed()
+            compose.onNodeWithText("취소").performClick()
+            compose.onNodeWithText("1개 선택").assertIsDisplayed()
+            pressBack()
+            compose.onNodeWithTag("tab-HISTORY").assertIsSelected()
+            compose.onNodeWithTag("history-$workId").assertIsDisplayed()
+            assertEquals(openedAt, awaitRidiVisit(workId, "1~3권"))
+        } finally {
+            automation.setRotation(if (autoRotate) UiAutomation.ROTATION_UNFREEZE else rotation)
+        }
+    }
+
+    @Test
+    fun externalShareClearsHistorySelectionAndConfirmationBeforeTheNextVisit() {
+        val workId = openSelectedHistoryDeletion()
+        try {
+            compose.activityRule.scenario.onActivity { activity ->
+                activity.startActivity(
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        setPackage(activity.packageName)
+                        putExtra(Intent.EXTRA_TEXT, "https://example.org/books/incoming")
+                    },
+                )
+            }
+            compose.waitUntil(
+                10.seconds.inWholeMilliseconds,
+            ) { compose.onAllNodesWithTag("cancelSharedDraft").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("cancelSharedDraft").performClick()
+            compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithTag("tab-LIBRARY").fetchSemanticsNodes().isNotEmpty() }
+        } finally {
+            val launcher = Intent.makeMainActivity(ComponentName(context, MainActivity::class.java))
+            context.startActivity(launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        }
+
+        compose.onNodeWithContentDescription(title, substring = true).performClick()
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("묶음 정렬").performClick()
+        compose.onNodeWithText("권·화 개별 보기").performClick()
+        assertOpensUrl(detailText("3권"), "ridi://ContentsHome/1019109406/share")
+        awaitRidiVisit(workId, "3권")
+        pressBack()
+        compose.onNodeWithTag("tab-HISTORY").performClick()
+        val latest = hasTestTag("history-$workId") and hasText("리디 · 3권")
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodes(latest).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNodeWithText("1개 선택").assertDoesNotExist()
+        compose.onNodeWithTag("tab-HISTORY").assertIsSelected()
+        compose.onNodeWithContentDescription("$title 기록 삭제").assertIsDisplayed()
+    }
+
+    private fun openSelectedHistoryDeletion(): Long {
+        registerWork(includeEpisode = false)
+        val workId = workIdFor(title)
+        compose.onNodeWithContentDescription(title, substring = true).performClick()
+        assertOpensUrl(detailText("1~3권"), "ridi://ContentsHome/1019109406/share")
+        awaitRidiVisit(workId, "1~3권")
+        pressBack()
+        compose.onNodeWithTag("tab-HISTORY").performClick()
+        val row = compose.onNodeWithTag("history-$workId")
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithTag("history-$workId").fetchSemanticsNodes().isNotEmpty() }
+        row.performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.onNodeWithTag("tab-HISTORY").assertDoesNotExist()
+        compose.onNodeWithText("삭제").performClick()
+        compose.onNodeWithText("이 기록을 삭제할까요?").assertIsDisplayed()
+        return workId
+    }
+
+    @Test
+    fun shelfDeletionPolicyKeepsTheMarkedVisitThenRemovesOnlyTheNextWorksHistory() {
+        val settingRow = hasText("서재에서 작품을 삭제할 때")
+        val selectedPolicy = isSelected() and (hasText("기록도 함께 삭제") or hasText("기록 남기기"))
+
+        fun openHistorySetting() {
+            compose.onNodeWithTag("tab-MORE").performClick()
+            compose.onNodeWithText("설정").performClick()
+            compose.onNode(selectedPolicy).assertDoesNotExist()
+            compose.onNode(settingRow).performScrollTo().performClick()
+        }
+
+        fun selectPolicy(
+            label: String,
+            systemBack: Boolean = false,
+        ) {
+            val choice = hasText(label)
+            compose.onNode(choice).performScrollTo().performClick()
+            compose.waitUntil(
+                5.seconds.inWholeMilliseconds,
+            ) { compose.onAllNodes(choice and isSelected()).fetchSemanticsNodes().isNotEmpty() }
+            if (systemBack) {
+                compose.activityRule.scenario.recreate()
+                compose.onNode(choice and isSelected()).assertIsDisplayed()
+                pressBack()
+            } else {
+                compose.onNodeWithContentDescription("설정으로 돌아가기").performClick()
+            }
+            compose.onNode(settingRow and choice).assertIsDisplayed()
+            compose.onNode(selectedPolicy).assertDoesNotExist()
+            compose.onNodeWithContentDescription("더보기로 돌아가기").performClick()
+        }
+
+        val appUrl = "ridi://ContentsHome/1019109406/share"
+
+        fun registerAndOpen(): Long {
+            compose.onNodeWithTag("tab-LIBRARY").performClick()
+            registerWork(includeEpisode = false)
+            val id = workIdFor(title)
+            compose.onNodeWithContentDescription(title, substring = true).performClick()
+            assertOpensUrl(detailText("1~3권"), appUrl)
+            awaitRidiVisit(id, "1~3권")
+            return id
+        }
+
+        openHistorySetting()
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodes(selectedPolicy).fetchSemanticsNodes().isNotEmpty() }
+        val previous = compose
+            .onNode(selectedPolicy)
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.Text]
+            .single()
+            .text
+        selectPolicy("기록 남기기")
+        val kept = registerAndOpen()
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("작품 삭제").performScrollTo().performClick()
+        compose.onNodeWithText("열람 기록은 남고 ‘서재에서 삭제됨’으로 표시됩니다.").assertIsDisplayed()
+        compose.onNode(hasText("작품 삭제") and hasAnyAncestor(isDialog())).performClick()
+        assertSnackbar("작품 1개를 서재에서 삭제했어요.")
+        compose.onNodeWithTag("tab-HISTORY").performClick()
+        val retained = hasTestTag("history-$kept") and hasText("서재에서 삭제됨")
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodes(retained).fetchSemanticsNodes().isNotEmpty() }
+        val openedAt = awaitRidiVisit(kept, "1~3권")
+        assertOpensUrl(compose.onNode(retained).assertTextContains("리디 · 1~3권"), appUrl)
+        awaitRidiVisit(kept, "1~3권", after = openedAt)
+
+        openHistorySetting()
+        selectPolicy("기록도 함께 삭제", systemBack = true)
+        val removed = registerAndOpen()
+        pressBack()
+        compose.onNodeWithTag("tab-HISTORY").performClick()
+        val active = hasTestTag("history-$removed")
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodes(active).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(active).assertTextContains("리디 · 1~3권")
+        compose.onNode(active and hasText("서재에서 삭제됨")).assertDoesNotExist()
+        compose.onNode(retained).assertIsDisplayed()
+        compose.onNodeWithTag("tab-LIBRARY").performClick()
+        compose.onNodeWithContentDescription(title, substring = true).performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.onNodeWithText("삭제").performClick()
+        compose.onNodeWithText("선택한 작품의 열람 기록도 함께 삭제됩니다.").assertIsDisplayed()
+        compose.onNode(hasText("작품 삭제") and hasAnyAncestor(isDialog())).performClick()
+        assertSnackbar("작품 1개를 서재에서 삭제했어요.")
+        compose.onNodeWithTag("tab-HISTORY").performClick()
+        compose.waitUntil(5.seconds.inWholeMilliseconds) {
+            compose.onAllNodes(retained).fetchSemanticsNodes().isNotEmpty() && compose.onAllNodes(active).fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNode(retained).assertIsDisplayed()
+        openHistorySetting()
+        compose.onNode(hasText("기록도 함께 삭제") and isSelected()).assertIsDisplayed()
+        selectPolicy(previous)
+    }
+
+    private fun awaitRidiVisit(
+        workId: Long,
+        selection: String,
+        after: Long = 0L,
+    ): Long {
+        var openedAt = 0L
+        compose.waitUntil(5.seconds.inWholeMilliseconds) {
+            SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                db
+                    .rawQuery(
+                        "SELECT platform, url, selectionLabel, openedAt FROM reading_history WHERE workId = ?",
+                        arrayOf(workId.toString()),
+                    ).use { rows ->
+                        if (rows.count == 1 && rows.moveToFirst() && rows.getString(2) == selection) {
+                            assertEquals("RIDI", rows.getString(0))
+                            assertEquals(volumeUrl, rows.getString(1))
+                            openedAt = rows.getLong(3)
+                        }
+                    }
+            }
+            openedAt > after
+        }
+        return openedAt
+    }
+
     private fun assertOpensUrl(
         item: SemanticsNodeInteraction,
         expectedUrl: String,
@@ -620,7 +870,7 @@ class RegistrationResultTest {
     private fun registerWork(includeEpisode: Boolean = true) {
         runBlocking {
             val previous = groupingSettings.groupingName.first()
-            restoreGrouping = { groupingSettings.setGroupingName(previous) }
+            if (restoreGrouping == null) restoreGrouping = { groupingSettings.setGroupingName(previous) }
             groupingSettings.setGroupingName(HoldingGrouping.RANGE.name)
         }
         startComicRegistration()
@@ -991,6 +1241,7 @@ class RegistrationResultTest {
             try {
                 val names = savedCovers(db).filterNotNull()
                 db.deleteTestWorks(title, editedTitle)
+                db.delete("reading_history", "title = ?", arrayOf(title))
                 db.setTransactionSuccessful()
                 names
             } finally {

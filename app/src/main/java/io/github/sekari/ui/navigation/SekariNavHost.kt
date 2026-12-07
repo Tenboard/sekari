@@ -24,12 +24,12 @@ import androidx.navigation3.ui.NavDisplay
 import io.github.sekari.feature.library.LibraryRoute
 import io.github.sekari.feature.library.ShareRejectionQueue
 import io.github.sekari.feature.library.detail.DetailRoute
+import io.github.sekari.feature.library.history.HistoryRoute
 import io.github.sekari.feature.library.merge.WorkMergeRoute
 import io.github.sekari.feature.library.registration.RegistrationRoute
 import io.github.sekari.feature.settings.navigation.navigateSettings
 import io.github.sekari.feature.settings.navigation.settingsEntries
 import io.github.sekari.ui.LibraryShell
-import io.github.sekari.ui.screen.HistoryScreen
 import io.github.sekari.ui.screen.MoreScreen
 
 private val detailTransitions = metadata {
@@ -200,13 +200,15 @@ internal fun SekariNavHost(
                         }
 
                         SekariDestination.History -> {
-                            Shell(destination = destination) { padding ->
-                                HistoryScreen(
-                                    history = emptyList(),
-                                    loading = false,
-                                    error = null,
-                                    padding = padding,
-                                ) {}
+                            HistoryRoute(
+                                onMessage = onMessage,
+                                activityOwner = activityOwner,
+                            ) { selecting, content ->
+                                Shell(
+                                    destination = destination,
+                                    showHomeNavigation = !selecting,
+                                    content = content,
+                                )
                             }
                         }
 

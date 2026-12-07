@@ -9,16 +9,19 @@ import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.sekari.data.EditionUnit
+import io.github.sekari.data.ReadingHistoryEntry
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.WorkInfoEdit
 import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.data.repository.NaverSeriesLinkRepository
+import io.github.sekari.data.repository.ReadingHistoryRepository
 import io.github.sekari.domain.model.HoldingGrouping
 import io.github.sekari.domain.model.LibraryHoldingRange
 import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.domain.model.LibraryWorkDetail
 import io.github.sekari.domain.usecase.ObserveWorkDetailUseCase
+import io.github.sekari.feature.library.history.recordOpenedLink
 import io.github.sekari.settings.HoldingGroupingSettingsRepository
 import io.github.sekari.settings.PlatformPrioritySettings
 import io.github.sekari.settings.PlatformPrioritySettingsRepository
@@ -45,6 +48,7 @@ internal class DetailViewModel @AssistedInject constructor(
     @Assisted private val workId: Long,
     observeWorkDetail: ObserveWorkDetailUseCase,
     private val library: LibraryRepository,
+    private val history: ReadingHistoryRepository,
     private val covers: CoverRepository,
     private val naverSeriesLinks: NaverSeriesLinkRepository,
     private val groupingSettings: HoldingGroupingSettingsRepository,
@@ -113,6 +117,8 @@ internal class DetailViewModel @AssistedInject constructor(
     }
 
     fun savedCoverFile(fileName: String): File? = covers.savedFileFor(fileName)
+
+    suspend fun recordLinkOpened(entry: ReadingHistoryEntry): Boolean = history.recordOpenedLink(entry)
 
     fun updateWorkInfo(
         edit: WorkInfoEdit,

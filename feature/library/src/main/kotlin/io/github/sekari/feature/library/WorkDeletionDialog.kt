@@ -59,13 +59,22 @@ internal fun WorkDeletionDialog(
                 if (state.failed) {
                     item {
                         Text(
-                            text = "삭제하지 못했어요. 다시 시도해 주세요.",
+                            text = if (state.deleteHistory == null) {
+                                "기록 설정을 불러오지 못했어요. 창을 닫고 다시 시도해 주세요."
+                            } else {
+                                "삭제하지 못했어요. 다시 시도해 주세요."
+                            },
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
                 }
                 item {
                     Text(text = "서재에 저장한 플랫폼 링크와 보유 범위도 함께 삭제됩니다. 삭제 후에는 복구할 수 없습니다.")
+                }
+                state.deleteHistory?.let { deleteHistory ->
+                    item {
+                        Text(text = if (deleteHistory) "선택한 작품의 열람 기록도 함께 삭제됩니다." else "열람 기록은 남고 ‘서재에서 삭제됨’으로 표시됩니다.")
+                    }
                 }
                 items(
                     items = visibleTargets,
@@ -111,7 +120,7 @@ internal fun WorkDeletionDialog(
         confirmButton = {
             TextButton(
                 onClick = model::confirm,
-                enabled = !state.deleting,
+                enabled = !state.deleting && state.deleteHistory != null,
             ) {
                 Text(
                     text = when {

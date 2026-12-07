@@ -146,11 +146,6 @@ internal fun LibraryScreen(
                                     onStartSelection()
                                 },
                             )
-                            DropdownMenuItem(
-                                text = { Text(text = "정렬 (준비 중)") },
-                                onClick = {},
-                                enabled = false,
-                            )
                         }
                     }
                 }
@@ -183,7 +178,7 @@ internal fun LibraryScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SelectionTopBar(
+internal fun SelectionTopBar(
     count: Int,
     onClose: () -> Unit,
     onDelete: () -> Unit,

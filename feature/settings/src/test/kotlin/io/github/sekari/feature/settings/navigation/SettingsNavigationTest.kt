@@ -7,13 +7,12 @@ import androidx.navigation3.runtime.contains
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsNavigationTest {
     @Test
-    fun providerResolvesBothSettingsScreensWithPushAndBackTransitions() {
+    fun providerResolvesSettingsScreensWithPushAndBackTransitions() {
         val owner = object : ViewModelStoreOwner {
             override val viewModelStore = ViewModelStore()
         }
@@ -25,10 +24,13 @@ class SettingsNavigationTest {
                 contentWrapper = { _, _ -> },
             )
         }
-        val home = provider(SettingsDestination.Home)
-        val detail = provider(SettingsDestination.PlatformPriority)
-        assertNotEquals(home.contentKey, detail.contentKey)
-        for (entry in listOf(home, detail)) {
+        val entries = listOf(
+            SettingsDestination.Home,
+            SettingsDestination.PlatformPriority,
+            SettingsDestination.WorkDeletionHistory,
+        ).map(provider)
+        assertEquals(entries.size, entries.distinctBy { it.contentKey }.size)
+        for (entry in entries) {
             assertTrue(NavDisplay.TransitionKey in entry.metadata)
             assertTrue(NavDisplay.PopTransitionKey in entry.metadata)
             assertTrue(NavDisplay.PredictivePopTransitionKey in entry.metadata)

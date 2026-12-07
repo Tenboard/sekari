@@ -18,6 +18,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "works")
@@ -140,6 +141,26 @@ data class PlatformLinkWithRanges(
 
 @Dao
 interface LibraryDao {
+    @Upsert
+    suspend fun upsertHistory(entry: ReadingHistoryEntry)
+
+    @Delete
+    suspend fun deleteVisits(visits: List<ReadingHistoryEntry>)
+
+    @Query("SELECT * FROM reading_history WHERE workId = :workId")
+    suspend fun findHistory(workId: Long): ReadingHistoryEntry?
+
+    @Query(
+        """
+        SELECT h.*, w.id IS NULL AS removedFromLibrary FROM reading_history h
+        LEFT JOIN works w ON w.id = h.workId ORDER BY h.openedAt DESC, h.workId DESC
+        """,
+    )
+    fun observeLatestVisitPerWork(): Flow<List<ReadingHistoryItem>>
+
+    @Query("SELECT h.* FROM reading_history h JOIN works w ON w.id = h.workId WHERE w.id IN (:ids)")
+    suspend fun historyForExistingWorks(ids: List<Long>): List<ReadingHistoryEntry>
+
     @Query("SELECT * FROM works ORDER BY id DESC")
     fun observeWorks(): Flow<List<Work>>
 
@@ -176,10 +197,16 @@ interface LibraryDao {
     @Update
     suspend fun updateWork(work: Work)
 
-    @Query("SELECT EXISTS(SELECT 1 FROM works WHERE coverFileName = :fileName)")
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM works WHERE coverFileName = :fileName) " +
+            "OR EXISTS(SELECT 1 FROM reading_history WHERE coverFileName = :fileName)",
+    )
     suspend fun isCoverInUse(fileName: String): Boolean
 
-    @Query("SELECT DISTINCT coverFileName FROM works WHERE coverFileName IS NOT NULL")
+    @Query(
+        "SELECT coverFileName FROM works WHERE coverFileName IS NOT NULL " +
+            "UNION SELECT coverFileName FROM reading_history WHERE coverFileName IS NOT NULL",
+    )
     suspend fun referencedCoverNames(): List<String>
 
     @Query("SELECT DISTINCT coverFileName FROM works WHERE id IN (:ids) AND coverFileName IS NOT NULL")
@@ -310,7 +337,7 @@ interface LibraryDao {
 @Database(
     entities = [
         Work::class, Edition::class, PlatformLink::class, HoldingRange::class,
-        WorkMergeCommit::class,
+        WorkMergeCommit::class, ReadingHistoryEntry::class,
     ],
     version = 1,
     exportSchema = true,

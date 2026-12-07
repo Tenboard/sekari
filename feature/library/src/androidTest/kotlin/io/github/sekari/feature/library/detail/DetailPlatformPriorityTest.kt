@@ -44,6 +44,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.IOException
+import kotlin.time.Duration.Companion.seconds
 
 @RunWith(AndroidJUnit4::class)
 class DetailPlatformPriorityTest {
@@ -97,6 +98,7 @@ class DetailPlatformPriorityTest {
         dialogUrl(ridiUrl).assertIsDisplayed()
         dialogUrl(seriesUrl).assertIsDisplayed()
         compose.onNodeWithText("취소").performClick()
+        assertTrue(runBlocking { library.history.observeLatestVisitPerWork().first() }.isEmpty())
 
         updatePriority(repository, preferSeries)
         clickRange()
@@ -121,6 +123,7 @@ class DetailPlatformPriorityTest {
         dialogUrl(seriesUrl).assertDoesNotExist()
         dialogUrl(otherRidiUrl).performClick()
         compose.runOnIdle { assertEquals(listOf("RIDI" to otherRidiUrl), opened) }
+        assertLatestVisit(Platform.RIDI, otherRidiUrl, "3~5권")
 
         updatePriority(repository, preferSeries)
         clickRow("리디")
@@ -168,6 +171,7 @@ class DetailPlatformPriorityTest {
             firstLaunch.complete(false)
         }
         compose.onNodeWithText("링크를 열 수 없습니다.").assertIsDisplayed()
+        assertTrue(runBlocking { library.history.observeLatestVisitPerWork().first() }.isEmpty())
         clickRange()
         compose.runOnIdle { assertEquals(listOf("NAVER_SERIES" to seriesUrl, "RIDI" to ridiUrl), opened) }
     }
@@ -187,10 +191,51 @@ class DetailPlatformPriorityTest {
         compose.runOnIdle { assertEquals(listOf("NAVER_SERIES" to seriesUrl), opened) }
     }
 
+    @Test
+    fun individualEpisodeAndUnnumberedLinkKeepExactlyTheirSelectedLabels() {
+        val unnumbered = "https://page.kakao.com/content/27"
+        showDetail(
+            priorityRepository = TestPlatformPrioritySettingsRepository(),
+            grouping = HoldingGrouping.INDIVIDUAL,
+            extraItems = listOf(
+                NewWorkItem(Platform.NAVER_SERIES, EditionUnit.EPISODE, seriesUrl, ranges = listOf(1L..12L)),
+                NewWorkItem(Platform.KAKAO_PAGE, EditionUnit.VOLUME, unnumbered),
+            ),
+        )
+        awaitPriority(PlatformPrioritySettings())
+        clickRow("3권")
+        dialogUrl(ridiUrl).performClick()
+        assertLatestVisit(Platform.RIDI, ridiUrl, "3권")
+        clickRow("범위 미입력")
+        assertLatestVisit(Platform.KAKAO_PAGE, unnumbered, null)
+        clickRow("연재")
+        clickRow("12화")
+        assertLatestVisit(Platform.NAVER_SERIES, seriesUrl, "12화")
+    }
+
+    private fun assertLatestVisit(
+        platform: Platform,
+        url: String,
+        selection: String?,
+    ) {
+        val visit = runBlocking {
+            withTimeout(5.seconds) {
+                library.history
+                    .observeLatestVisitPerWork()
+                    .first { it.singleOrNull()?.entry?.url == url }
+                    .single()
+                    .entry
+            }
+        }
+        assertEquals(platform.name, visit.platform)
+        assertEquals(selection, visit.selectionLabel)
+    }
+
     private fun showDetail(
         priorityRepository: PlatformPrioritySettingsRepository,
         multipleRidiLinks: Boolean = false,
         grouping: HoldingGrouping = HoldingGrouping.RANGE,
+        extraItems: List<NewWorkItem> = emptyList(),
         openLink: suspend (String, String) -> Boolean = { platform, url ->
             opened.add(platform to url)
             true
@@ -218,6 +263,7 @@ class DetailPlatformPriorityTest {
                         )
                         add(NewWorkItem(Platform.NAVER_SERIES, EditionUnit.VOLUME, seriesUrl, ranges = listOf(1L..5L)))
                         if (multipleRidiLinks) add(NewWorkItem(Platform.RIDI, EditionUnit.VOLUME, otherRidiUrl, ranges = listOf(3L..5L)))
+                        addAll(extraItems)
                     },
                 ),
             )
@@ -227,6 +273,7 @@ class DetailPlatformPriorityTest {
                 workId = workId,
                 observeWorkDetail = ObserveWorkDetailUseCase(library.repository),
                 library = library.repository,
+                history = library.history,
                 covers = TestCoverRepository(CoverStorage(context)),
                 naverSeriesLinks = NaverSeriesLinkRepository(MetadataModule.provideHtmlFetcher()),
                 groupingSettings = HoldingGroupingSettingsRepository(context),
@@ -246,6 +293,7 @@ class DetailPlatformPriorityTest {
                     onAddPlatform = { _, _, _, _ -> error("Unexpected platform write") },
                     onUpdateWorkInfo = { _, _ -> error("Unexpected work write") },
                     onOpenLink = openLink,
+                    onLinkOpened = model::recordLinkOpened,
                 )
             }
         }

@@ -11,6 +11,7 @@ import io.github.sekari.data.EditionUnit
 import io.github.sekari.data.HoldingRange
 import io.github.sekari.data.LibraryDatabase
 import io.github.sekari.data.PlatformLink
+import io.github.sekari.data.ReadingHistoryEntry
 import io.github.sekari.data.Work
 import io.github.sekari.data.WorkMergeCommit
 import kotlinx.coroutines.flow.first
@@ -32,6 +33,7 @@ class WorkDeletionRepositoryTest {
     private val covers = CoverStorage(context)
     private val repository = WorkDeletionRepositoryImpl(db, covers)
     private val dao = db.dao()
+    private val history = ReadingHistoryRepositoryImpl(db)
 
     @After
     fun close() = db.close()
@@ -41,14 +43,28 @@ class WorkDeletionRepositoryTest {
         runBlocking {
             val shared = requireNotNull(covers.savedFileFor("${UUID.randomUUID()}.jpg"))
             val exclusive = requireNotNull(covers.savedFileFor("${UUID.randomUUID()}.jpg"))
+            val replaced = requireNotNull(covers.savedFileFor("${UUID.randomUUID()}.jpg"))
             try {
                 shared.parentFile?.mkdirs()
                 shared.writeText("shared")
                 exclusive.writeText("exclusive")
+                replaced.writeText("replaced")
                 val keep = seed(shared.name)
                 val first = seed(shared.name)
-                val second = seed(exclusive.name)
+                val second = seed(replaced.name)
                 val selected = setOf(first, second)
+                val visits = listOf(keep, first, second).map { id ->
+                    ReadingHistoryEntry(
+                        id,
+                        "같은 제목",
+                        platform = "RIDI",
+                        url = "https://ridibooks.com/books/$id",
+                        selectionLabel = "1~5권",
+                        openedAt = id,
+                    )
+                }
+                visits.forEach { history.record(it) }
+                dao.updateWork(requireNotNull(dao.findWork(second)).copy(coverFileName = exclusive.name))
                 db.workMergeDao().insertCommit(WorkMergeCommit("previous", second, 10L))
                 val before = listOf(keep, first, second).associateWith { dao.observeWorkDetail(it).first() }
                 val sql = db.openHelper.writableDatabase
@@ -56,25 +72,39 @@ class WorkDeletionRepositoryTest {
                     "CREATE TRIGGER stop_delete BEFORE DELETE ON works WHEN OLD.id = $second BEGIN SELECT RAISE(ABORT, 'stop'); END",
                 )
                 try {
-                    repository.deleteWorks(selected)
+                    repository.deleteWorks(selected, deleteHistory = true)
                     fail("Expected deletion to roll back")
                 } catch (_: SQLiteConstraintException) {
                     for ((id, detail) in before) assertEquals(detail, dao.observeWorkDetail(id).first())
+                    assertEquals(3, dao.observeLatestVisitPerWork().first().size)
+                    assertTrue(replaced.exists())
                     assertTrue(exclusive.exists())
                     assertTrue(shared.exists())
                 }
                 sql.execSQL("DROP TRIGGER stop_delete")
-                assertEquals(2, repository.deleteWorks(selected))
+                assertEquals(2, repository.deleteWorks(selected, deleteHistory = true))
+                // A previously started launch finishing after deletion cannot resurrect the visit.
+                history.record(visits.last().copy(openedAt = 100))
+                assertEquals(listOf(keep), dao.observeLatestVisitPerWork().first().map { it.entry.workId })
                 assertNull(dao.observeWorkDetail(first).first())
                 assertNull(dao.observeWorkDetail(second).first())
                 assertNull(db.workMergeDao().commit("previous"))
                 assertEquals(before.getValue(keep), dao.observeWorkDetail(keep).first())
                 assertFalse(exclusive.exists())
+                assertFalse(replaced.exists())
                 assertTrue(shared.exists())
-                assertEquals(0, repository.deleteWorks(selected))
+                assertEquals(0, repository.deleteWorks(selected, deleteHistory = true))
+
+                assertEquals(1, repository.deleteWorks(setOf(keep), deleteHistory = false))
+                assertEquals(0, repository.deleteWorks(setOf(keep), deleteHistory = true))
+                val retained = dao.observeLatestVisitPerWork().first().single()
+                assertEquals(visits.first().copy(coverFileName = shared.name), retained.entry)
+                assertTrue(retained.removedFromLibrary)
+                assertTrue(shared.exists())
             } finally {
                 shared.delete()
                 exclusive.delete()
+                replaced.delete()
             }
         }
 
@@ -96,7 +126,7 @@ class WorkDeletionRepositoryTest {
 
             val selected = workIds.toSet()
             try {
-                repository.deleteWorks(selected)
+                repository.deleteWorks(selected, deleteHistory = false)
                 fail("Expected the last work deletion to fail")
             } catch (error: SQLiteConstraintException) {
                 assertTrue(error.message.orEmpty().contains("last work deletion failed"))

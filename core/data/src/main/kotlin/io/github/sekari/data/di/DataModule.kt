@@ -9,11 +9,15 @@ import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.data.repository.CoverRepositoryImpl
 import io.github.sekari.data.repository.LibraryRepository
 import io.github.sekari.data.repository.LibraryRepositoryImpl
+import io.github.sekari.data.repository.ReadingHistoryRepository
+import io.github.sekari.data.repository.ReadingHistoryRepositoryImpl
 import io.github.sekari.data.repository.WorkDeletionRepository
 import io.github.sekari.data.repository.WorkDeletionRepositoryImpl
 import io.github.sekari.data.repository.WorkMergeRepository
 import io.github.sekari.data.repository.WorkMergeRepositoryImpl
 import io.github.sekari.data.repository.WorkMetadataRepository
+import io.github.sekari.settings.HistorySettingsRepository
+import io.github.sekari.settings.HistorySettingsRepositoryImpl
 import io.github.sekari.settings.PlatformPrioritySettingsRepository
 import io.github.sekari.settings.PlatformPrioritySettingsRepositoryImpl
 import javax.inject.Singleton
@@ -30,6 +34,9 @@ internal abstract class DataModule {
     abstract fun bindLibraryRepository(repository: LibraryRepositoryImpl): LibraryRepository
 
     @Binds
+    abstract fun bindReadingHistoryRepository(repository: ReadingHistoryRepositoryImpl): ReadingHistoryRepository
+
+    @Binds
     abstract fun bindWorkDeletionRepository(repository: WorkDeletionRepositoryImpl): WorkDeletionRepository
 
     @Binds
@@ -37,6 +44,9 @@ internal abstract class DataModule {
 
     @Binds
     abstract fun bindWorkMetadataRepository(repository: WorkMetadataLookup): WorkMetadataRepository
+
+    @Binds
+    abstract fun bindHistorySettingsRepository(repository: HistorySettingsRepositoryImpl): HistorySettingsRepository
 
     @Binds
     @Singleton

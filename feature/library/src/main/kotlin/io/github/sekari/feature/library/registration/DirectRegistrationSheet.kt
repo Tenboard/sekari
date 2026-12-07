@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -91,6 +90,34 @@ internal fun DirectRegistrationSheet(
         val peekHeight = (contentHeight - coverHeight).coerceAtLeast(0.dp)
         var largeCoverBounds by remember { mutableStateOf<Rect?>(null) }
         var headerCoverBounds by remember { mutableStateOf<Rect?>(null) }
+        val scrollHeader = compactWindow && keyboardVisible
+        val trackHeaderHeight = remember(scroll) {
+            var previousHeight = 0
+            Modifier.onSizeChanged { size ->
+                // Keep the same form content at the top as the header enters or leaves the scroll column.
+                if (scroll.value > 0) scroll.dispatchRawDelta((size.height - previousHeight).toFloat())
+                previousHeight = size.height
+            }
+        }
+        val header: @Composable () -> Unit = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RegistrationCommonHeader(
+                    expanded = commonExpanded,
+                    onToggle = onToggleCommon,
+                    modifier = Modifier.weight(1f),
+                )
+                val coverSize = Modifier.size(48.dp, 64.dp)
+                if (scrollHeader) {
+                    coverPicker(coverSize)
+                } else {
+                    Spacer(modifier = coverSize.coverAnchor(contentCoordinates) { headerCoverBounds = it })
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+        }
         BottomSheetScaffold(
             scaffoldState = scaffoldState,
             sheetPeekHeight = peekHeight,
@@ -98,58 +125,28 @@ internal fun DirectRegistrationSheet(
             sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
             // The sheet's drag handler otherwise consumes taps while it is animating.
             sheetSwipeEnabled = !sheetState.isAnimationRunning,
-            sheetDragHandle = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp, bottom = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(
-                                32.dp,
-                                4.dp,
-                            ).background(MaterialTheme.colorScheme.outline, RoundedCornerShape(2.dp))
-                            .testTag("registrationDragHandle"),
-                    )
-                }
-            },
+            sheetDragHandle = if (scrollHeader) null else RegistrationDragHandle,
             sheetContent = {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height((contentHeight - 24.dp).coerceAtLeast(0.dp))
+                        .fillMaxSize()
                         .testTag("registrationSheet")
                         .semantics {
                             stateDescription = if (sheetExpanded) "펼쳐짐" else "반쯤 열림"
                         }.padding(horizontal = horizontalPadding),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 64.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RegistrationCommonHeader(
-                            expanded = commonExpanded,
-                            onToggle = onToggleCommon,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(
-                            modifier = Modifier
-                                .size(48.dp, 64.dp)
-                                .coverAnchor(contentCoordinates) { headerCoverBounds = it },
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
+                    if (!scrollHeader) header()
                     RegistrationScrollColumn(
                         scroll = scroll,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("registrationForm"),
-                        content = form,
-                    )
+                    ) {
+                        Column(modifier = trackHeaderHeight) {
+                            if (scrollHeader) header()
+                        }
+                        form()
+                    }
                 }
             },
         ) {
@@ -164,13 +161,33 @@ internal fun DirectRegistrationSheet(
                 Spacer(modifier = modifier.coverAnchor(contentCoordinates) { largeCoverBounds = it })
             }
         }
-        coverPicker(
-            Modifier.followSheetCover(
-                largeBounds = largeCoverBounds,
-                headerBounds = headerCoverBounds,
-                collapsedOffset = coverHeight,
-                sheetState = sheetState,
-            ),
+        if (!scrollHeader) {
+            coverPicker(
+                Modifier.followSheetCover(
+                    largeBounds = largeCoverBounds,
+                    headerBounds = headerCoverBounds,
+                    collapsedOffset = coverHeight,
+                    sheetState = sheetState,
+                ),
+            )
+        }
+    }
+}
+
+private val RegistrationDragHandle: @Composable () -> Unit = {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp, bottom = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(
+                    32.dp,
+                    4.dp,
+                ).background(MaterialTheme.colorScheme.outline, RoundedCornerShape(2.dp))
+                .testTag("registrationDragHandle"),
         )
     }
 }

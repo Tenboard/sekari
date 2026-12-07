@@ -22,7 +22,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -36,6 +39,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.test.espresso.Espresso.closeSoftKeyboard
+import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -300,6 +304,11 @@ class RegistrationMetadataIntegrationTest {
             awaitCover("표지를 불러오지 못했어요")
             compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
             compose.onNodeWithTag("registrationAuthor").assertTextContains("Osamu Nishi, Shiro Usazaki")
+            compose.onNodeWithTag("linkFacts-1").performScrollTo().performClick()
+            dialogText(original).assertIsDisplayed()
+            dialogText("확인한 최종 링크").assertIsDisplayed()
+            dialogText(detail).assertIsDisplayed()
+            dialogText("닫기").performClick()
             compose.runOnIdle {
                 val item = session.model.state.value.items
                     .single()
@@ -332,6 +341,12 @@ class RegistrationMetadataIntegrationTest {
                         .platform,
                 )
             }
+            val edited = "https://ridibooks.com/books/9000302"
+            compose.onNodeWithTag("link-1").performScrollTo().performTextReplacement(edited)
+            compose.onNodeWithTag("linkFacts-1").performScrollTo().performClick()
+            dialogText(edited).assertIsDisplayed()
+            dialogText(detail).assertDoesNotExist()
+            dialogText("확인한 최종 링크").assertDoesNotExist()
             assertEquals(2, server.requestCount)
         }
     }
@@ -362,6 +377,12 @@ class RegistrationMetadataIntegrationTest {
                 val previewFile = (session.model.coverPreview.value as RegistrationCoverPreview.Ready).file
                 assertTrue(previewFile.isFile)
 
+                compose.onNodeWithTag("linkFacts-1").performScrollTo().performClick()
+                dialogText(detail).assertIsDisplayed()
+                dialogText("확인한 최종 링크").assertDoesNotExist()
+                pressBack()
+                compose.onNode(isDialog()).assertDoesNotExist()
+                compose.onNodeWithTag("link-1").assertTextContains(detail)
                 compose.onNodeWithTag("cancelSharedDraft").performClick()
                 compose.waitUntil(5_000) { session.closeRequested.isCompleted }
                 assertEquals(listOf(detail), session.resolvedUrls)
@@ -1423,6 +1444,8 @@ class RegistrationMetadataIntegrationTest {
             assertNull(state.items.single().metadataResult)
         }
     }
+
+    private fun dialogText(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(isDialog()))
 
     private fun showRegistration(
         webViewUnavailable: Boolean = false,

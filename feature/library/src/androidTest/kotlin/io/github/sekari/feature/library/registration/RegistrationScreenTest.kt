@@ -36,6 +36,9 @@ import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -47,6 +50,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeWithVelocity
 import androidx.compose.ui.test.then
 import androidx.compose.ui.text.AnnotatedString
@@ -475,6 +479,60 @@ class RegistrationScreenTest {
             .performClick()
         assertEquals(RegistrationAction.FetchMetadata(itemId), actions.last())
         assertEquals(initial, current())
+    }
+
+    @Test
+    fun linkInfoUsesTheSelectedRowsCurrentInputAndKeepsTheFormInPlace() {
+        val url = "https://ridibooks.com/books/9000302"
+        val initial = populated()
+        val second = RegistrationItem(id = 3, platform = Platform.RIDI, rawLink = url)
+        compose.setContent { Registration(initial = initial.copy(items = initial.items + second, nextId = 4)) }
+        expand()
+        val open = field("linkFacts-3")
+        val form = compose.onNodeWithTag("registrationForm")
+        val offset = form.scrollOffset()
+        open.performClick()
+        dialogText(url).assertIsDisplayed()
+        dialogText(initial.items.single().rawLink).assertDoesNotExist()
+        dialogText("확인한 최종 링크").assertDoesNotExist()
+        dialogText("닫기").performClick()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        assertEquals(offset, form.scrollOffset(), 1f)
+        assertEquals(second, current().items.last())
+
+        val replace = requireNotNull(field("link-3").fetchSemanticsNode().config[SemanticsActions.SetText].action)
+        val showInfo = requireNotNull(open.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnIdle {
+            replace(AnnotatedString("주소가 없는 공유 문구"))
+            showInfo()
+        }
+        dialogText("http 또는 https 링크 하나를 입력해 주세요.").assertIsDisplayed()
+        dialogText(url).assertDoesNotExist()
+        dialogText("닫기").performClick()
+        field("link-3").performTextReplacement("")
+        click("linkFacts-3")
+        dialogText("확인된 링크가 없어요.").assertIsDisplayed()
+        assertTrue(actions.none { it is RegistrationAction.FetchMetadata })
+    }
+
+    @Test
+    fun longLinkCanBeScrolledWithTheCloseButtonStillVisible() {
+        val url = "https://ridibooks.com/books/9000302?ref=" + "series-".repeat(400)
+        val initial = populated()
+        val item = initial.items.single().copy(rawLink = url)
+        compose.setContent {
+            DeviceConfigurationOverride(override = DeviceConfigurationOverride.FontScale(1.6f)) {
+                Registration(initial = initial.copy(items = listOf(item)), shared = true)
+            }
+        }
+        click("linkFacts-1")
+        dialogText(url).assertIsDisplayed()
+        val body = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyAncestor(isDialog()))
+        body.performTouchInput { swipeUp() }
+        assertTrue("긴 링크의 본문을 위로 밀면 스크롤되어야 합니다.", body.scrollOffset() > 0f)
+        dialogText("닫기").assertIsDisplayed().performClick()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        assertEquals(url, current().items.single().rawLink)
     }
 
     @Test
@@ -1358,6 +1416,8 @@ class RegistrationScreenTest {
     }
 
     private fun field(tag: String) = compose.onNodeWithTag(tag).performScrollTo()
+
+    private fun dialogText(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(isDialog()))
 
     private fun click(tag: String) =
         compose

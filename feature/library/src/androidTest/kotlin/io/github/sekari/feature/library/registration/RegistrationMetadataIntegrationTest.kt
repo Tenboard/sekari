@@ -22,7 +22,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -36,6 +39,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.test.espresso.Espresso.closeSoftKeyboard
+import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -300,6 +304,11 @@ class RegistrationMetadataIntegrationTest {
             awaitCover("표지를 불러오지 못했어요")
             compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
             compose.onNodeWithTag("registrationAuthor").assertTextContains("Osamu Nishi, Shiro Usazaki")
+            compose.onNodeWithTag("linkFacts-1").performScrollTo().performClick()
+            dialogText(original).assertIsDisplayed()
+            dialogText("확인한 최종 링크").assertIsDisplayed()
+            dialogText(detail).assertIsDisplayed()
+            dialogText("닫기").performClick()
             compose.runOnIdle {
                 val item = session.model.state.value.items
                     .single()
@@ -332,6 +341,12 @@ class RegistrationMetadataIntegrationTest {
                         .platform,
                 )
             }
+            val edited = "https://ridibooks.com/books/9000302"
+            compose.onNodeWithTag("link-1").performScrollTo().performTextReplacement(edited)
+            compose.onNodeWithTag("linkFacts-1").performScrollTo().performClick()
+            dialogText(edited).assertIsDisplayed()
+            dialogText(detail).assertDoesNotExist()
+            dialogText("확인한 최종 링크").assertDoesNotExist()
             assertEquals(2, server.requestCount)
         }
     }
@@ -362,6 +377,12 @@ class RegistrationMetadataIntegrationTest {
                 val previewFile = (session.model.coverPreview.value as RegistrationCoverPreview.Ready).file
                 assertTrue(previewFile.isFile)
 
+                compose.onNodeWithTag("linkFacts-1").performScrollTo().performClick()
+                dialogText(detail).assertIsDisplayed()
+                dialogText("확인한 최종 링크").assertDoesNotExist()
+                pressBack()
+                compose.onNode(isDialog()).assertDoesNotExist()
+                compose.onNodeWithTag("link-1").assertTextContains(detail)
                 compose.onNodeWithTag("cancelSharedDraft").performClick()
                 compose.waitUntil(5_000) { session.closeRequested.isCompleted }
                 assertEquals(listOf(detail), session.resolvedUrls)
@@ -680,6 +701,37 @@ class RegistrationMetadataIntegrationTest {
     }
 
     @Test
+    fun singleMatchingWorkShowsTheCurrentDraftAgainAfterCancel() {
+        val title = "달빛 우체국"
+        InMemoryLibrary(instrumentation.targetContext).use { library ->
+            val holdings = NewWorkItem(Platform.RIDI, EditionUnit.VOLUME, ranges = listOf(1L..3L))
+            runBlocking {
+                library.repository.saveNewWork(NewWorkRequest(title, "COMIC", "한서윤", items = listOf(holdings)))
+            }
+            val session = showRegistration(library = library.repository)
+            compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement(title)
+            compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            choosePlatform(Platform.RIDI)
+            compose.onNodeWithTag("unit-volume-1").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithTag("range-start-2").performScrollTo().performTextReplacement("4")
+            compose.onNodeWithTag("range-end-2").performScrollTo().performTextReplacement("6")
+            compose.onNodeWithTag("registerBook").performClick()
+            compose.waitUntil(5.seconds.inWholeMilliseconds) { session.model.workChoice.value != null && !session.model.saving.value }
+            compose.onNodeWithText("리디 · 4~6권").assertIsDisplayed()
+            compose.onNodeWithText("리디 · 1~3권").assertIsDisplayed()
+            compose.onNodeWithTag("addToExistingWork").assertIsEnabled()
+            compose.onNodeWithText("취소").performClick()
+
+            compose.onNodeWithTag("range-end-2").performScrollTo().performTextReplacement("7")
+            compose.onNodeWithTag("registerBook").performClick()
+            compose.waitUntil(5.seconds.inWholeMilliseconds) { session.model.workChoice.value != null && !session.model.saving.value }
+            compose.onNodeWithText("리디 · 4~7권").assertIsDisplayed()
+            compose.onNodeWithText("리디 · 4~6권").assertDoesNotExist()
+            compose.onNodeWithText("리디 · 1~3권").assertIsDisplayed()
+        }
+    }
+
+    @Test
     fun matchingTitleAndKindLetsTheUserChooseWhichWorkReceivesTheHoldings() {
         val title = "동명 작품"
         InMemoryLibrary(instrumentation.targetContext).use { library ->
@@ -712,6 +764,9 @@ class RegistrationMetadataIntegrationTest {
             )
             compose.onNodeWithText("리디 · 1~3권", useUnmergedTree = true).assertIsDisplayed()
             compose.onNodeWithText("네이버 시리즈 · 4~6화", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("이번에 입력한 항목").assertIsDisplayed()
+            compose.onNodeWithText("네이버 시리즈 · 2~4권").assertIsDisplayed()
+            compose.onNodeWithTag("addToExistingWork").assertTextContains("선택한 작품에 추가")
             compose.onNodeWithText("작품 #", substring = true, useUnmergedTree = true).assertDoesNotExist()
             compose.onNodeWithTag("saveAsNewWork").assertIsEnabled()
             compose.onNodeWithTag("addToExistingWork").assertIsNotEnabled()
@@ -850,6 +905,9 @@ class RegistrationMetadataIntegrationTest {
                 session.model.workChoice.value != null && !session.model.saving.value
             }
             compose.onNodeWithTag("matchingWorkDialog").assertIsDisplayed()
+            compose.onNodeWithText("입력한 항목 없음").assertIsDisplayed()
+            compose.onNodeWithText("내 서재의 작품").assertIsDisplayed()
+            compose.onNodeWithTag("addToExistingWork").assertTextContains("이 작품에 추가")
             compose.onNodeWithText("리디 · 1~3권", useUnmergedTree = true).assertIsDisplayed()
             compose.onNodeWithText("네이버 시리즈 · 4~6화", useUnmergedTree = true).assertIsDisplayed()
             compose.onNodeWithTag("addToExistingWork").assertIsNotEnabled()
@@ -878,6 +936,7 @@ class RegistrationMetadataIntegrationTest {
                 session.model.workChoice.value != null && !session.model.saving.value
             }
             compose.onNodeWithTag("addToExistingWork").assertIsNotEnabled()
+            compose.onNodeWithText("리디 · 권·화 미선택").assertIsDisplayed()
             compose.onNodeWithTag("saveAsNewWork").assertIsEnabled().performClick()
             compose.waitUntil(5_000) { session.model.closed.value }
 
@@ -1385,6 +1444,8 @@ class RegistrationMetadataIntegrationTest {
             assertNull(state.items.single().metadataResult)
         }
     }
+
+    private fun dialogText(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(isDialog()))
 
     private fun showRegistration(
         webViewUnavailable: Boolean = false,

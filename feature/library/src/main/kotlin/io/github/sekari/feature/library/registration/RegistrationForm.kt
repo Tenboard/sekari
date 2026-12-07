@@ -17,14 +17,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -32,6 +35,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,15 +61,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import io.github.sekari.data.model.Platform
 import io.github.sekari.feature.library.SkeletonBlock
 import io.github.sekari.ui.icon.AppIcon
@@ -487,6 +495,10 @@ private fun PlatformRegistration(
                             },
                         )
                     }
+                    LinkInfoButton(
+                        item = item,
+                        linkField = linkField,
+                    )
                     TextButton(
                         onClick = {},
                         enabled = false,
@@ -502,10 +514,6 @@ private fun PlatformRegistration(
                             .testTag("clearLink-${item.id}"),
                     ) { Text(text = "링크 제거") }
                 }
-                LinkFacts(
-                    item = item,
-                    originalUrl = link.url,
-                )
                 Column(
                     modifier = Modifier.padding(top = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -800,62 +808,87 @@ private fun platformSummary(item: RegistrationItem): String {
 }
 
 @Composable
-private fun LinkFacts(
+private fun LinkInfoButton(
     item: RegistrationItem,
-    originalUrl: String?,
+    linkField: TextFieldState,
 ) {
-    var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
-    Column {
-        Row(
+    var showInfo by rememberSaveable(item.id) { mutableStateOf(false) }
+    TextButton(
+        onClick = { showInfo = true },
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("linkFacts-${item.id}"),
+    ) { Text(text = "링크 정보") }
+    if (!showInfo) return
+
+    val rawLink = linkField.text.toString()
+    val link = remember(key1 = rawLink) { parseRegistrationLink(rawLink) }
+    val finalUrl = item.metadataResult
+        ?.takeIf { it.originalUrl == link.url }
+        ?.finalUrl
+        ?.takeUnless { it.isBlank() || it == link.url }
+    Dialog(
+        onDismissRequest = { showInfo = false },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("linkFacts-${item.id}")
-                .semantics { stateDescription = if (expanded) "펼쳐짐" else "접힘" }
-                .clickable(role = Role.Button) { expanded = !expanded }
-                .padding(vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .widthIn(max = 366.dp)
+                .fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
-            AppIcon(
-                symbol = AppSymbol.NEXT,
-                modifier = Modifier
-                    .size(18.dp)
-                    .rotate(if (expanded) 90f else 0f),
-                tint = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                text = "링크 정보",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        if (expanded) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column {
-                    SupportText(message = "원본 링크")
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text(
+                    text = "링크 정보",
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(top = 8.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    FieldLabel(label = "원본 링크")
                     Text(
-                        text = originalUrl ?: "확인된 링크가 없어요.",
-                        fontSize = 12.sp,
+                        text = link.url ?: link.error ?: "확인된 링크가 없어요.",
+                        style = MaterialTheme.typography.bodyMedium,
                     )
+                    if (finalUrl != null) {
+                        FieldLabel(
+                            label = "확인한 최종 링크",
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                        Text(
+                            text = finalUrl,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                 }
-                Column {
-                    SupportText(message = "확인한 최종 링크")
-                    Text(
-                        text = item.metadataResult?.finalUrl ?: "아직 확인하지 않았어요.",
-                        fontSize = 12.sp,
-                    )
-                }
-                SupportText(message = "작품 링크가 특정 권·화의 뷰어를 여는지는 별도 확인이 필요해요.")
+                Button(
+                    onClick = { showInfo = false },
+                    modifier = Modifier
+                        .padding(top = 12.dp)
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    shape = MaterialTheme.shapes.medium,
+                ) { Text(text = "닫기") }
             }
         }
     }
 }
 
 @Composable
-private fun FieldLabel(label: String) {
+private fun FieldLabel(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
     Text(
         text = label,
+        modifier = modifier,
         style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

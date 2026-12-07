@@ -52,7 +52,7 @@ private const val WORK_COVER_UNAVAILABLE = "저장된 표지를 불러오지 못
 
 internal data class RegistrationWorkChoice(
     val works: List<WorkDetailRecord>,
-    val canAddToExistingWork: Boolean,
+    val request: NewWorkRequest,
     val coverFiles: Map<Long, File>,
 )
 
@@ -220,7 +220,7 @@ internal class RegistrationViewModel @Inject constructor(
 
     fun addToExistingWork(workId: Long) {
         val choice = _workChoice.value ?: return
-        if (choice.canAddToExistingWork && choice.works.any { it.work.id == workId }) register(workId = workId)
+        if (choice.request.canAddToExistingWork && choice.works.any { it.work.id == workId }) register(workId = workId)
     }
 
     private fun register(
@@ -229,18 +229,19 @@ internal class RegistrationViewModel @Inject constructor(
     ) {
         val form = _state.value
         if (_saving.value || _closing.value || form.inputLocked || form.showDiscardConfirmation || currentCoverSaveError() != null) return
+        val confirmedRequest = _workChoice.value?.request
         invalidateWorkInfo()
         _saving.value = true
         dismissWorkChoice()
         viewModelScope.launch {
             var uncommittedCover: String? = null
             try {
-                val request = createNewWorkRequest(form)
+                val request = confirmedRequest ?: createNewWorkRequest(form)
                 if (checkMatchingWorks) {
                     val matches = library.findMatchingWorks(request.title, request.kind)
                     if (matches.isNotEmpty()) {
                         val coverFiles = savedCoverFiles(matches)
-                        _workChoice.value = RegistrationWorkChoice(matches, request.canAddToExistingWork, coverFiles)
+                        _workChoice.value = RegistrationWorkChoice(matches, request, coverFiles)
                         return@launch
                     }
                 }

@@ -36,6 +36,7 @@ internal fun AddPlatformDialog(
     saveError: String?,
     onSave: (unit: LibraryHoldingUnit?, platform: Platform, rawInput: String, range: LongRange?) -> Unit,
     onClearSaveError: () -> Unit,
+    shareNotice: @Composable () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var selectedUnit by rememberSaveable(initialUnit) { mutableStateOf(initialUnit) }
@@ -66,6 +67,7 @@ internal fun AddPlatformDialog(
         saving = saving,
         canSave = platform != Platform.UNKNOWN && inputError == null && (link.text.isNotBlank() || range != null),
         error = inputError ?: saveError,
+        shareNotice = shareNotice,
         onSubmit = { onSave(selectedUnit, platform, link.text, range) },
         onDismiss = onDismiss,
     ) { enabled ->
@@ -182,11 +184,17 @@ internal fun DetailAddDialog(
     onSubmit: () -> Unit,
     onDismiss: () -> Unit,
     confirmLabel: String = "추가",
+    shareNotice: @Composable () -> Unit = {},
     content: @Composable (enabled: Boolean) -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text(text = title) },
+        title = {
+            Column {
+                Text(text = title)
+                shareNotice()
+            }
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),

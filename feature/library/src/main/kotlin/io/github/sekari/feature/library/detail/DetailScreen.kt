@@ -96,6 +96,7 @@ import io.github.sekari.feature.library.WorkDetailHeader
 import io.github.sekari.feature.library.kindLabel
 import io.github.sekari.feature.library.platformLabel
 import io.github.sekari.feature.library.rangeLabel
+import io.github.sekari.feature.library.rememberPendingShareRejections
 import io.github.sekari.settings.PlatformPrioritySettings
 import io.github.sekari.ui.component.BookCover
 import io.github.sekari.ui.icon.AppIcon
@@ -146,6 +147,7 @@ internal fun DetailScreen(
     shareRejections: ShareRejectionQueue? = null,
 ) {
     val snackbar = remember { SnackbarHostState() }
+    val pendingRejections = rememberPendingShareRejections(incoming = shareRejections)
     val scope = rememberCoroutineScope()
     var openLinkJob by remember { mutableStateOf<Job?>(null) }
     var openingLink by remember { mutableStateOf<OpeningPlatformLink?>(null) }
@@ -231,7 +233,7 @@ internal fun DetailScreen(
             },
             snackbarHost = {
                 ShareRejectionSnackbarHost(
-                    incoming = shareRejections,
+                    waiting = pendingRejections,
                     hostState = snackbar,
                 )
             },
@@ -334,6 +336,9 @@ internal fun DetailScreen(
         activeEdit = null
         clearError()
     }
+    val shareNotice: @Composable () -> Unit = {
+        if (pendingRejections != null) ShareRejectionSnackbarHost(waiting = pendingRejections)
+    }
     when (activeEdit) {
         DetailEdit.WORK_INFO -> WorkInfoEditSheet(
             detail = detail,
@@ -342,6 +347,7 @@ internal fun DetailScreen(
             saveError = failure?.message,
             onClearSaveError = clearError,
             onSave = onUpdateWorkInfo,
+            shareNotice = shareNotice,
             onDismiss = dismissEditor,
         )
 
@@ -350,6 +356,7 @@ internal fun DetailScreen(
                 edition = edition,
                 unitLabel = unitLabel,
                 onSave = { linkId, range -> onAddRange(edition.id, linkId, range) },
+                shareNotice = shareNotice,
                 saving = saving,
                 saveError = failure?.message,
                 onClearSaveError = clearError,
@@ -361,6 +368,7 @@ internal fun DetailScreen(
             AddPlatformDialog(
                 initialUnit = if (editingEditionId == null) LibraryHoldingUnit.VOLUME else edition?.unit,
                 onSave = onAddPlatform,
+                shareNotice = shareNotice,
                 saving = saving,
                 saveError = failure?.message,
                 onClearSaveError = clearError,
@@ -379,6 +387,7 @@ internal fun DetailScreen(
                 onClearSaveError = clearError,
                 onSave = { linkId, originals, range -> onUpdateHoldingRange(edition.id, linkId, originals, range) },
                 onSaveFirstRange = { linkId, range, unit -> onAddFirstRange(edition.id, linkId, range, unit) },
+                shareNotice = shareNotice,
             )
         }
 
@@ -389,6 +398,7 @@ internal fun DetailScreen(
                 saving = saving,
                 saveError = failure?.message,
                 onSave = { linkId, expectedUrl, rawInput -> onUpdatePlatformLink(edition.id, linkId, expectedUrl, rawInput) },
+                shareNotice = shareNotice,
                 onClearSaveError = clearError,
                 onDismiss = dismissEditor,
             )

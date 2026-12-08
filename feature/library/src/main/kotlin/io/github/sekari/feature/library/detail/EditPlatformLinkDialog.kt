@@ -25,6 +25,7 @@ internal fun EditPlatformLinkDialog(
     saveError: String?,
     onSave: (linkId: Long, expectedUrl: String?, rawInput: String) -> Unit,
     onClearSaveError: () -> Unit,
+    shareNotice: @Composable () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val holdings = remember(edition.holdingsByPlatform) { edition.holdingsByPlatform.values.flatten() }
@@ -53,6 +54,7 @@ internal fun EditPlatformLinkDialog(
         canSave = selected != null && !selectionChanged && !input.tooLong && urlChanged,
         error = error,
         onSubmit = { if (selected != null) onSave(selected.linkId, expectedUrl, input.text) },
+        shareNotice = shareNotice,
         onDismiss = onDismiss,
         confirmLabel = "저장",
     ) { enabled ->

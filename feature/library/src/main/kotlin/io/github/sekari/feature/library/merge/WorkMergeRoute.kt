@@ -46,6 +46,7 @@ import io.github.sekari.feature.library.IncomingShareDialog
 import io.github.sekari.feature.library.ShareRejectionQueue
 import io.github.sekari.feature.library.ShareRejectionSnackbarHost
 import io.github.sekari.feature.library.limitedLibrarySearch
+import io.github.sekari.feature.library.rememberPendingShareRejections
 import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
 import java.io.File
@@ -87,7 +88,9 @@ fun WorkMergeRoute(
         snackbarHost = {
             if (active && (page != MergePage.Opening || state.error != null)) {
                 val pageKey = (page as? MergePage.Compare)?.pair?.secondId ?: page.javaClass.name
-                key(pageKey) { ShareRejectionSnackbarHost(incoming = shareRejections) }
+                key(pageKey) {
+                    ShareRejectionSnackbarHost(waiting = rememberPendingShareRejections(incoming = shareRejections))
+                }
             }
         },
         candidates = candidates,

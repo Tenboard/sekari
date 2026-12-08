@@ -39,7 +39,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -91,6 +90,8 @@ import io.github.sekari.domain.model.holdingRows
 import io.github.sekari.domain.model.platformLinkOptions
 import io.github.sekari.domain.model.summarizeOwnedRanges
 import io.github.sekari.feature.library.IncomingShareDialog
+import io.github.sekari.feature.library.ShareRejectionQueue
+import io.github.sekari.feature.library.ShareRejectionSnackbarHost
 import io.github.sekari.feature.library.WorkDetailHeader
 import io.github.sekari.feature.library.kindLabel
 import io.github.sekari.feature.library.platformLabel
@@ -142,6 +143,7 @@ internal fun DetailScreen(
     onKeepCurrentDraft: () -> Unit = {},
     onMerge: (() -> Unit)? = null,
     onRequestDelete: (LibraryCardSummary) -> Unit = {},
+    shareRejections: ShareRejectionQueue? = null,
 ) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -227,7 +229,12 @@ internal fun DetailScreen(
                     },
                 )
             },
-            snackbarHost = { SnackbarHost(hostState = snackbar) },
+            snackbarHost = {
+                ShareRejectionSnackbarHost(
+                    incoming = shareRejections,
+                    hostState = snackbar,
+                )
+            },
         ) { outerPadding ->
             Box(
                 modifier = Modifier

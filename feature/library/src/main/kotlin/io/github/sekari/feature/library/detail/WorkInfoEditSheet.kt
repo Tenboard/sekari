@@ -65,6 +65,7 @@ internal fun WorkInfoEditSheet(
     saveError: String?,
     onSave: (edit: WorkInfoEdit, replacementCover: Uri?) -> Unit,
     onClearSaveError: () -> Unit,
+    shareNotice: @Composable () -> Unit = {},
     onDismiss: () -> Unit,
 ) = key(detail.summary.workId) {
     val originalTitle = rememberSaveable { detail.summary.title }
@@ -123,6 +124,7 @@ internal fun WorkInfoEditSheet(
             shouldDismissOnClickOutside = !saving,
         ),
     ) {
+        shareNotice()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

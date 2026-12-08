@@ -36,6 +36,7 @@ internal fun AddHoldingRangeDialog(
     saveError: String?,
     onSave: (linkId: Long, range: LongRange) -> Unit,
     onClearSaveError: () -> Unit,
+    shareNotice: @Composable () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var linkId by rememberSaveable(edition.id) {
@@ -55,6 +56,7 @@ internal fun AddHoldingRangeDialog(
         saving = saving,
         canSave = selected != null && range != null,
         error = rangeInput.error ?: saveError,
+        shareNotice = shareNotice,
         onSubmit = { onSave(checkNotNull(selected), checkNotNull(range)) },
         onDismiss = onDismiss,
     ) { enabled ->

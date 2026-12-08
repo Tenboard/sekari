@@ -14,6 +14,7 @@ import io.github.sekari.data.metadata.kakaoPageAppUrl
 import io.github.sekari.data.metadata.ridiAppUrl
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.validation.WebUrl
+import io.github.sekari.feature.library.ShareRejectionQueue
 import io.github.sekari.feature.library.WorkDeletionDialog
 import io.github.sekari.feature.library.WorkDeletionState
 import io.github.sekari.feature.library.WorkDeletionViewModel
@@ -30,6 +31,7 @@ fun DetailRoute(
     onKeepCurrentDraft: () -> Unit = {},
     onMerge: (() -> Unit)? = null,
     onMessage: (String) -> Unit = {},
+    shareRejections: ShareRejectionQueue? = null,
     onClose: () -> Unit,
 ) {
     val model = hiltViewModel<DetailViewModel, DetailViewModel.Factory>(creationCallback = { it.create(workId) })
@@ -47,6 +49,7 @@ fun DetailRoute(
         onClose = onClose,
         onMerge = onMerge,
         onRequestDelete = { deletion.request(listOf(it)) },
+        shareRejections = shareRejections,
         hasIncomingShare = hasIncomingShare && deletionState == WorkDeletionState.Idle,
         onKeepCurrentDraft = onKeepCurrentDraft,
         onAddRange = model::addHoldingRange,

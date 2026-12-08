@@ -56,7 +56,7 @@ internal fun SekariNavHost(
     val onAdd: () -> Unit = { backStack.openRegistration() }
     val top = backStack.lastOrNull()
     val latestShare by rememberUpdatedState(newValue = pendingShare)
-    if (top !is SekariDestination.WorkMerge) {
+    if (top !is SekariDestination.Detail && top !is SekariDestination.WorkMerge) {
         LaunchedEffect(key1 = shareRejections) {
             shareRejections.deliverTo(onMessage)
         }
@@ -160,6 +160,7 @@ internal fun SekariNavHost(
                             Shell(destination = destination) {
                                 DetailRoute(
                                     workId = destination.workId,
+                                    shareRejections = shareRejections.takeIf { backStack.lastOrNull() == destination },
                                     onClose = closeEntry,
                                     onMessage = onMessage,
                                     hasIncomingShare = replacement != null,

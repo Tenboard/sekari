@@ -44,6 +44,7 @@ internal fun EditHoldingRangeDialog(
     saveError: String?,
     onDismiss: () -> Unit,
     onClearSaveError: () -> Unit,
+    shareNotice: @Composable () -> Unit = {},
     onSave: (linkId: Long, originals: List<LibraryHoldingRange>, range: LongRange) -> Unit,
     onSaveFirstRange: (linkId: Long, range: LongRange, unit: LibraryHoldingUnit?) -> Unit,
 ) {
@@ -89,6 +90,7 @@ internal fun EditHoldingRangeDialog(
         canSave = submit != null,
         error = if (selectionChanged && !saving) "보유 범위가 변경됐어요. 수정할 범위를 다시 선택해 주세요." else rangeInput.error ?: saveError,
         onSubmit = { submit?.invoke() },
+        shareNotice = shareNotice,
         onDismiss = onDismiss,
         confirmLabel = "저장",
     ) { enabled ->

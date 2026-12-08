@@ -22,9 +22,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -33,8 +30,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -49,7 +44,9 @@ import io.github.sekari.data.Work
 import io.github.sekari.data.repository.MergeChoice
 import io.github.sekari.feature.library.IncomingShareDialog
 import io.github.sekari.feature.library.ShareRejectionQueue
+import io.github.sekari.feature.library.ShareRejectionSnackbarHost
 import io.github.sekari.feature.library.limitedLibrarySearch
+import io.github.sekari.feature.library.rememberPendingShareRejections
 import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
 import java.io.File
@@ -91,7 +88,9 @@ fun WorkMergeRoute(
         snackbarHost = {
             if (active && (page != MergePage.Opening || state.error != null)) {
                 val pageKey = (page as? MergePage.Compare)?.pair?.secondId ?: page.javaClass.name
-                key(pageKey) { MergeShareRejectionHost(incoming = shareRejections) }
+                key(pageKey) {
+                    ShareRejectionSnackbarHost(waiting = rememberPendingShareRejections(incoming = shareRejections))
+                }
             }
         },
         candidates = candidates,
@@ -104,23 +103,6 @@ fun WorkMergeRoute(
         onChoice = model::chooseInfo,
         onOpenWork = { id -> model.ifIdle { onOpenWork(id) } },
     )
-}
-
-@Composable
-private fun MergeShareRejectionHost(incoming: ShareRejectionQueue) {
-    val snackbar = remember { SnackbarHostState() }
-    val waiting = rememberSaveable(saver = listSaver(save = { it.pendingReasons() }, restore = ::ShareRejectionQueue)) {
-        ShareRejectionQueue()
-    }
-    LaunchedEffect(key1 = incoming) { incoming.deliverTo(waiting::add) }
-    LaunchedEffect(key1 = snackbar) {
-        while (true) snackbar.showSnackbar(message = waiting.awaitFirst())
-    }
-    SnackbarHost(hostState = snackbar) { notice ->
-        // Keep the reason restorable until its snackbar enters the composition.
-        LaunchedEffect(key1 = notice) { waiting.consumeFirst() }
-        Snackbar(snackbarData = notice)
-    }
 }
 
 @Composable

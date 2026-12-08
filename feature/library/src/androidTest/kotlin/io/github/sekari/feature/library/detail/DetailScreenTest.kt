@@ -55,6 +55,7 @@ import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.domain.model.LibraryPlatformHolding
 import io.github.sekari.domain.model.LibraryUnitHoldings
 import io.github.sekari.domain.model.LibraryWorkDetail
+import io.github.sekari.feature.library.ShareRejectionQueue
 import io.github.sekari.ui.theme.SekariTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -65,6 +66,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.time.Duration.Companion.seconds
 
 @RunWith(AndroidJUnit4::class)
 class DetailScreenTest {
@@ -80,6 +82,105 @@ class DetailScreenTest {
     private fun detailText(text: String): SemanticsNodeInteraction {
         compose.onNodeWithTag("detailList").performScrollToNode(hasText(text))
         return compose.onNodeWithText(text)
+    }
+
+    @Test
+    fun restoringDetailShowsTheShareQueuedBehindItsGroupingErrorOnce() {
+        val rejections = ShareRejectionQueue()
+        val reason = "공유한 내용이 비어 있어요. 링크나 공유 문구를 확인해 주세요."
+        val groupingMessage = "묶음 정렬을 저장하지 못했어요."
+        var groupingError by mutableStateOf<String?>(groupingMessage)
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            DetailScreen(
+                state = DetailState.Ready(LibraryWorkDetail(LibraryCardSummary(1, "기존 작품", "COMIC"), null, emptyList())),
+                savedCoverFile = { null },
+                onClose = {},
+                onUpdateWorkInfo = unexpectedWorkUpdate,
+                onAddPlatform = unexpectedPlatformSave,
+                onAddRange = unexpectedRangeSave,
+                onOpenLink = { _, _ -> false },
+                groupingError = groupingError,
+                onClearGroupingError = { groupingError = null },
+                shareRejections = rejections,
+            )
+        }
+        compose.onNodeWithText(groupingMessage).assertIsDisplayed()
+        compose.runOnIdle { rejections.add(reason) }
+        compose.waitUntil(5.seconds.inWholeMilliseconds) {
+            compose.runOnUiThread { rejections.pendingReasons().isEmpty() }
+        }
+        compose.onNodeWithText(groupingMessage).assertIsDisplayed()
+        compose.onNodeWithText(reason).assertDoesNotExist()
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitUntil(5.seconds.inWholeMilliseconds) {
+            compose.onAllNodes(hasText(reason)).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(reason).assertIsDisplayed()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText(reason).assertDoesNotExist()
+    }
+
+    @Test
+    fun restoredEditorWaitsForWorkDataAndShowsIdenticalRejectionsOncePerShare() {
+        val ready = DetailState.Ready(LibraryWorkDetail(LibraryCardSummary(1, "기존 작품", "COMIC"), null, emptyList()))
+        var workState = mutableStateOf<DetailState>(ready)
+        val incoming = ShareRejectionQueue()
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            val state by remember { workState }
+            DetailScreen(
+                state = state,
+                savedCoverFile = { null },
+                onClose = { error("Unexpected navigation") },
+                onUpdateWorkInfo = unexpectedWorkUpdate,
+                onAddPlatform = unexpectedPlatformSave,
+                onAddRange = unexpectedRangeSave,
+                onOpenLink = { _, _ -> false },
+                shareRejections = incoming,
+            )
+        }
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("플랫폼 추가").performClick()
+        val link = "https://ridibooks.com/books/11"
+        val field = compose.onNodeWithTag("detailPlatformLink")
+        field.performTextReplacement(link)
+        val blank = "공유한 내용이 비어 있어요."
+        val tooLong = "공유 내용이 너무 길어요."
+
+        fun assertNoticeInDialog(message: String) {
+            val notice = hasText(message) and hasAnyAncestor(isDialog())
+            compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodes(notice).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(notice).assertIsDisplayed()
+        }
+
+        compose.runOnIdle {
+            incoming.add(blank)
+            incoming.add(blank)
+            incoming.add(tooLong)
+        }
+        assertNoticeInDialog(blank)
+        compose.onNodeWithText(tooLong).assertDoesNotExist()
+
+        workState = mutableStateOf(DetailState.Loading)
+        restoration.emulateSavedInstanceStateRestore()
+        val window = compose.activity.window.decorView
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.runOnUiThread { window.hasWindowFocus() } }
+        compose.onNodeWithContentDescription("작품 정보 불러오는 중").assertIsDisplayed()
+        compose.onNodeWithText(blank).assertDoesNotExist()
+        compose.onNodeWithText(tooLong).assertDoesNotExist()
+        compose.runOnIdle { workState.value = ready }
+        assertNoticeInDialog(blank)
+        field.assertTextContains(link)
+
+        restoration.emulateSavedInstanceStateRestore()
+        assertNoticeInDialog(tooLong)
+        compose.onNodeWithText(blank).assertDoesNotExist()
+        restoration.emulateSavedInstanceStateRestore()
+        field.assertTextContains(link)
+        compose.onNodeWithText(blank).assertDoesNotExist()
+        compose.onNodeWithText(tooLong).assertDoesNotExist()
     }
 
     @Test

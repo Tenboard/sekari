@@ -39,7 +39,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -91,10 +90,13 @@ import io.github.sekari.domain.model.holdingRows
 import io.github.sekari.domain.model.platformLinkOptions
 import io.github.sekari.domain.model.summarizeOwnedRanges
 import io.github.sekari.feature.library.IncomingShareDialog
+import io.github.sekari.feature.library.ShareRejectionQueue
+import io.github.sekari.feature.library.ShareRejectionSnackbarHost
 import io.github.sekari.feature.library.WorkDetailHeader
 import io.github.sekari.feature.library.kindLabel
 import io.github.sekari.feature.library.platformLabel
 import io.github.sekari.feature.library.rangeLabel
+import io.github.sekari.feature.library.rememberPendingShareRejections
 import io.github.sekari.settings.PlatformPrioritySettings
 import io.github.sekari.ui.component.BookCover
 import io.github.sekari.ui.icon.AppIcon
@@ -142,8 +144,10 @@ internal fun DetailScreen(
     onKeepCurrentDraft: () -> Unit = {},
     onMerge: (() -> Unit)? = null,
     onRequestDelete: (LibraryCardSummary) -> Unit = {},
+    shareRejections: ShareRejectionQueue? = null,
 ) {
     val snackbar = remember { SnackbarHostState() }
+    val pendingRejections = rememberPendingShareRejections(incoming = shareRejections)
     val scope = rememberCoroutineScope()
     var openLinkJob by remember { mutableStateOf<Job?>(null) }
     var openingLink by remember { mutableStateOf<OpeningPlatformLink?>(null) }
@@ -164,6 +168,16 @@ internal fun DetailScreen(
     var activeEdit by rememberSaveable { mutableStateOf<DetailEdit?>(null) }
     var editingWorkId by rememberSaveable { mutableStateOf<Long?>(null) }
     val workId = detail?.summary?.workId
+    val editingSelectedEdition = edition != null && edition.id == editingEditionId
+    val editorToShow = activeEdit?.takeIf { edit ->
+        detail != null && editingWorkId == workId && when (edit) {
+            DetailEdit.WORK_INFO -> true
+            DetailEdit.PLATFORM -> editingEditionId == null || editingSelectedEdition
+            DetailEdit.ADD_RANGE -> canAddRange && editingSelectedEdition
+            DetailEdit.EDIT_RANGE, DetailEdit.EDIT_LINK -> editingSelectedEdition
+        }
+    }
+    val waitingForEditorData = activeEdit != null && state == DetailState.Loading
     var choosingGrouping by rememberSaveable(workId) { mutableStateOf(false) }
     LaunchedEffect(key1 = saveState) {
         if (saveState is DetailSaveState.Saved) {
@@ -227,7 +241,12 @@ internal fun DetailScreen(
                     },
                 )
             },
-            snackbarHost = { SnackbarHost(hostState = snackbar) },
+            snackbarHost = {
+                ShareRejectionSnackbarHost(
+                    waiting = pendingRejections.takeIf { editorToShow == null && !waitingForEditorData },
+                    hostState = snackbar,
+                )
+            },
         ) { outerPadding ->
             Box(
                 modifier = Modifier
@@ -316,7 +335,7 @@ internal fun DetailScreen(
     }
     val saving = saveState is DetailSaveState.Saving || saveState is DetailSaveState.Saved
     if (detail == null || editingWorkId != workId || activeEdit == null) {
-        if (hasIncomingShare && !saving && (activeEdit == null || state != DetailState.Loading)) {
+        if (hasIncomingShare && !saving && !waitingForEditorData) {
             LaunchedEffect(key1 = Unit) { onClose() }
         }
         return
@@ -327,7 +346,10 @@ internal fun DetailScreen(
         activeEdit = null
         clearError()
     }
-    when (activeEdit) {
+    val shareNotice: @Composable () -> Unit = {
+        if (pendingRejections != null) ShareRejectionSnackbarHost(waiting = pendingRejections)
+    }
+    when (editorToShow) {
         DetailEdit.WORK_INFO -> WorkInfoEditSheet(
             detail = detail,
             savedCoverFile = savedCoverFile,
@@ -335,14 +357,16 @@ internal fun DetailScreen(
             saveError = failure?.message,
             onClearSaveError = clearError,
             onSave = onUpdateWorkInfo,
+            shareNotice = shareNotice,
             onDismiss = dismissEditor,
         )
 
-        DetailEdit.ADD_RANGE -> if (edition != null && canAddRange && edition.id == editingEditionId) {
+        DetailEdit.ADD_RANGE -> if (edition != null) {
             AddHoldingRangeDialog(
                 edition = edition,
                 unitLabel = unitLabel,
                 onSave = { linkId, range -> onAddRange(edition.id, linkId, range) },
+                shareNotice = shareNotice,
                 saving = saving,
                 saveError = failure?.message,
                 onClearSaveError = clearError,
@@ -350,18 +374,17 @@ internal fun DetailScreen(
             )
         }
 
-        DetailEdit.PLATFORM -> if (editingEditionId == null || edition?.id == editingEditionId) {
-            AddPlatformDialog(
-                initialUnit = if (editingEditionId == null) LibraryHoldingUnit.VOLUME else edition?.unit,
-                onSave = onAddPlatform,
-                saving = saving,
-                saveError = failure?.message,
-                onClearSaveError = clearError,
-                onDismiss = dismissEditor,
-            )
-        }
+        DetailEdit.PLATFORM -> AddPlatformDialog(
+            initialUnit = if (editingEditionId == null) LibraryHoldingUnit.VOLUME else edition?.unit,
+            onSave = onAddPlatform,
+            shareNotice = shareNotice,
+            saving = saving,
+            saveError = failure?.message,
+            onClearSaveError = clearError,
+            onDismiss = dismissEditor,
+        )
 
-        DetailEdit.EDIT_RANGE -> if (edition != null && edition.id == editingEditionId) {
+        DetailEdit.EDIT_RANGE -> if (edition != null) {
             EditHoldingRangeDialog(
                 edition = edition,
                 unitLabel = unitLabel,
@@ -372,16 +395,18 @@ internal fun DetailScreen(
                 onClearSaveError = clearError,
                 onSave = { linkId, originals, range -> onUpdateHoldingRange(edition.id, linkId, originals, range) },
                 onSaveFirstRange = { linkId, range, unit -> onAddFirstRange(edition.id, linkId, range, unit) },
+                shareNotice = shareNotice,
             )
         }
 
-        DetailEdit.EDIT_LINK -> if (edition != null && edition.id == editingEditionId) {
+        DetailEdit.EDIT_LINK -> if (edition != null) {
             EditPlatformLinkDialog(
                 edition = edition,
                 unitLabel = unitLabel,
                 saving = saving,
                 saveError = failure?.message,
                 onSave = { linkId, expectedUrl, rawInput -> onUpdatePlatformLink(edition.id, linkId, expectedUrl, rawInput) },
+                shareNotice = shareNotice,
                 onClearSaveError = clearError,
                 onDismiss = dismissEditor,
             )

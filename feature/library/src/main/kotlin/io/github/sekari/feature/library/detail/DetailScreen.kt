@@ -168,6 +168,16 @@ internal fun DetailScreen(
     var activeEdit by rememberSaveable { mutableStateOf<DetailEdit?>(null) }
     var editingWorkId by rememberSaveable { mutableStateOf<Long?>(null) }
     val workId = detail?.summary?.workId
+    val editingSelectedEdition = edition != null && edition.id == editingEditionId
+    val editorToShow = activeEdit?.takeIf { edit ->
+        detail != null && editingWorkId == workId && when (edit) {
+            DetailEdit.WORK_INFO -> true
+            DetailEdit.PLATFORM -> editingEditionId == null || editingSelectedEdition
+            DetailEdit.ADD_RANGE -> canAddRange && editingSelectedEdition
+            DetailEdit.EDIT_RANGE, DetailEdit.EDIT_LINK -> editingSelectedEdition
+        }
+    }
+    val waitingForEditorData = activeEdit != null && state == DetailState.Loading
     var choosingGrouping by rememberSaveable(workId) { mutableStateOf(false) }
     LaunchedEffect(key1 = saveState) {
         if (saveState is DetailSaveState.Saved) {
@@ -233,7 +243,7 @@ internal fun DetailScreen(
             },
             snackbarHost = {
                 ShareRejectionSnackbarHost(
-                    waiting = pendingRejections,
+                    waiting = pendingRejections.takeIf { editorToShow == null && !waitingForEditorData },
                     hostState = snackbar,
                 )
             },
@@ -325,7 +335,7 @@ internal fun DetailScreen(
     }
     val saving = saveState is DetailSaveState.Saving || saveState is DetailSaveState.Saved
     if (detail == null || editingWorkId != workId || activeEdit == null) {
-        if (hasIncomingShare && !saving && (activeEdit == null || state != DetailState.Loading)) {
+        if (hasIncomingShare && !saving && !waitingForEditorData) {
             LaunchedEffect(key1 = Unit) { onClose() }
         }
         return
@@ -339,7 +349,7 @@ internal fun DetailScreen(
     val shareNotice: @Composable () -> Unit = {
         if (pendingRejections != null) ShareRejectionSnackbarHost(waiting = pendingRejections)
     }
-    when (activeEdit) {
+    when (editorToShow) {
         DetailEdit.WORK_INFO -> WorkInfoEditSheet(
             detail = detail,
             savedCoverFile = savedCoverFile,
@@ -351,7 +361,7 @@ internal fun DetailScreen(
             onDismiss = dismissEditor,
         )
 
-        DetailEdit.ADD_RANGE -> if (edition != null && canAddRange && edition.id == editingEditionId) {
+        DetailEdit.ADD_RANGE -> if (edition != null) {
             AddHoldingRangeDialog(
                 edition = edition,
                 unitLabel = unitLabel,
@@ -364,19 +374,17 @@ internal fun DetailScreen(
             )
         }
 
-        DetailEdit.PLATFORM -> if (editingEditionId == null || edition?.id == editingEditionId) {
-            AddPlatformDialog(
-                initialUnit = if (editingEditionId == null) LibraryHoldingUnit.VOLUME else edition?.unit,
-                onSave = onAddPlatform,
-                shareNotice = shareNotice,
-                saving = saving,
-                saveError = failure?.message,
-                onClearSaveError = clearError,
-                onDismiss = dismissEditor,
-            )
-        }
+        DetailEdit.PLATFORM -> AddPlatformDialog(
+            initialUnit = if (editingEditionId == null) LibraryHoldingUnit.VOLUME else edition?.unit,
+            onSave = onAddPlatform,
+            shareNotice = shareNotice,
+            saving = saving,
+            saveError = failure?.message,
+            onClearSaveError = clearError,
+            onDismiss = dismissEditor,
+        )
 
-        DetailEdit.EDIT_RANGE -> if (edition != null && edition.id == editingEditionId) {
+        DetailEdit.EDIT_RANGE -> if (edition != null) {
             EditHoldingRangeDialog(
                 edition = edition,
                 unitLabel = unitLabel,
@@ -391,7 +399,7 @@ internal fun DetailScreen(
             )
         }
 
-        DetailEdit.EDIT_LINK -> if (edition != null && edition.id == editingEditionId) {
+        DetailEdit.EDIT_LINK -> if (edition != null) {
             EditPlatformLinkDialog(
                 edition = edition,
                 unitLabel = unitLabel,

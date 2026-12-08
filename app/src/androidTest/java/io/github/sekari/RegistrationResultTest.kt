@@ -13,6 +13,7 @@ import android.graphics.Color
 import android.provider.MediaStore
 import android.provider.Settings
 import android.view.Surface
+import android.view.inspector.WindowInspector
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -29,11 +30,13 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -56,6 +59,7 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.intent.IntentStubberRegistry
 import io.github.sekari.data.CoverStorage
+import io.github.sekari.data.validation.MAX_SHARE_LENGTH
 import io.github.sekari.domain.model.HoldingGrouping
 import io.github.sekari.settings.HoldingGroupingSettingsRepository
 import io.github.sekari.settings.ThemeMode
@@ -90,6 +94,8 @@ class RegistrationResultTest {
     private val volumeUrl = "https://ridibooks.com/books/1019109406"
     private val episodeUrl = "https://series.naver.com/comic/detail.series?productNo=1234"
     private val kakaoUrl = "https://link-page.kakao.com/open/content?utm_source=sh_more&series_id=52742170"
+    private val blankShareReason = "공유한 내용이 비어 있어요. 링크나 공유 문구를 확인해 주세요."
+    private val longShareReason = "링크 또는 공유 내용은 ${MAX_SHARE_LENGTH}자 이내로 입력해 주세요."
     private val testCoverFiles = mutableListOf<File>()
     private val databaseFile get() = context.getDatabasePath("sekari.db")
     private val groupingSettings = HoldingGroupingSettingsRepository(context)
@@ -171,21 +177,166 @@ class RegistrationResultTest {
         compose.waitUntil(5.seconds.inWholeMilliseconds) { keyboardVisible() == visible }
     }
 
+    private fun sendSharedText(text: String) {
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.startActivity(
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    setPackage(activity.packageName)
+                    putExtra(Intent.EXTRA_TEXT, text)
+                },
+            )
+        }
+    }
+
+    private fun sendSharedTextAndAwaitDelivery(text: String) {
+        val activity = compose.activity
+        sendSharedText(text)
+        compose.waitUntil(5.seconds.inWholeMilliseconds) {
+            compose.runOnUiThread {
+                val received = activity.intent
+                received.action == Intent.ACTION_SEND && received.getStringExtra(Intent.EXTRA_TEXT) == text
+            }
+        }
+    }
+
+    private fun restoreLauncherIntent() {
+        // ActivityScenario tracks the launcher intent when closing its activity.
+        val launcher = Intent.makeMainActivity(ComponentName(context, MainActivity::class.java))
+        context.startActivity(launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+    }
+
+    @Test
+    fun blankShareOnWorkDetailShowsItsReasonAndKeepsTheSelectedTab() {
+        registerWork()
+        compose.onNodeWithContentDescription(title, substring = true).performClick()
+        val episodeTab = detailText("연재")
+        episodeTab.performClick().assertIsSelected()
+        try {
+            sendSharedTextAndAwaitDelivery(" \t\n")
+
+            assertDetailHeader(hasTestTag("detailHeaderTitle") and hasText(title))
+            episodeTab.assertIsSelected()
+            compose.onNodeWithTag("cancelSharedDraft").assertDoesNotExist()
+            assertSnackbar(blankShareReason)
+        } finally {
+            restoreLauncherIntent()
+        }
+    }
+
+    @Test
+    fun consecutiveRejectedSharesShowInOrderOnTheSameWorkDetail() {
+        registerWork(includeEpisode = false)
+        compose.onNodeWithContentDescription(title, substring = true).performClick()
+        assertDetailHeader(hasText(title))
+        try {
+            sendSharedTextAndAwaitDelivery(" ")
+            assertSnackbar(blankShareReason)
+            sendSharedTextAndAwaitDelivery("x".repeat(MAX_SHARE_LENGTH + 1))
+            compose.onNodeWithText(blankShareReason).assertIsDisplayed()
+            compose.onNodeWithText(longShareReason).assertDoesNotExist()
+
+            val first = compose.onAllNodesWithText(blankShareReason)
+            val second = compose.onAllNodesWithText(longShareReason)
+            compose.waitUntil(10.seconds.inWholeMilliseconds) {
+                compose.mainClock.advanceTimeBy(1.seconds.inWholeMilliseconds)
+                first.fetchSemanticsNodes().isEmpty() && second.fetchSemanticsNodes().size == 1
+            }
+            compose.onNodeWithText(longShareReason).assertIsDisplayed()
+            compose.waitUntil(10.seconds.inWholeMilliseconds) {
+                compose.mainClock.advanceTimeBy(1.seconds.inWholeMilliseconds)
+                first.assertCountEquals(0)
+                second.fetchSemanticsNodes().isEmpty()
+            }
+            assertDetailHeader(hasText(title))
+        } finally {
+            restoreLauncherIntent()
+        }
+    }
+
+    @Test
+    fun rotationRestoresOnlyTheUnseenDetailShareAndKeepsTheEpisodeTab() {
+        registerWork()
+        compose.onNodeWithContentDescription(title, substring = true).performClick()
+        detailText("연재").performClick().assertIsSelected()
+        try {
+            sendSharedTextAndAwaitDelivery(" \t\n")
+            assertSnackbar(blankShareReason)
+            sendSharedTextAndAwaitDelivery("x".repeat(MAX_SHARE_LENGTH + 1))
+            restoreLauncherIntent()
+            compose.onNodeWithText(blankShareReason).assertIsDisplayed()
+            compose.onNodeWithText(longShareReason).assertDoesNotExist()
+
+            val originalActivity = compose.activity
+            withScreenRotated {
+                compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.runOnUiThread { originalActivity.isDestroyed } }
+                compose.waitUntil(5.seconds.inWholeMilliseconds) {
+                    compose.onAllNodesWithText(blankShareReason).assertCountEquals(0)
+                    compose.onAllNodesWithText(longShareReason).fetchSemanticsNodes().size == 1
+                }
+                compose.onNodeWithText(longShareReason).assertIsDisplayed()
+                detailText("연재").assertIsSelected()
+                assertDetailHeader(hasText(title))
+            }
+            detailText("연재").assertIsSelected()
+            compose.onAllNodes(hasText(blankShareReason) or hasText(longShareReason)).assertCountEquals(0)
+        } finally {
+            restoreLauncherIntent()
+        }
+    }
+
+    @Test
+    fun systemBackPassesUnreadShareToDetailAndClearsThatWorksNoticesOnExit() {
+        registerWork()
+        val card = compose.onNodeWithContentDescription(title, substring = true)
+        card.performClick()
+        detailText("연재").performClick()
+        compose.onNodeWithContentDescription("화 추가").performClick()
+        compose.onNodeWithText("보유 범위 추가").assertIsDisplayed()
+        try {
+            sendSharedTextAndAwaitDelivery(" ")
+            val editorNotice = hasText(blankShareReason) and hasAnyAncestor(isDialog())
+            compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodes(editorNotice).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(editorNotice).assertIsDisplayed()
+            sendSharedTextAndAwaitDelivery("x".repeat(MAX_SHARE_LENGTH + 1))
+            compose.onNodeWithText(longShareReason).assertDoesNotExist()
+
+            pressBack()
+            compose.onNode(isDialog()).assertDoesNotExist()
+            assertSnackbar(longShareReason)
+            compose.onNodeWithText(blankShareReason).assertDoesNotExist()
+            detailText("연재").assertIsSelected()
+
+            sendSharedTextAndAwaitDelivery("\t")
+            compose.onNodeWithText(longShareReason).assertIsDisplayed()
+            compose.onNodeWithText(blankShareReason).assertDoesNotExist()
+            pressBack()
+            compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithTag("detailContent").fetchSemanticsNodes().isEmpty() }
+            card.assertIsDisplayed()
+            compose.onNodeWithTag("tab-LIBRARY").assertIsSelected()
+            val oldNotices = compose.onAllNodes(hasText(blankShareReason) or hasText(longShareReason))
+            val returned = TimeSource.Monotonic.markNow()
+            compose.waitUntil(10.seconds.inWholeMilliseconds) {
+                oldNotices.assertCountEquals(0)
+                returned.elapsedNow() >= 5.seconds
+            }
+
+            card.performClick()
+            assertDetailHeader(hasText(title))
+            oldNotices.assertCountEquals(0)
+        } finally {
+            restoreLauncherIntent()
+        }
+    }
+
     @Test
     fun aSharedTitleOffersStoredInfoAndTheSnackbarCanUseOnlyLinkInfo() {
         registerWork(includeEpisode = false)
         val originalId = workIdFor(title)
         val sharedUrl = "https://example.org/books/shared"
         try {
-            compose.activityRule.scenario.onActivity { activity ->
-                activity.startActivity(
-                    Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        setPackage(activity.packageName)
-                        putExtra(Intent.EXTRA_TEXT, "$title\n$sharedUrl")
-                    },
-                )
-            }
+            sendSharedText("$title\n$sharedUrl")
             compose.waitUntil(timeoutMillis = 10.seconds.inWholeMilliseconds) {
                 compose.onAllNodesWithText("링크 정보 사용").fetchSemanticsNodes().isNotEmpty()
             }
@@ -200,9 +351,7 @@ class RegistrationResultTest {
                 compose.onAllNodesWithTag("tab-LIBRARY").fetchSemanticsNodes().isNotEmpty()
             }
         } finally {
-            val launcher = Intent.makeMainActivity(ComponentName(context, MainActivity::class.java))
-            context.startActivity(launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            restoreLauncherIntent()
         }
         assertEquals(originalId, workIdFor(title))
         compose.onAllNodesWithContentDescription(title, substring = true).assertCountEquals(1)
@@ -223,15 +372,7 @@ class RegistrationResultTest {
         detailText("리디").assertHasClickAction()
 
         fun share(raw: String) {
-            compose.activityRule.scenario.onActivity { activity ->
-                activity.startActivity(
-                    Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        setPackage(activity.packageName)
-                        putExtra(Intent.EXTRA_TEXT, raw)
-                    },
-                )
-            }
+            sendSharedText(raw)
             compose.waitUntil(5.seconds.inWholeMilliseconds) {
                 compose.onAllNodes(hasTestTag("link-1") and hasText(raw)).fetchSemanticsNodes().isNotEmpty()
             }
@@ -250,10 +391,7 @@ class RegistrationResultTest {
             compose.onNodeWithTag("cancelSharedDraft").performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("tab-LIBRARY").fetchSemanticsNodes().isNotEmpty() }
         } finally {
-            // ActivityScenario tracks the launcher intent when closing its activity.
-            val launcher = Intent.makeMainActivity(ComponentName(context, MainActivity::class.java))
-            context.startActivity(launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            restoreLauncherIntent()
         }
         card.assertIsDisplayed().performClick()
         assertDetailHeader(hasText("총 3권 보유"))
@@ -442,6 +580,18 @@ class RegistrationResultTest {
     fun historySelectionRetainsConfirmationAcrossRotationAndBackRestoresHomeNavigation() {
         val workId = openSelectedHistoryDeletion()
         val openedAt = awaitRidiVisit(workId, "1~3권")
+        withScreenRotated {
+            compose.onNodeWithText("이 기록을 삭제할까요?").assertIsDisplayed()
+            compose.onNodeWithText("취소").performClick()
+            compose.onNodeWithText("1개 선택").assertIsDisplayed()
+            pressBack()
+            compose.onNodeWithTag("tab-HISTORY").assertIsSelected()
+            compose.onNodeWithTag("history-$workId").assertIsDisplayed()
+            assertEquals(openedAt, awaitRidiVisit(workId, "1~3권"))
+        }
+    }
+
+    private fun withScreenRotated(verify: () -> Unit) {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         val orientation = context.resources.configuration.orientation
         val rotation = compose.activity.window.decorView.display.rotation
@@ -454,15 +604,14 @@ class RegistrationResultTest {
         try {
             assertTrue(automation.setRotation(rotated))
             compose.waitUntil(10.seconds.inWholeMilliseconds) { context.resources.configuration.orientation != orientation }
-            compose.onNodeWithText("이 기록을 삭제할까요?").assertIsDisplayed()
-            compose.onNodeWithText("취소").performClick()
-            compose.onNodeWithText("1개 선택").assertIsDisplayed()
-            pressBack()
-            compose.onNodeWithTag("tab-HISTORY").assertIsSelected()
-            compose.onNodeWithTag("history-$workId").assertIsDisplayed()
-            assertEquals(openedAt, awaitRidiVisit(workId, "1~3권"))
+            verify()
         } finally {
-            automation.setRotation(if (autoRotate) UiAutomation.ROTATION_UNFREEZE else rotation)
+            try {
+                assertTrue(automation.setRotation(rotation))
+                compose.waitUntil(10.seconds.inWholeMilliseconds) { context.resources.configuration.orientation == orientation }
+            } finally {
+                if (autoRotate) automation.setRotation(UiAutomation.ROTATION_UNFREEZE)
+            }
         }
     }
 
@@ -470,24 +619,14 @@ class RegistrationResultTest {
     fun externalShareClearsHistorySelectionAndConfirmationBeforeTheNextVisit() {
         val workId = openSelectedHistoryDeletion()
         try {
-            compose.activityRule.scenario.onActivity { activity ->
-                activity.startActivity(
-                    Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        setPackage(activity.packageName)
-                        putExtra(Intent.EXTRA_TEXT, "https://example.org/books/incoming")
-                    },
-                )
-            }
+            sendSharedText("https://example.org/books/incoming")
             compose.waitUntil(
                 10.seconds.inWholeMilliseconds,
             ) { compose.onAllNodesWithTag("cancelSharedDraft").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("cancelSharedDraft").performClick()
             compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithTag("tab-LIBRARY").fetchSemanticsNodes().isNotEmpty() }
         } finally {
-            val launcher = Intent.makeMainActivity(ComponentName(context, MainActivity::class.java))
-            context.startActivity(launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            restoreLauncherIntent()
         }
 
         compose.onNodeWithContentDescription(title, substring = true).performClick()
@@ -693,6 +832,81 @@ class RegistrationResultTest {
         input.assertTextContains(otherUrl)
         assertEquals(listOf(1L..3L), savedVolumeRanges(workId).values.toList())
         assertEquals(listOf(4L..6L), savedVolumeRanges(workId, otherUrl).values.toList())
+    }
+
+    @Test
+    fun blankShareInsideWorkEditorKeepsTheCursorAndKeyboard() {
+        registerWork(includeEpisode = false)
+        compose.onNodeWithContentDescription(title, substring = true).performClick()
+        compose.onNodeWithContentDescription("더보기").performClick()
+        compose.onNodeWithText("작품 정보 수정").performClick()
+        val field = compose.onNodeWithTag("editWorkTitle")
+        field.performScrollTo().performClick().performTextReplacement("작품 제목")
+        field.performSemanticsAction(SemanticsActions.SetSelection) { it(3, 3, false) }
+        val window = compose.runOnUiThread { WindowInspector.getGlobalWindowViews().single { it.hasWindowFocus() } }
+
+        fun keyboardVisible() =
+            compose.runOnUiThread {
+                window.hasWindowFocus() && ViewCompat.getRootWindowInsets(window)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            }
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { keyboardVisible() }
+
+        withRejectedEditorShare(" \t\n", blankShareReason, "editWorkTitle") {
+            field.assertIsFocused().assertTextContains("작품 제목")
+            assertTrue(keyboardVisible())
+            field.performTextInput("새 ")
+            field.assertTextContains("작품 새 제목")
+            compose.onNodeWithText("취소").performScrollTo().performClick()
+            field.assertDoesNotExist()
+            compose.onNodeWithText(blankShareReason).assertDoesNotExist()
+            assertDetailHeader(hasText(title))
+        }
+    }
+
+    @Test
+    fun oversizedShareInsideRangeEditorKeepsTheErrorAndSavesTheCorrectedEpisodes() {
+        registerWork()
+        compose.onNodeWithContentDescription(title, substring = true).performClick()
+        detailText("연재").performClick()
+        compose.onNodeWithContentDescription("화 추가").performClick()
+        val start = compose.onNodeWithTag("detailRangeStart")
+        val end = compose.onNodeWithTag("detailRangeEnd")
+        start.performTextReplacement("13")
+        end.performScrollTo().performClick().performTextReplacement("12")
+        val rangeError = compose.onNodeWithText("끝 번호는 시작 번호보다 작을 수 없어요.")
+        rangeError.assertExists()
+
+        withRejectedEditorShare("x".repeat(MAX_SHARE_LENGTH + 1), longShareReason, "detailRangeEnd") {
+            start.assertTextContains("13")
+            end.assertIsFocused().assertTextContains("12")
+            rangeError.assertExists()
+            compose.onNodeWithText("추가").assertIsNotEnabled()
+            end.performTextReplacement("15")
+            compose.onNodeWithText("추가").assertIsEnabled().performClick()
+            assertDetailHeader(hasText("총 15화 보유"))
+            detailText("연재").assertIsSelected()
+            compose.onNodeWithText(longShareReason).assertDoesNotExist()
+        }
+    }
+
+    private fun withRejectedEditorShare(
+        text: String,
+        message: String,
+        editorTag: String,
+        verify: () -> Unit,
+    ) {
+        try {
+            sendSharedText(text)
+            val editorWindow = isRoot() and hasAnyDescendant(hasTestTag(editorTag))
+            val notice = hasText(message) and hasAnyAncestor(editorWindow)
+            compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodes(notice).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(notice).assertIsDisplayed()
+            compose.onAllNodesWithText(message).assertCountEquals(1)
+            compose.onNodeWithText("버리고 열기").assertDoesNotExist()
+            verify()
+        } finally {
+            restoreLauncherIntent()
+        }
     }
 
     @Test

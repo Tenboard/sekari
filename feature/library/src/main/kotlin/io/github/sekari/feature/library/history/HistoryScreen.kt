@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.sekari.data.ReadingHistoryEntry
+import io.github.sekari.data.ReadingHistoryItem
 import io.github.sekari.ui.component.BookCover
 import io.github.sekari.ui.component.EmptyState
 import io.github.sekari.ui.component.ErrorState
@@ -58,6 +59,11 @@ import java.util.Locale
 private val fullDate = DateTimeFormatter.ofPattern("yyyy년 M월 d일", Locale.KOREAN)
 private val visitTime = DateTimeFormatter.ofPattern("a h:mm", Locale.KOREAN)
 
+private data class HistoryDay(
+    val date: LocalDate,
+    val visits: MutableList<ReadingHistoryItem>,
+)
+
 @Composable
 internal fun HistoryScreen(
     state: HistoryState,
@@ -74,7 +80,13 @@ internal fun HistoryScreen(
         key1 = state,
         key2 = zone,
     ) {
-        (state as? HistoryState.Ready)?.visits.orEmpty().groupBy { Instant.ofEpochMilli(it.entry.openedAt).atZone(zone).toLocalDate() }
+        buildList<HistoryDay> {
+            for (visit in (state as? HistoryState.Ready)?.visits.orEmpty()) {
+                val date = Instant.ofEpochMilli(visit.entry.openedAt).atZone(zone).toLocalDate()
+                if (lastOrNull()?.date != date) add(HistoryDay(date, mutableListOf()))
+                last().visits.add(visit)
+            }
+        }
     }
     LazyColumn(
         modifier = Modifier
@@ -107,7 +119,7 @@ internal fun HistoryScreen(
             }
 
             else -> grouped.forEach { (date, visits) ->
-                item(key = "date-$date") {
+                item(key = "date-${visits.first().entry.workId}") {
                     HistoryDateHeader {
                         Text(
                             text = date.historyLabel(now.toLocalDate()),

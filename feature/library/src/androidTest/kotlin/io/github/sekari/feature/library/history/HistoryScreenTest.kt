@@ -57,6 +57,7 @@ import io.github.sekari.data.repository.NaverSeriesLinkRepository
 import io.github.sekari.data.repository.ReadingHistoryRepository
 import io.github.sekari.feature.library.registration.TestCoverRepository
 import io.github.sekari.ui.theme.SekariTheme
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
@@ -78,6 +79,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
 
 @RunWith(AndroidJUnit4::class)
@@ -146,6 +148,7 @@ class HistoryScreenTest {
         title: String,
         number: Long,
         coverFileName: String? = null,
+        openedAt: Long = number,
     ): ReadingHistoryEntry =
         runBlocking {
             val ridi = "https://ridibooks.com/books/$number"
@@ -168,7 +171,8 @@ class HistoryScreenTest {
                 platform = Platform.RIDI.name,
                 url = ridi,
                 selectionLabel = "3~7권",
-                openedAt = number,
+                openedAt = openedAt,
+                openOrder = number,
             ).also { library.history.record(it) }
         }
 
@@ -291,7 +295,7 @@ class HistoryScreenTest {
         dialogText(second.title).assertIsDisplayed()
 
         // Keep the old Room result on screen. Even equal timestamps can refer to different selections.
-        val updated = second.copy(selectionLabel = "4권")
+        val updated = second.copy(selectionLabel = "4권", openOrder = first.openOrder + 1)
         runBlocking {
             delivery.lock()
             library.history.record(updated)
@@ -303,7 +307,7 @@ class HistoryScreenTest {
         compose.onNodeWithText(notice).assertIsDisplayed()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("2개 선택").assertDoesNotExist()
-        assertEquals(listOf(first, updated), storedVisits())
+        assertEquals(listOf(updated, first), storedVisits())
 
         delivery.unlock()
         compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithText("리디 · 4권").fetchSemanticsNodes().isNotEmpty() }
@@ -326,6 +330,63 @@ class HistoryScreenTest {
     }
 
     @Test
+    fun reopeningAfterTheClockRollsBackKeepsTheVisitWhenItsOldRowIsDeleted() {
+        val future = System.currentTimeMillis() + 2.days.inWholeMilliseconds
+        val original = seedVisit("다시 연 작품", 1, openedAt = future)
+        val reopened = CompletableDeferred<Boolean>()
+        delivery.unlock()
+        showHistory { visit -> model.viewModelScope.launch { reopened.complete(model.recordReopen(visit)) } }
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithText(original.title).fetchSemanticsNodes().isNotEmpty() }
+        // Keep the old row visible while its link opens and the user confirms deletion.
+        runBlocking { delivery.lock() }
+        compose.onNodeWithTag("history-${original.workId}").performClick()
+        compose.onNodeWithContentDescription("${original.title} 기록 삭제").performClick()
+        dialogText("기록 삭제").performClick()
+
+        val notice = "기록이 변경되어 삭제하지 않았어요."
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithText(notice).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(notice).assertIsDisplayed()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        assertTrue(runBlocking { withTimeout(5.seconds) { reopened.await() } })
+
+        val current = storedVisits().single()
+        assertTrue(current.openOrder > original.openOrder)
+        assertTrue(current.openedAt < original.openedAt)
+        assertEquals(original.copy(openOrder = current.openOrder, openedAt = current.openedAt), current)
+        delivery.unlock()
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithText("오늘").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("history-${original.workId}").assertIsDisplayed()
+    }
+
+    @Test
+    fun aRepeatedCalendarDayDoesNotMoveAnOlderWorkAheadOfAMoreRecentLaunch() {
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val todayAtNoon = today
+            .atTime(12, 0)
+            .atZone(zone)
+            .toInstant()
+            .toEpochMilli()
+        val yesterdayAtNoon = today
+            .minusDays(1)
+            .atTime(12, 0)
+            .atZone(zone)
+            .toInstant()
+            .toEpochMilli()
+        val first = seedVisit("처음 연 작품", 1, openedAt = todayAtNoon)
+        val second = seedVisit("두 번째 작품", 2, openedAt = yesterdayAtNoon)
+        val third = seedVisit("마지막에 연 작품", 3, openedAt = todayAtNoon)
+        showHistory()
+        assertFirstLoad()
+        delivery.unlock()
+
+        compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithText(third.title).fetchSemanticsNodes().isNotEmpty() }
+        val list = compose.onNodeWithTag("historyList")
+        val indexOf = list.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+        assertEquals(listOf(2, 4, 6), listOf(third, second, first).map { indexOf(it.workId) })
+    }
+
+    @Test
     fun firstEmptyRoomResultReplacesSkeletonThenShowsOneRowPerWorkInLocalDateOrder() {
         showHistory()
         assertFirstLoad()
@@ -342,6 +403,7 @@ class HistoryScreenTest {
             platform = "RIDI",
             url = "https://ridibooks.com/books/10",
             selectionLabel = "3권",
+            openOrder = 3,
             openedAt = today
                 .atTime(0, 5)
                 .atZone(zone)
@@ -353,6 +415,7 @@ class HistoryScreenTest {
             platform = "NAVER_SERIES",
             url = "https://series.naver.com/comic/detail.series?productNo=30",
             selectionLabel = "12화",
+            openOrder = 2,
             openedAt = today
                 .minusDays(1)
                 .atTime(23, 55)
@@ -363,9 +426,10 @@ class HistoryScreenTest {
         val older = ridi.copy(
             workId = newWork(title),
             selectionLabel = null,
+            openOrder = 1,
             openedAt = olderDate.atStartOfDay(zone).toInstant().toEpochMilli(),
         )
-        val range = ridi.copy(selectionLabel = "1~3권")
+        val range = ridi.copy(selectionLabel = "1~3권", openOrder = 4)
         runBlocking {
             for (entry in listOf(older, ridi, series, range, series.copy(workId = ridi.workId))) library.history.record(entry)
         }
@@ -405,6 +469,7 @@ class HistoryScreenTest {
         val visit = ReadingHistoryEntry(
             workId = newWork("이미 열어 본 작품"),
             title = "이미 열어 본 작품",
+            openOrder = 1,
             platform = "NAVER_SERIES",
             url = "https://series.naver.com/comic/detail.series?productNo=30",
             selectionLabel = "12화",
@@ -416,6 +481,7 @@ class HistoryScreenTest {
         )
         val latest = visit.copy(
             platform = "RIDI",
+            openOrder = 2,
             url = "https://ridibooks.com/books/10",
             selectionLabel = "3권",
             openedAt = today.atStartOfDay(zone).toInstant().toEpochMilli(),
@@ -446,7 +512,7 @@ class HistoryScreenTest {
         compose.onNodeWithTag("history-${visit.workId}").performClick()
         assertEquals(latest, opened)
 
-        val platformOnly = latest.copy(url = "https://ridibooks.com/books/11", selectionLabel = null)
+        val platformOnly = latest.copy(url = "https://ridibooks.com/books/11", selectionLabel = null, openOrder = 3)
         runBlocking { library.history.record(platformOnly) }
         compose.waitUntil(5.seconds.inWholeMilliseconds) { compose.onAllNodesWithText("리디").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("리디 · 3권").assertDoesNotExist()

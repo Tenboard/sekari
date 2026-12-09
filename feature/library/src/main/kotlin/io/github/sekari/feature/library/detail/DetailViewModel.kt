@@ -20,6 +20,7 @@ import io.github.sekari.domain.model.HoldingGrouping
 import io.github.sekari.domain.model.LibraryHoldingRange
 import io.github.sekari.domain.model.LibraryHoldingUnit
 import io.github.sekari.domain.model.LibraryWorkDetail
+import io.github.sekari.domain.model.PlatformLinkOption
 import io.github.sekari.domain.usecase.ObserveWorkDetailUseCase
 import io.github.sekari.feature.library.history.recordOpenedLink
 import io.github.sekari.settings.HoldingGroupingSettingsRepository
@@ -118,7 +119,22 @@ internal class DetailViewModel @AssistedInject constructor(
 
     fun savedCoverFile(fileName: String): File? = covers.savedFileFor(fileName)
 
-    suspend fun recordLinkOpened(entry: ReadingHistoryEntry): Boolean = history.recordOpenedLink(entry)
+    suspend fun recordLinkOpened(
+        title: String,
+        link: PlatformLinkOption,
+        selectionLabel: String?,
+    ): Boolean =
+        history.recordOpenedLink { openedAt, openOrder ->
+            ReadingHistoryEntry(
+                workId = workId,
+                title = title,
+                platform = link.platform,
+                url = link.url,
+                selectionLabel = selectionLabel,
+                openedAt = openedAt,
+                openOrder = openOrder,
+            )
+        }
 
     fun updateWorkInfo(
         edit: WorkInfoEdit,

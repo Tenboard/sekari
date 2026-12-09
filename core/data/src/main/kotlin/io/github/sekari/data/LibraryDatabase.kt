@@ -150,10 +150,13 @@ interface LibraryDao {
     @Query("SELECT * FROM reading_history WHERE workId = :workId")
     suspend fun findHistory(workId: Long): ReadingHistoryEntry?
 
+    @Query("SELECT COALESCE(MAX(openOrder), 0) FROM reading_history")
+    suspend fun latestOpenOrder(): Long
+
     @Query(
         """
         SELECT h.*, w.id IS NULL AS removedFromLibrary FROM reading_history h
-        LEFT JOIN works w ON w.id = h.workId ORDER BY h.openedAt DESC, h.workId DESC
+        LEFT JOIN works w ON w.id = h.workId ORDER BY h.openOrder DESC, h.workId DESC
         """,
     )
     fun observeLatestVisitPerWork(): Flow<List<ReadingHistoryItem>>

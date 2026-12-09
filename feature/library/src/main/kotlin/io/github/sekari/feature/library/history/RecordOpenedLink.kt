@@ -8,10 +8,13 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 // Once the external launch has succeeded, another tap or leaving the screen must not cancel the insert.
-internal suspend fun ReadingHistoryRepository.recordOpenedLink(entry: ReadingHistoryEntry): Boolean =
+internal suspend fun ReadingHistoryRepository.recordOpenedLink(
+    createEntry: (openedAt: Long, openOrder: Long) -> ReadingHistoryEntry,
+): Boolean =
     withContext(NonCancellable) {
         try {
-            record(entry)
+            val openedAt = System.currentTimeMillis()
+            recordNewVisit { openOrder -> createEntry(openedAt, openOrder) }
             true
         } catch (error: SQLException) {
             Log.w("Sekari", "Could not save link history", error)

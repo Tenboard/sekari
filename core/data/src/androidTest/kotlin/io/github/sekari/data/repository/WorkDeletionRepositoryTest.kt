@@ -61,6 +61,7 @@ class WorkDeletionRepositoryTest {
                         url = "https://ridibooks.com/books/$id",
                         selectionLabel = "1~5권",
                         openedAt = id,
+                        openOrder = id,
                     )
                 }
                 visits.forEach { history.record(it) }

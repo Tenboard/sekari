@@ -11,6 +11,9 @@ local.properties
 *.ipr
 *.iws
 
+# Personal work notes
+/docs/work-notes.local.md
+
 # Android generated artifacts
 .externalNativeBuild/
 .cxx/

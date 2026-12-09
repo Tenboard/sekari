@@ -32,6 +32,8 @@ import io.github.sekari.settings.PlatformPrioritySettings
 import io.github.sekari.settings.PlatformPrioritySettingsRepository
 import io.github.sekari.ui.theme.SekariTheme
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -219,13 +221,15 @@ class DetailPlatformPriorityTest {
         selection: String?,
     ) {
         val visit = runBlocking {
-            withTimeout(5.seconds) {
+            val stored = async(Dispatchers.IO) {
                 library.history
                     .observeLatestVisitPerWork()
                     .first { it.singleOrNull()?.entry?.url == url }
                     .single()
                     .entry
             }
+            compose.waitUntil(5.seconds.inWholeMilliseconds) { stored.isCompleted }
+            stored.await()
         }
         assertEquals(platform.name, visit.platform)
         assertEquals(selection, visit.selectionLabel)

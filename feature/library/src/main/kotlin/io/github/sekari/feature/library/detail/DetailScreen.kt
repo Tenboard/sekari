@@ -74,7 +74,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import io.github.sekari.data.ReadingHistoryEntry
 import io.github.sekari.data.model.Platform
 import io.github.sekari.data.model.WorkInfoEdit
 import io.github.sekari.domain.model.HoldingGrouping
@@ -124,7 +123,7 @@ internal fun DetailScreen(
     ) -> Unit,
     onUpdateWorkInfo: (edit: WorkInfoEdit, replacementCover: Uri?) -> Unit,
     onOpenLink: suspend (platform: String, url: String) -> Boolean,
-    onLinkOpened: suspend (ReadingHistoryEntry) -> Boolean = { true },
+    onLinkOpened: suspend (title: String, link: PlatformLinkOption, selectionLabel: String?) -> Boolean = { _, _, _ -> true },
     recentRangeId: Long? = null,
     onAddFirstRange: (editionId: Long, linkId: Long, range: LongRange, unit: LibraryHoldingUnit?) -> Unit = { _, _, _, _ -> },
     onUpdateHoldingRange: (
@@ -280,15 +279,8 @@ internal fun DetailScreen(
                             openLinkJob = scope.launch {
                                 val errorMessage = try {
                                     if (onOpenLink(link.platform, link.url)) {
-                                        val visit = ReadingHistoryEntry(
-                                            workId = state.detail.summary.workId,
-                                            title = state.detail.summary.title,
-                                            platform = link.platform,
-                                            url = link.url,
-                                            openedAt = System.currentTimeMillis(),
-                                            selectionLabel = row.selectionLabel(link, grouping, unitLabel),
-                                        )
-                                        if (onLinkOpened(visit)) null else "링크는 열었지만 기록을 저장하지 못했어요."
+                                        val label = row.selectionLabel(link, grouping, unitLabel)
+                                        if (onLinkOpened(state.detail.summary.title, link, label)) null else "링크는 열었지만 기록을 저장하지 못했어요."
                                     } else {
                                         "링크를 열 수 없습니다."
                                     }

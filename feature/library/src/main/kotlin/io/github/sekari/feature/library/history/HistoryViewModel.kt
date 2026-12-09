@@ -79,5 +79,5 @@ internal class HistoryViewModel @Inject constructor(
     suspend fun seriesContentId(url: String): String? = seriesLinks.appContentId(url)
 
     suspend fun recordReopen(visit: ReadingHistoryEntry): Boolean =
-        history.recordOpenedLink(visit.copy(openedAt = System.currentTimeMillis()))
+        history.recordOpenedLink { openedAt, openOrder -> visit.copy(openedAt = openedAt, openOrder = openOrder) }
 }

@@ -45,15 +45,16 @@ class WorkMergeRepositoryTest {
     fun finalWorkKeepsTheLatestLaunchEvenWhenHistoryChangesAfterThePreview() =
         runBlocking {
             suspend fun check(
-                keptAt: Long?,
-                movedAt: Long?,
+                keptOrder: Long?,
+                movedOrder: Long?,
                 movedWins: Boolean,
             ) {
                 val pair = seed()
                 val kept = pair.snapshot.works.single { it.id == pair.secondId }
-                val keptVisit = keptAt?.let { volumeVisit(kept.id, it) }
-                val movedVisit = movedAt?.let {
-                    volumeVisit(pair.firstId, it).copy(platform = "NAVER_SERIES", url = SERIES_URL, selectionLabel = null)
+                val keptVisit = keptOrder?.let { volumeVisit(kept.id, openedAt = 200, openOrder = it) }
+                val movedVisit = movedOrder?.let {
+                    volumeVisit(pair.firstId, openedAt = 100, openOrder = it)
+                        .copy(platform = "NAVER_SERIES", url = SERIES_URL, selectionLabel = null)
                 }
                 listOfNotNull(keptVisit, movedVisit).forEach { dao.upsertHistory(it) }
                 val choice = MergeChoice(kept.id, authorWorkId = kept.id)
@@ -77,7 +78,8 @@ class WorkMergeRepositoryTest {
             val pair = seed()
             val lastId = dao.insertWork(Work(title = "최종 작품", kind = "COMIC"))
             val keptVisit = volumeVisit(lastId, 200).copy(title = "최종 작품")
-            val delayed = volumeVisit(pair.firstId, 300).copy(platform = "NAVER_SERIES", url = SERIES_URL, selectionLabel = "3~7권")
+            val delayed = volumeVisit(pair.firstId, openedAt = 100, openOrder = 300)
+                .copy(platform = "NAVER_SERIES", url = SERIES_URL, selectionLabel = "3~7권")
             dao.upsertHistory(keptVisit)
             merge.merge("first", pair, MergeChoice(pair.secondId, authorWorkId = pair.firstId))
             merge.merge("second", merge.pair(pair.secondId, lastId), MergeChoice(lastId))
@@ -85,8 +87,8 @@ class WorkMergeRepositoryTest {
             database = openDatabase()
 
             val history = ReadingHistoryRepositoryImpl(database)
-            history.record(delayed.copy(openedAt = 100))
-            history.record(delayed.copy(openedAt = keptVisit.openedAt))
+            history.record(delayed.copy(openedAt = 300, openOrder = 100))
+            history.record(delayed.copy(openOrder = keptVisit.openOrder))
             assertEquals(listOf(keptVisit), history.observeLatestVisitPerWork().first().map { it.entry })
             history.record(delayed)
             val finalVisit = delayed.copy(workId = lastId, title = "최종 작품")
@@ -263,6 +265,7 @@ class WorkMergeRepositoryTest {
                     .single()
                     .title,
                 openedAt = 300,
+                openOrder = 300,
             )
             ReadingHistoryRepositoryImpl(database).record(newer)
             merge.merge("retry", fresh, choice)
@@ -354,6 +357,7 @@ class WorkMergeRepositoryTest {
     private fun volumeVisit(
         workId: Long,
         openedAt: Long,
+        openOrder: Long = openedAt,
     ) = ReadingHistoryEntry(
         workId = workId,
         title = "합치기 전 제목",
@@ -361,6 +365,7 @@ class WorkMergeRepositoryTest {
         url = "https://ridibooks.com/books/202",
         selectionLabel = "4~10권",
         openedAt = openedAt,
+        openOrder = openOrder,
     )
 
     private fun sql(statement: String) = database.openHelper.writableDatabase.execSQL(statement)

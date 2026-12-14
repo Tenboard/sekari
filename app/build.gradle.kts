@@ -1,3 +1,6 @@
+import com.android.build.api.variant.SigningConfigInfo
+import java.security.KeyStore
+
 plugins {
     id("sekari.android.application")
     id("sekari.android.compose")
@@ -7,12 +10,15 @@ plugins {
 
 android {
     namespace = "io.github.sekari"
+    buildFeatures {
+        buildConfig = true
+    }
 
     defaultConfig {
         applicationId = "io.github.sekari"
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("sekari.versionCode").get().toInt()
+        versionName = providers.gradleProperty("sekari.versionName").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -21,6 +27,26 @@ android {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        val keystorePath = providers.environmentVariable("SEKARI_KEYSTORE_PATH")
+        if (!keystorePath.isPresent) return@onVariants
+
+        val projectRoot = rootDir
+        val environment = providers
+        val signing = keystorePath.map { path ->
+            SigningConfigInfo(
+                storeFile = projectRoot.resolve(path),
+                storePassword = environment.environmentVariable("SEKARI_STORE_PASSWORD").get(),
+                keyAlias = environment.environmentVariable("SEKARI_KEY_ALIAS").get(),
+                keyPassword = environment.environmentVariable("SEKARI_KEY_PASSWORD").get(),
+                storeType = KeyStore.getDefaultType(),
+            )
+        }
+        variant.signingConfig.from(signing)
     }
 }
 

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -80,6 +81,16 @@ class AdaptiveHomeNavigationTest {
         more.assertDoesNotExist()
         compose.onNodeWithContentDescription("더보기로 돌아가기").performClick()
         more.assertIsSelected()
+    }
+
+    @Test
+    fun unfoldedTabsAreVerticallyCenteredInTheRail() {
+        launchHome { 720.dp }
+        val tabGroup = SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup)
+        val rail = compose.onNode(tabGroup and hasAnyDescendant(hasTestTag("tab-LIBRARY"))).fetchSemanticsNode().boundsInRoot
+        val first = compose.onNodeWithTag("tab-LIBRARY").fetchSemanticsNode().boundsInRoot
+        val last = compose.onNodeWithTag("tab-MORE").fetchSemanticsNode().boundsInRoot
+        assertEquals(rail.center.y, (first.top + last.bottom) / 2, 1f)
     }
 
     @Test

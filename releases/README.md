@@ -39,7 +39,10 @@ Release 빌드에서는 `SEKARI_KEYSTORE_PATH`를 지정하면 나머지 세 변
 
 배포 작업은 서명과 Release Lint를 확인하고 인증서, 앱 ID, 디버그 가능 여부, 태그와 버전 코드, 변경 사항을 검사합니다. `update.json`의 `versionCode`, `versionName`, `minSdk`는 APK에서 읽습니다. `releaseDate`는 생성 시점의 UTC 날짜이며 `changes`는 Markdown 항목의 순서를 따릅니다.
 
+서명 검증을 마친 `sekari.apk`의 크기는 `apkSizeBytes`에 바이트 단위 정수로, 파일 전체의 SHA-256은 `apkSha256`에 소문자 16진수 64자리로 기록합니다. `SEKARI_CERT_SHA256`은 서명 인증서를 확인할 때 사용합니다. APK가 없거나 비어 있으면 배포를 중단합니다.
+
 정식 배포 후에는 로그아웃 상태에서 다음 파일을 확인하세요.
 
 - 최신 정보는 `https://github.com/Tenboard/sekari/releases/latest/download/update.json`에서 확인합니다.
 - APK는 확인한 버전에 맞춰 `https://github.com/Tenboard/sekari/releases/download/v<버전 이름>/sekari.apk`에서 받습니다.
+- 내려받은 APK의 바이트 수와 SHA-256이 같은 버전의 `update.json`에 기록된 `apkSizeBytes`, `apkSha256`과 각각 일치하는지 확인하세요.

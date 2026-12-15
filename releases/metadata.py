@@ -1,5 +1,6 @@
 """Build update.json from a verified APK and the release's Markdown notes."""
 
+import hashlib
 import json
 import os
 import re
@@ -50,18 +51,33 @@ def read_changes(path: Path) -> list[str]:
     return [line[2:].strip() for line in lines]
 
 
+def apk_integrity(path: Path) -> tuple[int, str]:
+    size = 0
+    digest = hashlib.sha256()
+    with path.open("rb") as apk:
+        while chunk := apk.read(1024 * 1024):
+            size += len(chunk)
+            digest.update(chunk)
+    if size == 0:
+        raise ValueError(f"{path} is empty")
+    return size, digest.hexdigest()
+
+
 def generate(tag: str, work: Path, notes: Path, fingerprint: str) -> None:
     verify_certificate((work / "certificate.txt").read_text(encoding="utf-8"), fingerprint)
     code, version, sdk = apk_version((work / "badging.txt").read_text(encoding="utf-8"), tag)
     if code <= previous_code(work / "previous.json"):
         raise ValueError("APK versionCode must be higher than the previous release")
 
+    apk_size, apk_sha256 = apk_integrity(work / "sekari.apk")
     manifest = {
         "versionCode": code,
         "versionName": version,
         "minSdk": sdk,
         "releaseDate": datetime.now(timezone.utc).date().isoformat(),
         "changes": read_changes(notes / f"{version}.md"),
+        "apkSizeBytes": apk_size,
+        "apkSha256": apk_sha256,
     }
     (work / "update.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"

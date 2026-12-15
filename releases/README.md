@@ -20,3 +20,26 @@ Debug 빌드는 위 환경 변수가 일부만 설정돼 있어도 기본 디버
 Release 빌드에서는 `SEKARI_KEYSTORE_PATH`를 지정하면 나머지 세 변수가 필요합니다. 빠진 값이 있으면 해당 변수 이름을 표시하고 빌드를 중단합니다. 경로를 지정하지 않으면 미서명 APK가 생성되므로 배포할 수 없습니다.
 
 서명된 결과물은 `app/build/outputs/apk/release/app-release.apk`입니다. 배포 전에 Android SDK Build Tools의 `apksigner verify --print-certs`로 배포 인증서 SHA-256을 확인하세요. 키와 비밀번호는 커밋하거나 로그에 출력하지 마세요.
+
+## GitHub Actions 최초 설정
+
+1. 저장소의 **Settings → Environments**에서 `release` 환경을 만들고 배포 대상을 신뢰하는 `v*` 태그로 제한하세요. 태그 생성·수정 권한을 제한하고 배포 전에 태그가 가리키는 커밋을 검토하세요.
+2. 이 환경의 **Secrets**에 키 저장소 파일을 한 줄짜리 Base64로 인코딩한 `SEKARI_KEYSTORE_BASE64`와 위 표의 `SEKARI_STORE_PASSWORD`, `SEKARI_KEY_ALIAS`, `SEKARI_KEY_PASSWORD`를 등록하세요. Base64 문자열도 키와 동일하게 보호하세요. 키 파일 경로는 실행기가 지정합니다.
+3. **Variables**에 배포 인증서의 SHA-256 지문을 `SEKARI_CERT_SHA256`으로 등록하세요. 신뢰할 수 있는 배포 키의 인증서에서 얻은 64자리 16진수를 사용하세요. 콜론으로 구분한 지문도 허용합니다.
+4. 첫 공개 전에는 저장소 이력에 비밀 정보가 없는지 확인하세요. 저장소를 공개해야 로그인하지 않은 사용자도 업데이트 파일을 받을 수 있습니다.
+
+## 버전별 배포 절차
+
+1. 첫 배포 이후에는 사전 출시를 포함해 직전 게시본보다 높은 버전 코드를 사용하세요. 버전 이름은 정식 버전은 `0.1.0`, 사전 출시 버전은 `0.2.0-beta.1`처럼 지정하세요.
+2. [0.1.0.md](0.1.0.md)처럼 `releases/<버전 이름>.md`에 변경 사항을 적으세요. 각 항목은 `- `로 시작하는 한 줄입니다. 같은 파일을 GitHub 본문과 앱에 표시할 목록으로 사용합니다.
+3. 프로젝트 루트에서 `python -B -m unittest discover -s releases -v`로 생성 규칙을 검사하세요. 로컬 검증에는 태그가 필요하지 않습니다.
+4. 배포할 커밋에 새 태그를 만들어 원격에 푸시하면 [배포 워크플로](../.github/workflows/release.yml)가 실행됩니다. 태그는 버전 이름 앞에 `v`를 붙입니다. `v0.1.0`은 Latest로 게시하고 `v0.2.0-beta.1`은 Pre-release로 게시해 기존 Latest를 유지합니다.
+
+[공통 검사](../.github/workflows/android.yml)를 통과하면 배포 작업을 한 번에 하나씩 실행합니다. 초안을 제외하고 게시 시간이 가장 최근인 릴리스의 `update.json`을 가져옵니다. 게시된 릴리스가 없을 때만 첫 배포로 처리합니다. 이전 파일 다운로드나 버전 확인에 실패하면 게시를 중단합니다.
+
+배포 작업은 서명과 Release Lint를 확인하고 인증서, 앱 ID, 디버그 가능 여부, 태그와 버전 코드, 변경 사항을 검사합니다. `update.json`의 `versionCode`, `versionName`, `minSdk`는 APK에서 읽습니다. `releaseDate`는 생성 시점의 UTC 날짜이며 `changes`는 Markdown 항목의 순서를 따릅니다.
+
+정식 배포 후에는 로그아웃 상태에서 다음 파일을 확인하세요.
+
+- 최신 정보는 `https://github.com/Tenboard/sekari/releases/latest/download/update.json`에서 확인합니다.
+- APK는 확인한 버전에 맞춰 `https://github.com/Tenboard/sekari/releases/download/v<버전 이름>/sekari.apk`에서 받습니다.

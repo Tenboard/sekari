@@ -1,4 +1,5 @@
 import com.android.build.api.variant.SigningConfigInfo
+import release.GenerateReleaseMetadataTask
 import java.security.KeyStore
 
 plugins {
@@ -48,6 +49,21 @@ androidComponents {
         }
         variant.signingConfig.from(signing)
     }
+}
+
+tasks.register<GenerateReleaseMetadataTask>("generateReleaseMetadata") {
+    group = "release"
+    description = "Generate update.json from the signed APK and its verification reports."
+
+    val work = layout.projectDirectory.dir(providers.environmentVariable("RUNNER_TEMP"))
+    tag.set(providers.environmentVariable("GITHUB_REF_NAME"))
+    expectedCertificateSha256.set(providers.environmentVariable("SEKARI_CERT_SHA256"))
+    certificateOutput.set(providers.fileContents(work.map { it.file("certificate.txt") }).asText)
+    badging.set(providers.fileContents(work.map { it.file("badging.txt") }).asText)
+    previousUpdateJson.set(providers.fileContents(work.map { it.file("previous.json") }).asText)
+    apk.set(work.map { it.file("sekari.apk") })
+    notesDirectory.set(rootProject.layout.projectDirectory.dir("releases"))
+    outputFile.set(work.map { it.file("update.json") })
 }
 
 dependencies {

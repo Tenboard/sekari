@@ -19,6 +19,7 @@ class SettingsNavigationTest {
         val provider = entryProvider<NavKey> {
             settingsEntries(
                 activityOwner = owner,
+                installedVersionName = "0.1.0",
                 onMessage = {},
                 onNavigate = { _, _ -> },
                 contentWrapper = { _, _ -> },
@@ -28,6 +29,7 @@ class SettingsNavigationTest {
             SettingsDestination.Home,
             SettingsDestination.PlatformPriority,
             SettingsDestination.WorkDeletionHistory,
+            SettingsDestination.AppUpdate,
         ).map(provider)
         assertEquals(entries.size, entries.distinctBy { it.contentKey }.size)
         for (entry in entries) {

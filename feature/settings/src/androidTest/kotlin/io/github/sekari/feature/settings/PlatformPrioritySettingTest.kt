@@ -767,6 +767,8 @@ class PlatformPrioritySettingTest {
                     onOpenPlatformPriority = { opened++ },
                     deleteHistoryWithWork = false,
                     onOpenWorkDeletionHistory = { historyOpened++ },
+                    installedVersionName = "0.1.0",
+                    onOpenAppUpdate = {},
                 )
             }
         }

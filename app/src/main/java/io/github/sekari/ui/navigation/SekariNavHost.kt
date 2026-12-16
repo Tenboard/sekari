@@ -21,6 +21,7 @@ import androidx.navigation3.runtime.metadata
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import io.github.sekari.BuildConfig
 import io.github.sekari.feature.library.LibraryRoute
 import io.github.sekari.feature.library.ShareRejectionQueue
 import io.github.sekari.feature.library.detail.DetailRoute
@@ -237,6 +238,7 @@ internal fun SekariNavHost(
         ) {
             settingsEntries(
                 activityOwner = activityOwner,
+                installedVersionName = BuildConfig.VERSION_NAME,
                 onMessage = onMessage,
                 onNavigate = { from, to -> backStack.navigateSettings(from, to) },
                 contentWrapper = { destination, content ->

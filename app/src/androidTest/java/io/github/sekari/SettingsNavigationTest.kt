@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -27,6 +28,25 @@ import kotlin.time.Duration.Companion.seconds
 class SettingsNavigationTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun appUpdateShowsInstalledVersionAndBothBackActionsReturnToSettings() {
+        compose.onNodeWithTag("tab-MORE").performClick()
+        compose.onNodeWithText("설정").performClick()
+        val setting = compose.onNodeWithText("앱 업데이트")
+        val summary = "현재 버전 ${BuildConfig.VERSION_NAME}"
+        setting.performScrollTo().assertTextContains(summary).performClick()
+        compose.onNodeWithText(BuildConfig.VERSION_NAME).assertIsDisplayed()
+        compose.onNodeWithText("업데이트 확인").assertIsDisplayed()
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithText("업데이트 확인").assertIsDisplayed()
+        compose.onNodeWithContentDescription("설정으로 돌아가기").performClick()
+        setting.assertTextContains(summary).performClick()
+        compose.onNodeWithText("업데이트 확인").assertIsDisplayed()
+        pressBack()
+        setting.assertTextContains(summary)
+        compose.onNodeWithContentDescription("더보기로 돌아가기").assertIsDisplayed()
+    }
 
     @Test
     fun priorityDetailSharesTheSummaryAndRetainsItsOrderAcrossBackAndRecreation() {

@@ -75,7 +75,7 @@ jobs:
           tools="$ANDROID_HOME/build-tools/$TOOLS_VERSION"
           "$tools/apksigner" verify --print-certs "$RUNNER_TEMP/sekari.apk" > "$RUNNER_TEMP/certificate.txt"
           "$tools/aapt2" dump badging "$RUNNER_TEMP/sekari.apk" > "$RUNNER_TEMP/badging.txt"
-          python3 releases/metadata.py "$GITHUB_REF_NAME" "$RUNNER_TEMP"
+          bash ./gradlew --no-daemon :app:generateReleaseMetadata
 
       - name: Publish verified release
         env:

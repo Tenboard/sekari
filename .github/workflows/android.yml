@@ -25,9 +25,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test release metadata
-        run: python3 -B -m unittest discover -s releases -v
-
       - name: Set up Java
         uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
         with:
@@ -44,6 +41,7 @@ jobs:
           bash ./gradlew --no-daemon
           spotlessCheck
           :build-logic:validatePlugins
+          :build-logic:test
           :app:assembleDebug
           :app:testDebugUnitTest
           :app:lintDebug

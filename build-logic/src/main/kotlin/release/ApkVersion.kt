@@ -1,6 +1,8 @@
 package release
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -70,11 +72,20 @@ private fun readApkVersion(badging: String): ApkVersion {
 
 private fun previousVersionCode(json: String?): Int {
     if (json == null) return 0
-    val previous = Json.parseToJsonElement(json) as? JsonObject
-    val value = previous?.get("versionCode") as? JsonPrimitive
-    // toIntOrNull alone also accepts non-JSON integer forms such as +1 and 01.
-    val text = value?.takeUnless { it.isString }?.content
-    val code = text?.toIntOrNull()
-    require(code != null && code > 0 && text == code.toString()) { "Invalid versionCode in previous update.json" }
+    val previous = Json.parseToJsonElement(json)
+    require(previous is JsonObject && previous.hasValidLiterals()) { "Invalid JSON object in previous update.json" }
+    val value = previous["versionCode"] as? JsonPrimitive
+    val code = value?.takeUnless { it.isString }?.content?.toIntOrNull()
+    require(code != null && code > 0) { "Invalid versionCode in previous update.json" }
     return code
 }
+
+// parseToJsonElement also accepts unquoted text such as 0.1.0 as a JsonPrimitive.
+private val jsonLiteral = Regex("""null|true|false|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?""")
+
+private fun JsonElement.hasValidLiterals(): Boolean =
+    when (this) {
+        is JsonObject -> values.all { it.hasValidLiterals() }
+        is JsonArray -> all { it.hasValidLiterals() }
+        is JsonPrimitive -> isString || jsonLiteral.matches(content)
+    }

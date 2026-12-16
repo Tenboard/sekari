@@ -96,6 +96,30 @@ class ReleaseValidationTest {
         }
     }
 
+    @Test
+    fun rejectsMalformedLiteralsEvenWhenThePreviousVersionCodeIsValid() {
+        val invalid = listOf(
+            """{"versionCode":1,"versionName":0.1.0}""",
+            """{"versionCode":1,"changes":[broken]}""",
+            """{"versionCode":1,"extra":{"size":01}}""",
+        )
+        for (json in invalid) {
+            assertThrows(json, IllegalArgumentException::class.java) {
+                validate(badging = badging(code = 2), previousUpdateJson = json)
+            }
+        }
+    }
+
+    @Test
+    fun acceptsValidAdditionalFieldsInThePreviousRelease() {
+        val version = validate(
+            badging = badging(code = 2),
+            previousUpdateJson = """{"versionCode":1,"extra":["0.1.0",null,true,false,{"ratio":-1.4e+5}]}""",
+        )
+
+        assertEquals(2, version.versionCode)
+    }
+
     private fun validate(
         tag: String = "v0.1.0",
         certificateOutput: String = certificate,

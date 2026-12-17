@@ -26,6 +26,15 @@ internal fun ApkDownloadStatus(
     totalBytes: Long,
 ) {
     when (status) {
+        ApkDownloadState.WaitingForWifi -> {
+            Text(
+                text = "Wi-Fi에 연결되면 자동으로 받습니다.",
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
         is ApkDownloadState.Downloading -> {
             if (status.receivedBytes == totalBytes) {
                 Text(
@@ -104,6 +113,7 @@ internal fun ApkDownloadStatus(
 
 internal fun downloadButtonLabel(status: ApkDownloadState?) =
     when (status) {
+        ApkDownloadState.WaitingForWifi -> "지금 다운로드"
         ApkDownloadState.Failure.VERIFICATION -> "다시 다운로드"
         is ApkDownloadState.Failure -> "다시 시도"
         else -> "다운로드"

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.model.Platform
+import io.github.sekari.settings.AppUpdateSetting
 import io.github.sekari.settings.AppUpdateSettings
 import io.github.sekari.settings.AppUpdateSettingsRepository
 import io.github.sekari.settings.HistorySettingsRepository
@@ -47,13 +48,13 @@ class SettingsViewModelTest {
         scenario {
             val model = newModel()
             updateWriteFails = true
-            onMain { model.setCheckOnLaunch(false) }
+            onMain { model.setUpdatePreference(AppUpdateSetting.CHECK_ON_LAUNCH, false) }
             model.message.first { it != null }
-            assertEquals(true, model.checkOnLaunch.first { it != null })
+            assertEquals(true, model.updatePreferences.first { it != null }?.checkOnLaunch)
             assertEquals("업데이트 설정을 저장하지 못했어요. 다시 시도해 주세요.", model.consumeMessage())
             updateWriteFails = false
-            onMain { model.setCheckOnLaunch(false) }
-            model.checkOnLaunch.first { it == false }
+            onMain { model.setUpdatePreference(AppUpdateSetting.CHECK_ON_LAUNCH, false) }
+            model.updatePreferences.first { it?.checkOnLaunch == false }
             assertNull(model.message.value)
         }
 
@@ -192,7 +193,11 @@ class SettingsViewModelTest {
             val updateSettings = object : AppUpdateSettingsRepository {
                 override val settings = MutableStateFlow(AppUpdateSettings())
 
-                override suspend fun setCheckOnLaunch(enabled: Boolean) {
+                override suspend fun setEnabled(
+                    setting: AppUpdateSetting,
+                    enabled: Boolean,
+                ) {
+                    check(setting == AppUpdateSetting.CHECK_ON_LAUNCH)
                     if (updateWriteFails) throw IOException()
                     settings.value = settings.value.copy(checkOnLaunch = enabled)
                 }

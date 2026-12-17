@@ -6,7 +6,10 @@ import kotlinx.coroutines.flow.Flow
 import java.io.File
 
 interface ApkDownloadRepository {
-    fun download(release: AppUpdateInfo): Flow<ApkDownloadState>
+    fun download(
+        release: AppUpdateInfo,
+        wifiOnly: Boolean = false,
+    ): Flow<ApkDownloadState>
 
     suspend fun verifiedApk(release: AppUpdateInfo): File?
 }

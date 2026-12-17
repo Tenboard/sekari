@@ -4,6 +4,7 @@ import io.github.sekari.data.repository.AppUpdateRepository
 import io.github.sekari.data.update.AppUpdateFetchResult
 import io.github.sekari.data.update.AppUpdateInfo
 import io.github.sekari.domain.model.AppUpdateCheckResult
+import io.github.sekari.settings.AppUpdateSetting
 import io.github.sekari.settings.AppUpdateSettings
 import io.github.sekari.settings.AppUpdateSettingsRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,7 +42,11 @@ class CheckStartupUpdateUseCaseTest {
             emit(preferences.value)
         }
 
-        override suspend fun setCheckOnLaunch(enabled: Boolean) {
+        override suspend fun setEnabled(
+            setting: AppUpdateSetting,
+            enabled: Boolean,
+        ) {
+            assertEquals(AppUpdateSetting.CHECK_ON_LAUNCH, setting)
             preferences.value = preferences.value.copy(checkOnLaunch = enabled)
         }
 
@@ -65,7 +70,7 @@ class CheckStartupUpdateUseCaseTest {
             readFails = true
             assertNull(check(clock))
             readFails = false
-            settings.setCheckOnLaunch(false)
+            settings.setEnabled(AppUpdateSetting.CHECK_ON_LAUNCH, false)
             assertNull(check(clock))
             assertEquals(0, calls)
             assertEquals(AppUpdateCheckResult.Available(release), manual())

@@ -40,6 +40,9 @@ fun StartupUpdatePrompt(
     val downloads: ApkDownloadViewModel = viewModel()
     val download by downloads.state.collectAsStateWithLifecycle()
     val release = prompt.release.info
+    LaunchedEffect(key1 = release) {
+        downloads.onStartupUpdate(release)
+    }
     StartupUpdateDialog(
         installedVersionName = installedVersionName,
         release = release,
@@ -50,7 +53,10 @@ fun StartupUpdatePrompt(
             verify = downloads::verifiedApk,
         ),
         onCancel = downloads::cancel,
-        onDismiss = model::dismiss,
+        onDismiss = {
+            downloads.postpone()
+            model.dismiss()
+        },
         onOpenDetails = {
             model.requestDetails()
             onOpenDetails()
@@ -69,7 +75,7 @@ internal fun StartupUpdateDialog(
     onDismiss: () -> Unit,
     onOpenDetails: () -> Unit,
 ) {
-    val canDownload = status == null || status is ApkDownloadState.Failure
+    val canDownload = status == null || status is ApkDownloadState.Failure || status == ApkDownloadState.WaitingForWifi
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {

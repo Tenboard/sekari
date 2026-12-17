@@ -39,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -66,6 +67,8 @@ import io.github.sekari.data.update.AppUpdateFetchResult
 import io.github.sekari.data.update.AppUpdateInfo
 import io.github.sekari.domain.model.AppUpdateCheckResult
 import io.github.sekari.feature.settings.component.SettingItem
+import io.github.sekari.settings.AppUpdateSetting
+import io.github.sekari.settings.AppUpdateSettings
 import io.github.sekari.ui.component.screenPadding
 import io.github.sekari.ui.icon.AppIcon
 import io.github.sekari.ui.icon.AppSymbol
@@ -91,7 +94,7 @@ internal fun AppUpdateRoute(
     val downloads: ApkDownloadViewModel = viewModel(viewModelStoreOwner = activityOwner)
     val download by downloads.state.collectAsStateWithLifecycle()
     val state by model.state.collectAsStateWithLifecycle()
-    val checkOnLaunch by settings.checkOnLaunch.collectAsStateWithLifecycle()
+    val preferences by settings.updatePreferences.collectAsStateWithLifecycle()
     val update by startup.update.collectAsStateWithLifecycle()
     LaunchedEffect(key1 = state) {
         val result = (state as? AppUpdateUiState.Checked)?.result ?: return@LaunchedEffect
@@ -113,8 +116,8 @@ internal fun AppUpdateRoute(
         padding = padding,
         installedVersionName = installedVersionName,
         state = state,
-        checkOnLaunch = checkOnLaunch,
-        onCheckOnLaunchChange = settings::setCheckOnLaunch,
+        preferences = preferences,
+        onPreferenceChange = settings::setUpdatePreference,
         download = download,
         onDownload = downloads::download,
         onInstall = rememberApkInstallAction(
@@ -131,8 +134,8 @@ internal fun AppUpdateScreen(
     padding: PaddingValues,
     installedVersionName: String,
     state: AppUpdateUiState,
-    checkOnLaunch: Boolean?,
-    onCheckOnLaunchChange: (Boolean) -> Unit,
+    preferences: AppUpdateSettings?,
+    onPreferenceChange: (AppUpdateSetting, Boolean) -> Unit,
     download: ApkDownloadUiState?,
     onDownload: (AppUpdateInfo) -> Unit,
     onInstall: () -> Unit,
@@ -187,26 +190,54 @@ internal fun AppUpdateScreen(
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
-                SettingItem(
+                UpdateSwitch(
                     title = "앱 실행 시 업데이트 확인",
-                    modifier = Modifier
-                        .toggleable(
-                            value = checkOnLaunch == true,
-                            enabled = checkOnLaunch != null,
-                            role = Role.Switch,
-                            onValueChange = onCheckOnLaunchChange,
-                        ),
-                    trailingContent = {
-                        Switch(
-                            checked = checkOnLaunch == true,
-                            enabled = checkOnLaunch != null,
-                            onCheckedChange = null,
-                        )
-                    },
-                )
+                    checked = preferences?.checkOnLaunch == true,
+                    enabled = preferences != null,
+                ) { onPreferenceChange(AppUpdateSetting.CHECK_ON_LAUNCH, it) }
+                UpdateSwitch(
+                    title = "업데이트 자동 다운로드",
+                    checked = preferences?.autoDownload == true,
+                    enabled = preferences?.checkOnLaunch == true,
+                    description = "새 버전이 있으면 설치 파일을 미리 받습니다.",
+                ) { onPreferenceChange(AppUpdateSetting.AUTO_DOWNLOAD, it) }
+                UpdateSwitch(
+                    title = "Wi-Fi에서만 자동 다운로드",
+                    checked = preferences?.wifiOnly == true,
+                    enabled = preferences?.checkOnLaunch == true && preferences.autoDownload,
+                ) { onPreferenceChange(AppUpdateSetting.WIFI_ONLY, it) }
             }
         }
     }
+}
+
+@Composable
+private fun UpdateSwitch(
+    title: String,
+    checked: Boolean,
+    enabled: Boolean,
+    description: String? = null,
+    onChange: (Boolean) -> Unit,
+) {
+    SettingItem(
+        title = title,
+        description = description,
+        modifier = Modifier
+            .alpha(if (enabled) 1f else 0.55f)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onChange,
+            ),
+        trailingContent = {
+            Switch(
+                checked = checked,
+                enabled = enabled,
+                onCheckedChange = null,
+            )
+        },
+    )
 }
 
 @Composable
@@ -421,10 +452,16 @@ private fun LazyListScope.releaseCard(
                         Text(text = downloadButtonLabel(status))
                     }
                     TextButton(
-                        onClick = onCheck,
+                        onClick = if (status == ApkDownloadState.WaitingForWifi) onCancel else onCheck,
                         modifier = button,
                     ) {
-                        Text(text = if (status is ApkDownloadState.Failure) "새 버전 다시 확인" else "다시 확인")
+                        Text(
+                            text = when (status) {
+                                ApkDownloadState.WaitingForWifi -> "자동 다운로드 취소"
+                                is ApkDownloadState.Failure -> "새 버전 다시 확인"
+                                else -> "다시 확인"
+                            },
+                        )
                     }
                 }
             }
@@ -494,8 +531,8 @@ private fun AppUpdateScreenPreview() {
                 padding = PaddingValues(),
                 installedVersionName = "0.1.0",
                 state = AppUpdateUiState.Checked(AppUpdateCheckResult.UpToDate, LocalDateTime.now()),
-                checkOnLaunch = true,
-                onCheckOnLaunchChange = {},
+                preferences = AppUpdateSettings(),
+                onPreferenceChange = { _, _ -> },
                 download = null,
                 onDownload = {},
                 onInstall = {},

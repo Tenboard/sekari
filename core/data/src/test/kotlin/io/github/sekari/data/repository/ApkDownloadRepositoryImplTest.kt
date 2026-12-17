@@ -5,6 +5,9 @@ import io.github.sekari.data.update.AppUpdateInfo
 import io.github.sekari.data.update.createAppUpdateHttpClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -25,6 +28,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import java.net.Proxy
 import java.net.UnknownHostException
 import java.security.MessageDigest
@@ -56,7 +60,10 @@ class ApkDownloadRepositoryImplTest {
     private fun downloads(
         http: OkHttpClient = client,
         folder: File = cache.root,
-    ) = ApkDownloadRepositoryImpl(http, { folder }) { _, release -> release.versionCode == info.versionCode }
+    ) = ApkDownloadRepositoryImpl(http, { folder }, { error("Unexpected Wi-Fi check") }) { _, release ->
+        release.versionCode ==
+            info.versionCode
+    }
 
     @Before
     fun setUp() {
@@ -108,6 +115,65 @@ class ApkDownloadRepositoryImplTest {
             assertEquals(pending, repository.verifiedApk(info))
             assertArrayEquals(bytes, pending.readBytes())
             assertFalse(partial.exists())
+        }
+
+    @Test
+    fun wifiOnlyWaitsForWifiClearsPartialOnLossAndRestartsWhenWifiReturns() =
+        runBlocking {
+            val wifi = MutableStateFlow<OkHttpClient?>(null)
+            val downloads = ApkDownloadRepositoryImpl(client, { cache.root }, { wifi }) { _, _ -> true }
+            server.enqueue(
+                MockResponse
+                    .Builder()
+                    .body(Buffer().write(bytes))
+                    .throttleBody(8192, 4.seconds.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+                    .build(),
+            )
+            server.enqueue(MockResponse.Builder().body(Buffer().write(bytes)).build())
+            val events = Channel<ApkDownloadState>(Channel.UNLIMITED)
+            val job = launch {
+                downloads.download(info, wifiOnly = true).collect { events.send(it) }
+            }
+            withTimeout(5.seconds) {
+                assertEquals(ApkDownloadState.WaitingForWifi, events.receive())
+                assertEquals(0, server.requestCount)
+                wifi.value = client
+                do {
+                    val status = events.receive() as ApkDownloadState.Downloading
+                } while (status.receivedBytes == 0L)
+                assertTrue(partial.exists())
+                wifi.value = null
+                while (events.receive() != ApkDownloadState.WaitingForWifi) {
+                    // 연결을 끊기 전에 이미 기록한 진행률을 건너뜁니다.
+                }
+                assertFalse(partial.exists())
+                assertFalse(pending.exists())
+                assertEquals(1, server.requestCount)
+                wifi.value = client
+                job.join()
+            }
+            assertEquals(2, server.requestCount)
+            assertArrayEquals(bytes, pending.readBytes())
+            assertFalse(partial.exists())
+        }
+
+    @Test
+    fun unavailableWifiMonitorNeverFallsBackToAnUnrestrictedDownload() =
+        runBlocking {
+            val downloads = ApkDownloadRepositoryImpl(client, { cache.root }, { flow { throw IOException() } }) { _, _ -> true }
+            assertEquals(ApkDownloadState.Failure.NETWORK, downloads.download(info, wifiOnly = true).last())
+            assertEquals(0, server.requestCount)
+        }
+
+    @Test
+    fun wifiOnlyStopsWatchingAfterAnHttpFailure() =
+        runBlocking {
+            val wifi = MutableStateFlow<OkHttpClient?>(client)
+            val downloads = ApkDownloadRepositoryImpl(client, { cache.root }, { wifi }) { _, _ -> true }
+            server.enqueue(MockResponse.Builder().code(404).build())
+            val final = withTimeout(5.seconds) { downloads.download(info, wifiOnly = true).last() }
+            assertEquals(ApkDownloadState.Failure.INVALID_RESPONSE, final)
+            assertEquals(1, server.requestCount)
         }
 
     @Test

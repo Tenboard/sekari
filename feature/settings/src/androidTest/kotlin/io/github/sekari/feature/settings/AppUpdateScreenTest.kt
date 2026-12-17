@@ -30,6 +30,7 @@ import io.github.sekari.data.update.AppUpdateInfo
 import io.github.sekari.domain.model.AppUpdateCheckResult
 import io.github.sekari.domain.usecase.CheckAppUpdateUseCase
 import io.github.sekari.domain.usecase.CheckStartupUpdateUseCase
+import io.github.sekari.settings.AppUpdateSetting
 import io.github.sekari.settings.AppUpdateSettings
 import io.github.sekari.settings.AppUpdateSettingsRepository
 import io.github.sekari.ui.theme.SekariTheme
@@ -38,6 +39,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -84,8 +86,8 @@ class AppUpdateScreenTest {
                     padding = PaddingValues(),
                     installedVersionName = "0.1.0",
                     state = state,
-                    checkOnLaunch = false,
-                    onCheckOnLaunchChange = {},
+                    preferences = AppUpdateSettings(checkOnLaunch = false),
+                    onPreferenceChange = { _, _ -> },
                     download = null,
                     onDownload = {},
                     onInstall = {},
@@ -163,8 +165,8 @@ class AppUpdateScreenTest {
                             padding = PaddingValues(),
                             installedVersionName = "0.1.0",
                             state = AppUpdateUiState.Checked(AppUpdateCheckResult.Incompatible(info), LocalDateTime.now()),
-                            checkOnLaunch = true,
-                            onCheckOnLaunchChange = {},
+                            preferences = AppUpdateSettings(),
+                            onPreferenceChange = { _, _ -> },
                             download = null,
                             onDownload = {},
                             onInstall = {},
@@ -191,6 +193,119 @@ class AppUpdateScreenTest {
     }
 
     @Test
+    fun autoDownloadNeedsBothPreferencesAndReusesAVerifiedApk() {
+        val repository = fakeDownloads(verify = { File("verified.apk") }) { error("Unexpected transfer") }
+        for (preferences in listOf(AppUpdateSettings(), AppUpdateSettings(checkOnLaunch = false, autoDownload = true))) {
+            val downloads = ApkDownloadViewModel(repository, TestUpdateSettings(preferences))
+            compose.runOnIdle { downloads.onStartupUpdate(release) }
+            compose.runOnIdle { assertNull(downloads.state.value) }
+        }
+        val enabled = TestUpdateSettings(AppUpdateSettings(autoDownload = true))
+        val cached = ApkDownloadViewModel(repository, enabled)
+        compose.runOnIdle { cached.onStartupUpdate(release) }
+        compose.runOnIdle { assertEquals(ApkDownloadState.ReadyToInstall, cached.state.value?.status) }
+    }
+
+    @Test
+    fun manualDownloadReplacesWifiWaitOnceAndIgnoresLaterPreferenceChanges() {
+        val choices = mutableListOf<Boolean>()
+        val settings = TestUpdateSettings(AppUpdateSettings(autoDownload = true))
+        var stopped = 0
+        val downloads = ApkDownloadViewModel(
+            settings = settings,
+            repository = fakeDownloads(verify = { null }, onRequest = { choices += it }) {
+                val wifiOnly = choices.last()
+                flow {
+                    try {
+                        if (wifiOnly) emit(ApkDownloadState.WaitingForWifi)
+                        awaitCancellation()
+                    } finally {
+                        stopped++
+                    }
+                }
+            },
+        )
+        compose.runOnIdle {
+            downloads.onStartupUpdate(release)
+            downloads.onStartupUpdate(release)
+        }
+        compose.setContent {
+            val state by downloads.state.collectAsStateWithLifecycle()
+            StartupUpdateDialog(
+                installedVersionName = "0.1.0",
+                release = release,
+                status = state?.status,
+                onDownload = { downloads.download(release) },
+                onCancel = downloads::cancel,
+                onInstall = { error("Unexpected install") },
+                onDismiss = downloads::postpone,
+                onOpenDetails = { error("Unexpected navigation") },
+            )
+        }
+        compose.onNodeWithText("지금 다운로드").performClick()
+        compose.runOnIdle {
+            downloads.download(release)
+            settings.settings.value = AppUpdateSettings()
+        }
+        compose.onNodeWithText("다운로드 취소").performClick()
+        compose.runOnIdle {
+            downloads.onStartupUpdate(release)
+            assertEquals(listOf(true, false), choices)
+            assertEquals(2, stopped)
+            assertNull(downloads.state.value?.status)
+        }
+    }
+
+    @Test
+    fun changingWifiPolicyRestartsOnlyAutomaticWorkAndDisablingItStopsTheTransfer() {
+        val choices = mutableListOf<Boolean>()
+        val settings = TestUpdateSettings(AppUpdateSettings(autoDownload = true))
+        val downloads = ApkDownloadViewModel(
+            settings = settings,
+            repository = fakeDownloads(verify = { null }, onRequest = { choices += it }) {
+                if (choices.last()) {
+                    flowOf(ApkDownloadState.WaitingForWifi)
+                } else {
+                    flow {
+                        emit(ApkDownloadState.Downloading(1))
+                        awaitCancellation()
+                    }
+                }
+            },
+        )
+        compose.runOnIdle { downloads.onStartupUpdate(release) }
+        compose.runOnIdle {
+            assertEquals(ApkDownloadState.WaitingForWifi, downloads.state.value?.status)
+            settings.settings.value = settings.settings.value.copy(wifiOnly = false)
+        }
+        compose.runOnIdle {
+            assertEquals(ApkDownloadState.Downloading(1), downloads.state.value?.status)
+            settings.settings.value = settings.settings.value.copy(autoDownload = false)
+        }
+        compose.runOnIdle {
+            assertNull(downloads.state.value?.status)
+            downloads.onStartupUpdate(release)
+            settings.settings.value = AppUpdateSettings(autoDownload = true)
+        }
+        compose.runOnIdle { assertEquals(listOf(true, false), choices) }
+    }
+
+    @Test
+    fun laterDuringVerificationPreventsALateAutomaticTransfer() {
+        val verified = CompletableDeferred<File?>()
+        val downloads = ApkDownloadViewModel(
+            settings = TestUpdateSettings(AppUpdateSettings(autoDownload = true)),
+            repository = fakeDownloads(verify = { verified.await() }) { error("Unexpected download after dismissal") },
+        )
+        compose.runOnIdle { downloads.onStartupUpdate(release) }
+        compose.runOnIdle {
+            downloads.postpone()
+            verified.complete(null)
+        }
+        compose.runOnIdle { assertNull(downloads.state.value) }
+    }
+
+    @Test
     fun downloadFollowsTheUserFromPromptToDetailAndCanBeCancelledAndRetried() {
         val dialog = mutableStateOf(true)
         var attempts = 0
@@ -198,7 +313,8 @@ class AppUpdateScreenTest {
         var cancelled = false
         val finish = CompletableDeferred<Unit>()
         val downloads = ApkDownloadViewModel(
-            fakeDownloads { requested ->
+            settings = TestUpdateSettings(),
+            repository = fakeDownloads { requested ->
                 assertEquals(release, requested)
                 flow {
                     when (++attempts) {
@@ -246,8 +362,8 @@ class AppUpdateScreenTest {
                         padding = PaddingValues(),
                         installedVersionName = "0.1.0",
                         state = AppUpdateUiState.Idle,
-                        checkOnLaunch = false,
-                        onCheckOnLaunchChange = {},
+                        preferences = AppUpdateSettings(checkOnLaunch = false),
+                        onPreferenceChange = { _, _ -> },
                         download = transfer,
                         onDownload = downloads::download,
                         onInstall = { installRequests++ },
@@ -291,7 +407,8 @@ class AppUpdateScreenTest {
     fun aMissingApkAtInstallTimeRequiresANewDownload() {
         var verified = 0
         val downloads = ApkDownloadViewModel(
-            fakeDownloads(verify = {
+            settings = TestUpdateSettings(),
+            repository = fakeDownloads(verify = {
                 verified++
                 null
             }) {
@@ -328,7 +445,8 @@ class AppUpdateScreenTest {
     fun clearingTheActivityCancelsThePendingTransfer() {
         var cancelled = false
         val downloads = ApkDownloadViewModel(
-            fakeDownloads {
+            settings = TestUpdateSettings(),
+            repository = fakeDownloads {
                 flow {
                     try {
                         emit(ApkDownloadState.Downloading(1024))
@@ -439,24 +557,38 @@ class AppUpdateScreenTest {
 
     private fun fakeDownloads(
         verify: suspend (AppUpdateInfo) -> File? = { error("Unexpected verification") },
+        onRequest: (Boolean) -> Unit = {},
         transfer: (AppUpdateInfo) -> Flow<ApkDownloadState>,
     ): ApkDownloadRepository =
         object : ApkDownloadRepository {
-            override fun download(release: AppUpdateInfo) = transfer(release)
+            override fun download(
+                release: AppUpdateInfo,
+                wifiOnly: Boolean,
+            ): Flow<ApkDownloadState> {
+                onRequest(wifiOnly)
+                return transfer(release)
+            }
 
             override suspend fun verifiedApk(release: AppUpdateInfo) = verify(release)
         }
 
-    private fun startupModel(repository: AppUpdateRepository): StartupUpdateViewModel {
-        val preferences = object : AppUpdateSettingsRepository {
-            override val settings = MutableStateFlow(AppUpdateSettings())
+    private class TestUpdateSettings(
+        initial: AppUpdateSettings = AppUpdateSettings(),
+    ) : AppUpdateSettingsRepository {
+        override val settings = MutableStateFlow(initial)
 
-            override suspend fun setCheckOnLaunch(enabled: Boolean) = error("Unexpected preference change")
+        override suspend fun setEnabled(
+            setting: AppUpdateSetting,
+            enabled: Boolean,
+        ) = error("Unexpected preference change")
 
-            override suspend fun recordSuccessfulCheck(time: Instant) {
-                settings.value = settings.value.copy(lastSuccessfulCheck = time)
-            }
+        override suspend fun recordSuccessfulCheck(time: Instant) {
+            settings.value = settings.value.copy(lastSuccessfulCheck = time)
         }
+    }
+
+    private fun startupModel(repository: AppUpdateRepository): StartupUpdateViewModel {
+        val preferences = TestUpdateSettings()
         val check = CheckAppUpdateUseCase(repository, installedVersionCode = 1, deviceSdk = 26)
         return StartupUpdateViewModel(CheckStartupUpdateUseCase(preferences, check))
     }

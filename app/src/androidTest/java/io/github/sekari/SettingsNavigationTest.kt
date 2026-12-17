@@ -3,7 +3,9 @@ package io.github.sekari
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -40,31 +42,72 @@ class SettingsNavigationTest {
         compose.onNodeWithText("업데이트 확인").assertIsDisplayed()
         val preference = compose.onNodeWithText("앱 실행 시 업데이트 확인")
 
-        fun waitForChoice(expected: ToggleableState? = null) {
-            compose.waitUntil(timeoutMillis = 5.seconds.inWholeMilliseconds) {
-                val config = preference.fetchSemanticsNode().config
-                !config.contains(SemanticsProperties.Disabled) &&
-                    (expected == null || config[SemanticsProperties.ToggleableState] == expected)
-            }
-        }
         preference.performScrollTo()
-        waitForChoice()
+        preference.waitForChoice()
         val original = preference.fetchSemanticsNode().config[SemanticsProperties.ToggleableState]
         val changed = if (original == ToggleableState.On) ToggleableState.Off else ToggleableState.On
         preference.performClick()
-        waitForChoice(changed)
+        preference.waitForChoice(changed)
         compose.activityRule.scenario.recreate()
-        waitForChoice(changed)
+        preference.waitForChoice(changed)
         compose.onNodeWithText("업데이트 확인").assertIsDisplayed()
         compose.onNodeWithContentDescription("설정으로 돌아가기").performClick()
         setting.assertTextContains(summary).performClick()
-        waitForChoice(changed)
+        preference.waitForChoice(changed)
         preference.performClick()
-        waitForChoice(original)
+        preference.waitForChoice(original)
         compose.onNodeWithText("업데이트 확인").assertIsDisplayed()
         pressBack()
         setting.assertTextContains(summary)
         compose.onNodeWithContentDescription("더보기로 돌아가기").assertIsDisplayed()
+    }
+
+    @Test
+    fun wifiChoiceSurvivesDisablingAutomaticDownloadsAndReopeningTheDetail() {
+        compose.onNodeWithTag("tab-MORE").performClick()
+        compose.onNodeWithText("설정").performClick()
+        val updates = compose.onNodeWithText("앱 업데이트")
+        updates.performScrollTo().performClick()
+        val startup = compose.onNodeWithText("앱 실행 시 업데이트 확인")
+        val automatic = compose.onNodeWithText("업데이트 자동 다운로드")
+        val wifi = compose.onNodeWithText("Wi-Fi에서만 자동 다운로드")
+
+        fun SemanticsNodeInteraction.choose(value: ToggleableState): ToggleableState {
+            performScrollTo()
+            waitForChoice()
+            val original = fetchSemanticsNode().config[SemanticsProperties.ToggleableState]
+            if (original != value) {
+                performClick()
+                waitForChoice(value)
+            }
+            return original
+        }
+
+        val originalStartup = startup.choose(ToggleableState.On)
+        val originalAuto = automatic.choose(ToggleableState.On)
+        val originalWifi = wifi.choose(ToggleableState.Off)
+        automatic.choose(ToggleableState.Off)
+        wifi.assertIsNotEnabled().assertIsOff()
+        automatic.choose(ToggleableState.On)
+        startup.choose(ToggleableState.Off)
+        automatic.assertIsNotEnabled().assertIsOn()
+        wifi.assertIsNotEnabled()
+        pressBack()
+        updates.assertTextContains("현재 버전 ${BuildConfig.VERSION_NAME}").performClick()
+        startup.choose(ToggleableState.On)
+        automatic.waitForChoice(ToggleableState.On)
+        wifi.waitForChoice(ToggleableState.Off)
+        wifi.choose(originalWifi)
+        automatic.choose(originalAuto)
+        startup.choose(originalStartup)
+    }
+
+    private fun SemanticsNodeInteraction.waitForChoice(expected: ToggleableState? = null) {
+        compose.waitUntil(timeoutMillis = 5.seconds.inWholeMilliseconds) {
+            val config = fetchSemanticsNode().config
+            !config.contains(SemanticsProperties.Disabled) &&
+                (expected == null || config[SemanticsProperties.ToggleableState] == expected)
+        }
     }
 
     @Test

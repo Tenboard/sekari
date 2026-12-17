@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.sekari.data.model.Platform
+import io.github.sekari.settings.AppUpdateSetting
+import io.github.sekari.settings.AppUpdateSettings
 import io.github.sekari.settings.AppUpdateSettingsRepository
 import io.github.sekari.settings.HistorySettingsRepository
 import io.github.sekari.settings.PlatformPrioritySettings
@@ -19,7 +21,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -74,17 +75,19 @@ internal class SettingsViewModel @Inject constructor(
         .catch { _message.value = "기록 설정을 불러오지 못했어요. 설정을 다시 열어 주세요." }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), null)
 
-    val checkOnLaunch: StateFlow<Boolean?> = updateSettings.settings
-        .map { it.checkOnLaunch }
+    val updatePreferences: StateFlow<AppUpdateSettings?> = updateSettings.settings
         .catch { error ->
             if (error !is IOException) throw error
             _message.value = "업데이트 설정을 불러오지 못했어요. 설정을 다시 열어 주세요."
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), null)
 
-    fun setCheckOnLaunch(enabled: Boolean) {
+    fun setUpdatePreference(
+        setting: AppUpdateSetting,
+        enabled: Boolean,
+    ) {
         viewModelScope.launch {
             try {
-                updateSettings.setCheckOnLaunch(enabled)
+                updateSettings.setEnabled(setting, enabled)
             } catch (_: IOException) {
                 _message.value = "업데이트 설정을 저장하지 못했어요. 다시 시도해 주세요."
             }

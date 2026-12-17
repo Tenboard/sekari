@@ -7,12 +7,18 @@ import io.github.sekari.data.update.ApkDownloadState
 import io.github.sekari.data.update.AppUpdateInfo
 import io.github.sekari.data.update.createAppUpdateHttpClient
 import io.github.sekari.data.update.releaseApkUrl
+import io.github.sekari.data.update.wifiDownloadClients
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -35,6 +41,7 @@ import kotlin.time.Duration.Companion.seconds
 internal class ApkDownloadRepositoryImpl(
     private val client: OkHttpClient,
     private val directory: () -> File,
+    private val wifiClients: (OkHttpClient) -> Flow<OkHttpClient?>,
     private val matchesPackage: (File, AppUpdateInfo) -> Boolean,
 ) : ApkDownloadRepository {
     @Inject constructor(
@@ -46,6 +53,7 @@ internal class ApkDownloadRepositoryImpl(
             .readTimeout(30.seconds)
             .build(),
         { File(context.cacheDir, "app-updates") },
+        { client -> context.wifiDownloadClients(client) },
         { apk, release ->
             val archive = context.packageManager.getPackageArchiveInfo(apk.path, 0)
             archive != null &&
@@ -58,14 +66,40 @@ internal class ApkDownloadRepositoryImpl(
     // 취소한 전송의 임시 파일 정리가 끝난 다음에 새 전송을 시작합니다.
     private val fileLock = Mutex()
 
-    override fun download(release: AppUpdateInfo): Flow<ApkDownloadState> =
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun download(
+        release: AppUpdateInfo,
+        wifiOnly: Boolean,
+    ): Flow<ApkDownloadState> {
+        if (!wifiOnly) return transfer(release, client)
+        return wifiClients(client)
+            .transformLatest { wifi ->
+                if (wifi == null) {
+                    emit(ApkDownloadState.WaitingForWifi)
+                } else {
+                    emit(ApkDownloadState.Downloading(0))
+                    emitAll(transfer(release, wifi))
+                }
+            }.catch { error ->
+                if (error !is IOException) throw error
+                emit(ApkDownloadState.Failure.NETWORK)
+            }.transformWhile { state ->
+                emit(state)
+                state.inProgress
+            }
+    }
+
+    private fun transfer(
+        release: AppUpdateInfo,
+        http: OkHttpClient,
+    ): Flow<ApkDownloadState> =
         channelFlow {
             val request = Request
                 .Builder()
                 .url(releaseApkUrl(release.versionName))
                 .header("Accept-Encoding", "identity")
                 .build()
-            val call = client.newCall(request)
+            val call = http.newCall(request)
             val transfer = launch(Dispatchers.IO) {
                 fileLock.withLock {
                     val result = downloadToCache(call, release) { bytes ->

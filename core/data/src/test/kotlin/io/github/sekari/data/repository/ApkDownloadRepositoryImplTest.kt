@@ -27,6 +27,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.net.Proxy
 import java.net.UnknownHostException
+import java.security.MessageDigest
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
@@ -47,10 +48,15 @@ class ApkDownloadRepositoryImplTest {
         releaseDate = LocalDate.of(2026, 12, 17),
         changes = listOf("서재 정렬 개선"),
         apkSizeBytes = bytes.size.toLong(),
-        apkSha256 = "ab".repeat(32),
+        apkSha256 = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString(),
     )
-    private val partial get() = File(cache.root, "sekari.part")
-    private val pending get() = File(cache.root, "sekari.apk")
+    private val partial get() = File(cache.root, "sekari.part.apk")
+    private val pending get() = File(cache.root, "verified/sekari.apk")
+
+    private fun downloads(
+        http: OkHttpClient = client,
+        folder: File = cache.root,
+    ) = ApkDownloadRepositoryImpl(http, { folder }) { _, release -> release.versionCode == info.versionCode }
 
     @Before
     fun setUp() {
@@ -70,7 +76,7 @@ class ApkDownloadRepositoryImplTest {
                     .build()
                 chain.proceed(request.newBuilder().url(url).build())
             }.build()
-        repository = ApkDownloadRepositoryImpl(client) { cache.root }
+        repository = downloads()
     }
 
     @After
@@ -97,10 +103,35 @@ class ApkDownloadRepositoryImplTest {
             val progress = events.filterIsInstance<ApkDownloadState.Downloading>().map { it.receivedBytes }
             assertTrue(progress.isNotEmpty())
             assertTrue(progress.zipWithNext().all { (a, b) -> a < b })
-            assertTrue(progress.all { it in 1 until info.apkSizeBytes })
-            assertEquals(ApkDownloadState.Downloaded, events.last())
+            assertTrue(progress.all { it in 1..info.apkSizeBytes })
+            assertEquals(ApkDownloadState.ReadyToInstall, events.last())
+            assertEquals(pending, repository.verifiedApk(info))
             assertArrayEquals(bytes, pending.readBytes())
             assertFalse(partial.exists())
+        }
+
+    @Test
+    fun rejectsMismatchedHashOrPackageBeforePublishingTheApk() =
+        runBlocking {
+            for (release in listOf(info.copy(apkSha256 = "00".repeat(32)), info.copy(versionCode = 3))) {
+                server.enqueue(MockResponse.Builder().body(Buffer().write(bytes)).build())
+                assertEquals(ApkDownloadState.Failure.VERIFICATION, repository.download(release).last())
+                assertFalse(partial.exists())
+                assertFalse(pending.exists())
+            }
+        }
+
+    @Test
+    fun rechecksMissingTruncatedAndSameSizeModifiedFilesBeforeInstallation() =
+        runBlocking {
+            assertEquals(null, repository.verifiedApk(info))
+            for (corrupt in listOf(bytes.copyOf(1024), bytes.copyOf().also { it[0] = 1 })) {
+                server.enqueue(MockResponse.Builder().body(Buffer().write(bytes)).build())
+                assertEquals(ApkDownloadState.ReadyToInstall, repository.download(info).last())
+                pending.writeBytes(corrupt)
+                assertEquals(null, repository.verifiedApk(info))
+                assertFalse(pending.exists())
+            }
         }
 
     @Test
@@ -122,6 +153,7 @@ class ApkDownloadRepositoryImplTest {
     @Test
     fun rejectsHttpErrorsPartialResponsesAndTruncatedOrExcessiveBodiesWithoutReplacingThePreviousFile() =
         runBlocking {
+            pending.parentFile!!.mkdirs()
             pending.writeText("previous")
             for (response in listOf(
                 MockResponse.Builder().code(404).build(),
@@ -164,7 +196,7 @@ class ApkDownloadRepositoryImplTest {
             assertFalse(partial.exists())
             assertFalse(pending.exists())
             server.enqueue(MockResponse.Builder().body(Buffer().write(bytes)).build())
-            assertEquals(ApkDownloadState.Downloaded, repository.download(info).last())
+            assertEquals(ApkDownloadState.ReadyToInstall, repository.download(info).last())
             assertArrayEquals(bytes, pending.readBytes())
         }
 
@@ -179,10 +211,10 @@ class ApkDownloadRepositoryImplTest {
                     .build(),
             )
             val impatient = client.newBuilder().readTimeout(300.milliseconds).build()
-            val timeout = ApkDownloadRepositoryImpl(impatient) { cache.root }
+            val timeout = downloads(impatient)
             assertEquals(ApkDownloadState.Failure.TIMEOUT, timeout.download(info).last())
             val offline = client.newBuilder().addInterceptor { throw UnknownHostException() }.build()
-            val disconnected = ApkDownloadRepositoryImpl(offline) { cache.root }
+            val disconnected = downloads(offline)
             assertEquals(ApkDownloadState.Failure.NETWORK, disconnected.download(info).last())
             assertFalse(partial.exists())
             assertFalse(pending.exists())
@@ -192,7 +224,7 @@ class ApkDownloadRepositoryImplTest {
     fun reportsUnusableStorageWithoutSendingTheRequest() =
         runBlocking {
             val unavailable = cache.newFile()
-            val blocked = ApkDownloadRepositoryImpl(client) { unavailable }
+            val blocked = downloads(folder = unavailable)
             assertEquals(ApkDownloadState.Failure.STORAGE, blocked.download(info).last())
             assertEquals(0, server.requestCount)
         }

@@ -3,7 +3,10 @@ package io.github.sekari.data.repository
 import io.github.sekari.data.update.ApkDownloadState
 import io.github.sekari.data.update.AppUpdateInfo
 import kotlinx.coroutines.flow.Flow
+import java.io.File
 
-fun interface ApkDownloadRepository {
+interface ApkDownloadRepository {
     fun download(release: AppUpdateInfo): Flow<ApkDownloadState>
+
+    suspend fun verifiedApk(release: AppUpdateInfo): File?
 }

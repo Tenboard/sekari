@@ -21,6 +21,7 @@ dependencies {
     api(libs.androidx.navigation3.runtime)
     implementation(libs.androidx.navigation3.ui)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.compose.animation)
     implementation(libs.kotlinx.serialization.core)
 

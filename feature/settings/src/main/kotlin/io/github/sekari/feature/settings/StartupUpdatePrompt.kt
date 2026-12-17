@@ -45,6 +45,10 @@ fun StartupUpdatePrompt(
         release = release,
         status = download?.takeIf { it.release == release }?.status,
         onDownload = { downloads.download(release) },
+        onInstall = rememberApkInstallAction(
+            download = download,
+            verify = downloads::verifiedApk,
+        ),
         onCancel = downloads::cancel,
         onDismiss = model::dismiss,
         onOpenDetails = {
@@ -60,6 +64,7 @@ internal fun StartupUpdateDialog(
     release: AppUpdateInfo,
     status: ApkDownloadState?,
     onDownload: () -> Unit,
+    onInstall: () -> Unit,
     onCancel: () -> Unit,
     onDismiss: () -> Unit,
     onOpenDetails: () -> Unit,
@@ -124,10 +129,10 @@ internal fun StartupUpdateDialog(
             when (status) {
                 is ApkDownloadState.Downloading -> TextButton(onClick = onCancel) { Text(text = "다운로드 취소") }
 
-                ApkDownloadState.Downloaded -> TextButton(onClick = onDismiss) { Text(text = "닫기") }
+                ApkDownloadState.ReadyToInstall -> TextButton(onClick = onInstall) { Text(text = "설치하기") }
 
                 else -> TextButton(onClick = onDownload) {
-                    Text(text = if (status is ApkDownloadState.Failure) "다시 시도" else "다운로드")
+                    Text(text = downloadButtonLabel(status))
                 }
             }
         },

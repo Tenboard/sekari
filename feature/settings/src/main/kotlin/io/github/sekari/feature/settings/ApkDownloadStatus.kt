@@ -27,6 +27,14 @@ internal fun ApkDownloadStatus(
 ) {
     when (status) {
         is ApkDownloadState.Downloading -> {
+            if (status.receivedBytes == totalBytes) {
+                Text(
+                    text = "업데이트 파일 확인 중…",
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                return
+            }
             val context = LocalContext.current
             val received = Formatter.formatFileSize(context, status.receivedBytes)
             val total = Formatter.formatFileSize(context, totalBytes)
@@ -59,7 +67,7 @@ internal fun ApkDownloadStatus(
             }
         }
 
-        ApkDownloadState.Downloaded -> {
+        ApkDownloadState.ReadyToInstall -> {
             FlowRow(
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -70,7 +78,7 @@ internal fun ApkDownloadStatus(
                     tint = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    text = "다운로드 완료",
+                    text = "설치 준비 완료",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -84,6 +92,7 @@ internal fun ApkDownloadStatus(
                     ApkDownloadState.Failure.TIMEOUT -> "다운로드 시간이 초과됐습니다. 다시 시도해 주세요."
                     ApkDownloadState.Failure.INVALID_RESPONSE -> "업데이트 파일을 받을 수 없습니다. 새 버전을 다시 확인해 주세요."
                     ApkDownloadState.Failure.STORAGE -> "파일을 저장하지 못했습니다. 기기의 저장 공간을 확인해 주세요."
+                    ApkDownloadState.Failure.VERIFICATION -> "업데이트 파일을 검증하지 못했습니다."
                 },
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyMedium,
@@ -92,3 +101,10 @@ internal fun ApkDownloadStatus(
         }
     }
 }
+
+internal fun downloadButtonLabel(status: ApkDownloadState?) =
+    when (status) {
+        ApkDownloadState.Failure.VERIFICATION -> "다시 다운로드"
+        is ApkDownloadState.Failure -> "다시 시도"
+        else -> "다운로드"
+    }

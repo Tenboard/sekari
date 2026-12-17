@@ -11,6 +11,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.io.File
 import javax.inject.Inject
 
 internal data class ApkDownloadUiState(
@@ -29,7 +30,7 @@ internal class ApkDownloadViewModel @Inject constructor(
     fun download(release: AppUpdateInfo) {
         val current = mutableState.value
         if (current?.status is ApkDownloadState.Downloading) return
-        if (current?.release == release && current.status == ApkDownloadState.Downloaded) return
+        if (current?.release == release && current.status == ApkDownloadState.ReadyToInstall) return
         mutableState.value = ApkDownloadUiState(release, ApkDownloadState.Downloading(0))
         job = viewModelScope.launch {
             repository.download(release).collect { status ->
@@ -37,6 +38,15 @@ internal class ApkDownloadViewModel @Inject constructor(
                 mutableState.value = ApkDownloadUiState(release, status)
             }
         }
+    }
+
+    suspend fun verifiedApk(release: AppUpdateInfo): File? {
+        val current = mutableState.value ?: return null
+        if (current.release != release || current.status != ApkDownloadState.ReadyToInstall) return null
+        val apk = repository.verifiedApk(release)
+        if (mutableState.value !== current) return null
+        if (apk == null) mutableState.value = current.copy(status = ApkDownloadState.Failure.VERIFICATION)
+        return apk
     }
 
     fun cancel() {

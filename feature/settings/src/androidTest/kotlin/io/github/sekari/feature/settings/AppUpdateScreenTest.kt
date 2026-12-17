@@ -35,6 +35,7 @@ import io.github.sekari.settings.AppUpdateSettingsRepository
 import io.github.sekari.ui.theme.SekariTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import org.junit.Assert.assertEquals
@@ -43,6 +44,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -86,6 +88,7 @@ class AppUpdateScreenTest {
                     onCheckOnLaunchChange = {},
                     download = null,
                     onDownload = {},
+                    onInstall = {},
                     onCancel = {},
                     onCheck = model::checkForUpdate,
                 )
@@ -164,6 +167,7 @@ class AppUpdateScreenTest {
                             onCheckOnLaunchChange = {},
                             download = null,
                             onDownload = {},
+                            onInstall = {},
                             onCancel = {},
                             onCheck = {},
                         )
@@ -181,6 +185,7 @@ class AppUpdateScreenTest {
         list.performScrollToNode(hasText("다시 확인"))
         compose.onNodeWithText("다시 확인").assertIsDisplayed()
         compose.onNodeWithText("다운로드").assertDoesNotExist()
+        compose.onNodeWithText("설치하기").assertDoesNotExist()
         list.performScrollToNode(hasText("앱 실행 시 업데이트 확인"))
         compose.onNodeWithText("앱 실행 시 업데이트 확인").assertIsDisplayed()
     }
@@ -189,10 +194,11 @@ class AppUpdateScreenTest {
     fun downloadFollowsTheUserFromPromptToDetailAndCanBeCancelledAndRetried() {
         val dialog = mutableStateOf(true)
         var attempts = 0
+        var installRequests = 0
         var cancelled = false
         val finish = CompletableDeferred<Unit>()
         val downloads = ApkDownloadViewModel(
-            ApkDownloadRepository { requested ->
+            fakeDownloads { requested ->
                 assertEquals(release, requested)
                 flow {
                     when (++attempts) {
@@ -211,7 +217,7 @@ class AppUpdateScreenTest {
 
                         3 -> {
                             finish.await()
-                            emit(ApkDownloadState.Downloaded)
+                            emit(ApkDownloadState.ReadyToInstall)
                         }
 
                         else -> {
@@ -230,6 +236,7 @@ class AppUpdateScreenTest {
                         release = release,
                         status = transfer?.status,
                         onDownload = { downloads.download(release) },
+                        onInstall = { installRequests++ },
                         onCancel = downloads::cancel,
                         onOpenDetails = { dialog.value = false },
                         onDismiss = { error("Unexpected dismissal") },
@@ -243,6 +250,7 @@ class AppUpdateScreenTest {
                         onCheckOnLaunchChange = {},
                         download = transfer,
                         onDownload = downloads::download,
+                        onInstall = { installRequests++ },
                         onCancel = downloads::cancel,
                         onCheck = { error("Unexpected lookup") },
                     )
@@ -266,10 +274,12 @@ class AppUpdateScreenTest {
         compose.onNodeWithText("다시 시도").performScrollTo().performClick()
         compose.onNodeWithText("0%").performScrollTo().assertIsDisplayed()
         compose.runOnIdle { finish.complete(Unit) }
-        compose.onNodeWithText("다운로드 완료").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("설치 준비 완료").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("다운로드 취소").assertDoesNotExist()
-        compose.onNodeWithText("설치하기").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(0, installRequests) }
+        compose.onNodeWithText("설치하기").performScrollTo().performClick()
         compose.runOnIdle {
+            assertEquals(1, installRequests)
             downloads.download(release)
             assertEquals(3, attempts)
             downloads.discardOtherVersions(release.copy(versionCode = 3))
@@ -278,10 +288,47 @@ class AppUpdateScreenTest {
     }
 
     @Test
+    fun aMissingApkAtInstallTimeRequiresANewDownload() {
+        var verified = 0
+        val downloads = ApkDownloadViewModel(
+            fakeDownloads(verify = {
+                verified++
+                null
+            }) {
+                flow { emit(ApkDownloadState.ReadyToInstall) }
+            },
+        )
+        compose.setContent {
+            val transfer by downloads.state.collectAsStateWithLifecycle()
+            StartupUpdateDialog(
+                installedVersionName = "0.1.0",
+                release = release,
+                status = transfer?.status,
+                onDownload = { downloads.download(release) },
+                onInstall = rememberApkInstallAction(
+                    download = transfer,
+                    verify = downloads::verifiedApk,
+                ),
+                onCancel = downloads::cancel,
+                onDismiss = {},
+                onOpenDetails = {},
+            )
+        }
+        compose.onNodeWithText("다운로드").performClick()
+        compose.runOnIdle { assertEquals(0, verified) }
+        compose.onNodeWithText("설치하기").performClick()
+        compose.onNodeWithText("설치하기").assertDoesNotExist()
+        compose.onNodeWithText("설치 허용이 필요합니다").assertDoesNotExist()
+        compose.onNodeWithText("다시 다운로드").performClick()
+        compose.onNodeWithText("설치하기").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, verified) }
+    }
+
+    @Test
     fun clearingTheActivityCancelsThePendingTransfer() {
         var cancelled = false
         val downloads = ApkDownloadViewModel(
-            ApkDownloadRepository {
+            fakeDownloads {
                 flow {
                     try {
                         emit(ApkDownloadState.Downloading(1024))
@@ -373,6 +420,7 @@ class AppUpdateScreenTest {
                     release = it.release.info,
                     status = null,
                     onDownload = { error("Unexpected download") },
+                    onInstall = { error("Unexpected install") },
                     onCancel = {},
                     onDismiss = startup::dismiss,
                     onOpenDetails = { error("Unexpected navigation") },
@@ -388,6 +436,16 @@ class AppUpdateScreenTest {
         }
         compose.onNodeWithText("자세히 보기").assertDoesNotExist()
     }
+
+    private fun fakeDownloads(
+        verify: suspend (AppUpdateInfo) -> File? = { error("Unexpected verification") },
+        transfer: (AppUpdateInfo) -> Flow<ApkDownloadState>,
+    ): ApkDownloadRepository =
+        object : ApkDownloadRepository {
+            override fun download(release: AppUpdateInfo) = transfer(release)
+
+            override suspend fun verifiedApk(release: AppUpdateInfo) = verify(release)
+        }
 
     private fun startupModel(repository: AppUpdateRepository): StartupUpdateViewModel {
         val preferences = object : AppUpdateSettingsRepository {

@@ -1,6 +1,7 @@
 package io.github.sekari.data.repository
 
 import android.content.Context
+import androidx.core.content.pm.PackageInfoCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.sekari.data.update.ApkDownloadState
 import io.github.sekari.data.update.AppUpdateInfo
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -25,6 +27,7 @@ import java.io.InterruptedIOException
 import java.net.ProtocolException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import javax.inject.Inject
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -32,6 +35,7 @@ import kotlin.time.Duration.Companion.seconds
 internal class ApkDownloadRepositoryImpl(
     private val client: OkHttpClient,
     private val directory: () -> File,
+    private val matchesPackage: (File, AppUpdateInfo) -> Boolean,
 ) : ApkDownloadRepository {
     @Inject constructor(
         @ApplicationContext context: Context,
@@ -42,6 +46,13 @@ internal class ApkDownloadRepositoryImpl(
             .readTimeout(30.seconds)
             .build(),
         { File(context.cacheDir, "app-updates") },
+        { apk, release ->
+            val archive = context.packageManager.getPackageArchiveInfo(apk.path, 0)
+            archive != null &&
+                archive.packageName == context.packageName &&
+                PackageInfoCompat.getLongVersionCode(archive) == release.versionCode.toLong() &&
+                archive.versionName == release.versionName
+        },
     )
 
     // 취소한 전송의 임시 파일 정리가 끝난 다음에 새 전송을 시작합니다.
@@ -57,7 +68,7 @@ internal class ApkDownloadRepositoryImpl(
             val call = client.newCall(request)
             val transfer = launch(Dispatchers.IO) {
                 fileLock.withLock {
-                    val result = downloadToCache(call, release.apkSizeBytes) { bytes ->
+                    val result = downloadToCache(call, release) { bytes ->
                         trySend(ApkDownloadState.Downloading(bytes))
                     }
                     send(result)
@@ -71,15 +82,48 @@ internal class ApkDownloadRepositoryImpl(
             }
         }.conflate()
 
+    // 설정에서 설치를 허용하고 돌아오는 동안 캐시가 삭제되거나 바뀔 수 있습니다.
+    override suspend fun verifiedApk(release: AppUpdateInfo): File? =
+        withContext(Dispatchers.IO) {
+            fileLock.withLock {
+                val apk = File(directory(), VERIFIED_APK)
+                try {
+                    if (apk.matches(release)) return@withLock apk
+                    apk.delete()
+                    null
+                } catch (_: IOException) {
+                    null
+                } catch (_: SecurityException) {
+                    null
+                }
+            }
+        }
+
+    private suspend fun File.matches(release: AppUpdateInfo): Boolean {
+        if (!isFile || length() != release.apkSizeBytes) return false
+        val digest = MessageDigest.getInstance("SHA-256")
+        inputStream().use { input ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().toHexString() == release.apkSha256 && matchesPackage(this, release)
+    }
+
     private suspend fun downloadToCache(
         call: Call,
-        expectedBytes: Long,
+        release: AppUpdateInfo,
         onProgress: (Long) -> Unit,
     ): ApkDownloadState {
+        val expectedBytes = release.apkSizeBytes
         val folder = directory()
         if (!folder.isDirectory && !folder.mkdirs()) return ApkDownloadState.Failure.STORAGE
-        val partial = File(folder, "sekari.part")
-        val pending = File(folder, "sekari.apk")
+        val partial = File(folder, "sekari.part.apk")
+        val pending = File(folder, VERIFIED_APK)
         try {
             val download = try {
                 call.execute()
@@ -113,11 +157,17 @@ internal class ApkDownloadRepositoryImpl(
                 }
                 if (received != expectedBytes) return ApkDownloadState.Failure.INVALID_RESPONSE
             }
+            onProgress(expectedBytes)
+            if (!partial.matches(release)) return ApkDownloadState.Failure.VERIFICATION
+            val destination = pending.parentFile ?: return ApkDownloadState.Failure.STORAGE
+            if (!destination.isDirectory && !destination.mkdirs()) return ApkDownloadState.Failure.STORAGE
             currentCoroutineContext().ensureActive()
             Files.move(partial.toPath(), pending.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            return ApkDownloadState.Downloaded
+            return ApkDownloadState.ReadyToInstall
         } catch (_: IOException) {
             return ApkDownloadState.Failure.STORAGE
+        } catch (_: SecurityException) {
+            return ApkDownloadState.Failure.VERIFICATION
         } finally {
             partial.delete()
         }
@@ -136,4 +186,8 @@ internal class ApkDownloadRepositoryImpl(
             is ProtocolException -> ApkDownloadState.Failure.INVALID_RESPONSE
             else -> ApkDownloadState.Failure.NETWORK
         }
+
+    private companion object {
+        const val VERIFIED_APK = "verified/sekari.apk"
+    }
 }

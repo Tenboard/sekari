@@ -117,6 +117,10 @@ internal fun AppUpdateRoute(
         onCheckOnLaunchChange = settings::setCheckOnLaunch,
         download = download,
         onDownload = downloads::download,
+        onInstall = rememberApkInstallAction(
+            download = download,
+            verify = downloads::verifiedApk,
+        ),
         onCancel = downloads::cancel,
         onCheck = model::checkForUpdate,
     )
@@ -131,6 +135,7 @@ internal fun AppUpdateScreen(
     onCheckOnLaunchChange: (Boolean) -> Unit,
     download: ApkDownloadUiState?,
     onDownload: (AppUpdateInfo) -> Unit,
+    onInstall: () -> Unit,
     onCancel: () -> Unit,
     onCheck: () -> Unit,
 ) {
@@ -160,6 +165,7 @@ internal fun AppUpdateScreen(
                     incompatible = result is AppUpdateCheckResult.Incompatible,
                     status = download?.takeIf { it.release == release }?.status,
                     onDownload = { onDownload(release) },
+                    onInstall = onInstall,
                     onCancel = onCancel,
                     onCheck = onCheck,
                 )
@@ -293,6 +299,7 @@ private fun LazyListScope.releaseCard(
     incompatible: Boolean,
     status: ApkDownloadState?,
     onDownload: () -> Unit,
+    onInstall: () -> Unit,
     onCancel: () -> Unit,
     onCheck: () -> Unit,
 ) {
@@ -379,12 +386,21 @@ private fun LazyListScope.releaseCard(
                 )
             }
             when {
-                incompatible || status == ApkDownloadState.Downloaded -> {
+                incompatible -> {
                     Button(
                         onClick = onCheck,
                         modifier = button,
                     ) {
                         Text(text = "다시 확인")
+                    }
+                }
+
+                status == ApkDownloadState.ReadyToInstall -> {
+                    Button(
+                        onClick = onInstall,
+                        modifier = button,
+                    ) {
+                        Text(text = "설치하기")
                     }
                 }
 
@@ -402,7 +418,7 @@ private fun LazyListScope.releaseCard(
                         onClick = onDownload,
                         modifier = button,
                     ) {
-                        Text(text = if (status is ApkDownloadState.Failure) "다시 시도" else "다운로드")
+                        Text(text = downloadButtonLabel(status))
                     }
                     TextButton(
                         onClick = onCheck,
@@ -482,6 +498,7 @@ private fun AppUpdateScreenPreview() {
                 onCheckOnLaunchChange = {},
                 download = null,
                 onDownload = {},
+                onInstall = {},
                 onCancel = {},
                 onCheck = {},
             )

@@ -52,6 +52,28 @@ Gradle Task는 인증서, 앱 ID, 디버그 가능 여부, 태그, 버전 코드
 
 서명 검증을 마친 `sekari.apk`의 크기는 `apkSizeBytes`에 바이트 단위 정수로, 파일 전체의 SHA-256은 `apkSha256`에 소문자 16진수 64자리로 기록합니다. `SEKARI_CERT_SHA256`은 서명 인증서를 확인할 때 사용합니다. APK가 없거나 비어 있으면 배포를 중단합니다.
 
+## APK 교체 전후의 데이터 보존 검사
+
+[AppUpdateRetentionTest](../app/src/androidTest/java/io/github/sekari/AppUpdateRetentionTest.kt)는 실제 설치된 버전을 읽고, APK를 교체하기 전과 후에 같은 작품과 설정을 화면에서 확인합니다. `upgradePhase`가 없으면 일반 계측 테스트에서 건너뜁니다.
+
+- 앱이 설치되지 않은 전용 에뮬레이터를 사용하세요. 준비 단계에서 작품 한 편과 보유 범위를 등록하고 업데이트 설정을 바꿉니다. 테스트가 끝나도 이 데이터는 기기에 남습니다.
+- 두 APK는 앱 ID와 테스트 서명 키가 같아야 합니다. 예를 들어 Gradle에 `-Psekari.versionCode=1 -Psekari.versionName=0.1.0`을 전달해 첫 APK를 만들고 별도 경로에 보관한 뒤, `-Psekari.versionCode=2 -Psekari.versionName=0.2.0`으로 다시 빌드합니다. 이 방식은 저장소의 버전 설정을 그대로 유지합니다.
+- 기본 Debug 빌드에서는 `:app:assembleDebug`와 `:app:assembleDebugAndroidTest`를 사용합니다. Release 검증은 테스트용 빌드에서 `android.testBuildType`을 `"release"`로 지정하고 `:app:assembleReleaseAndroidTest`로 만든 테스트 APK도 앱과 같은 임시 키로 서명하세요. 실제 배포 키는 사용하지 마세요.
+- 이 검사는 네트워크 없이 실행할 수 있습니다. 공개 배포본의 팝업이 끼어들지 않도록 에뮬레이터의 네트워크를 끄세요.
+
+아래 명령에서 `SERIAL`과 APK 경로, 두 버전 코드를 검증 대상에 맞춰 바꾸세요. 설치 결과는 `Success`, 각 단계의 계측 결과는 `OK (1 test)`여야 합니다. 준비 단계가 실패하면 교체를 진행하지 마세요.
+
+```sh
+adb -s SERIAL install before.apk
+adb -s SERIAL install -t retention-test.apk
+adb -s SERIAL shell am instrument -w -e class io.github.sekari.AppUpdateRetentionTest -e upgradePhase prepare -e fromCode 1 -e toCode 2 io.github.sekari.test/androidx.test.runner.AndroidJUnitRunner
+
+adb -s SERIAL install -r after.apk
+adb -s SERIAL shell am instrument -w -e class io.github.sekari.AppUpdateRetentionTest -e upgradePhase verify -e fromCode 1 -e toCode 2 io.github.sekari.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+두 단계 사이에는 앱 삭제나 데이터 초기화를 하지 마세요. `verify`는 작품이나 설정을 다시 저장하지 않습니다. 설치 버전 코드와 화면에 표시된 버전, ‘별빛 도서관’ 카드 한 장, 작가, 리디의 1~3권 보유 범위, 자동 다운로드 켜짐과 Wi-Fi 제한 꺼짐을 확인합니다. GitHub에서 파일을 받아 Android 설치 화면으로 넘기는 경로는 별도로 검증하세요.
+
 ## 정식 배포 후 확인
 
 로그아웃 상태에서 다음 파일을 확인하세요.

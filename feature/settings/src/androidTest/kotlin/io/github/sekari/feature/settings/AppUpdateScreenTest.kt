@@ -3,6 +3,7 @@ package io.github.sekari.feature.settings
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.FontScale
@@ -21,7 +22,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.sekari.data.repository.ApkDownloadRepository
 import io.github.sekari.data.repository.AppUpdateRepository
+import io.github.sekari.data.update.ApkDownloadState
 import io.github.sekari.data.update.AppUpdateFetchResult
 import io.github.sekari.data.update.AppUpdateInfo
 import io.github.sekari.domain.model.AppUpdateCheckResult
@@ -33,6 +36,7 @@ import io.github.sekari.ui.theme.SekariTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -80,6 +84,9 @@ class AppUpdateScreenTest {
                     state = state,
                     checkOnLaunch = false,
                     onCheckOnLaunchChange = {},
+                    download = null,
+                    onDownload = {},
+                    onCancel = {},
                     onCheck = model::checkForUpdate,
                 )
             }
@@ -155,6 +162,9 @@ class AppUpdateScreenTest {
                             state = AppUpdateUiState.Checked(AppUpdateCheckResult.Incompatible(info), LocalDateTime.now()),
                             checkOnLaunch = true,
                             onCheckOnLaunchChange = {},
+                            download = null,
+                            onDownload = {},
+                            onCancel = {},
                             onCheck = {},
                         )
                     }
@@ -170,8 +180,126 @@ class AppUpdateScreenTest {
         compose.onNode(lastNote).assertIsDisplayed()
         list.performScrollToNode(hasText("다시 확인"))
         compose.onNodeWithText("다시 확인").assertIsDisplayed()
+        compose.onNodeWithText("다운로드").assertDoesNotExist()
         list.performScrollToNode(hasText("앱 실행 시 업데이트 확인"))
         compose.onNodeWithText("앱 실행 시 업데이트 확인").assertIsDisplayed()
+    }
+
+    @Test
+    fun downloadFollowsTheUserFromPromptToDetailAndCanBeCancelledAndRetried() {
+        val dialog = mutableStateOf(true)
+        var attempts = 0
+        var cancelled = false
+        val finish = CompletableDeferred<Unit>()
+        val downloads = ApkDownloadViewModel(
+            ApkDownloadRepository { requested ->
+                assertEquals(release, requested)
+                flow {
+                    when (++attempts) {
+                        1 -> {
+                            emit(ApkDownloadState.Downloading(release.apkSizeBytes / 2))
+                            try {
+                                awaitCancellation()
+                            } finally {
+                                cancelled = true
+                            }
+                        }
+
+                        2 -> {
+                            emit(ApkDownloadState.Failure.NETWORK)
+                        }
+
+                        3 -> {
+                            finish.await()
+                            emit(ApkDownloadState.Downloaded)
+                        }
+
+                        else -> {
+                            error("Duplicate download")
+                        }
+                    }
+                }
+            },
+        )
+        compose.setContent {
+            SekariTheme(darkTheme = false) {
+                val transfer by downloads.state.collectAsStateWithLifecycle()
+                if (dialog.value) {
+                    StartupUpdateDialog(
+                        installedVersionName = "0.1.0",
+                        release = release,
+                        status = transfer?.status,
+                        onDownload = { downloads.download(release) },
+                        onCancel = downloads::cancel,
+                        onOpenDetails = { dialog.value = false },
+                        onDismiss = { error("Unexpected dismissal") },
+                    )
+                } else {
+                    AppUpdateScreen(
+                        padding = PaddingValues(),
+                        installedVersionName = "0.1.0",
+                        state = AppUpdateUiState.Idle,
+                        checkOnLaunch = false,
+                        onCheckOnLaunchChange = {},
+                        download = transfer,
+                        onDownload = downloads::download,
+                        onCancel = downloads::cancel,
+                        onCheck = { error("Unexpected lookup") },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("다운로드").performClick()
+        compose.onNodeWithText("50%").assertIsDisplayed()
+        compose.runOnIdle { downloads.download(release) }
+        compose.onNodeWithText("자세히 보기").performClick()
+        compose.onNodeWithText("50%").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("다시 확인").assertDoesNotExist()
+        compose.onNodeWithText("다운로드 취소").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertTrue(cancelled)
+            assertEquals(1, attempts)
+        }
+        compose.onNodeWithText("다운로드").performScrollTo().performClick()
+        compose.onNodeWithText("인터넷 연결", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("새 버전 다시 확인").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("다시 시도").performScrollTo().performClick()
+        compose.onNodeWithText("0%").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { finish.complete(Unit) }
+        compose.onNodeWithText("다운로드 완료").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("다운로드 취소").assertDoesNotExist()
+        compose.onNodeWithText("설치하기").assertDoesNotExist()
+        compose.runOnIdle {
+            downloads.download(release)
+            assertEquals(3, attempts)
+            downloads.discardOtherVersions(release.copy(versionCode = 3))
+            assertNull(downloads.state.value)
+        }
+    }
+
+    @Test
+    fun clearingTheActivityCancelsThePendingTransfer() {
+        var cancelled = false
+        val downloads = ApkDownloadViewModel(
+            ApkDownloadRepository {
+                flow {
+                    try {
+                        emit(ApkDownloadState.Downloading(1024))
+                        awaitCancellation()
+                    } finally {
+                        cancelled = true
+                    }
+                }
+            },
+        )
+        compose.runOnIdle {
+            val activityStore = ViewModelStore()
+            activityStore.put("download", downloads)
+            downloads.download(release)
+            assertEquals(ApkDownloadState.Downloading(1024), downloads.state.value?.status)
+            activityStore.clear()
+        }
+        compose.runOnIdle { assertTrue(cancelled) }
     }
 
     @Test
@@ -243,6 +371,9 @@ class AppUpdateScreenTest {
                 StartupUpdateDialog(
                     installedVersionName = "0.1.0",
                     release = it.release.info,
+                    status = null,
+                    onDownload = { error("Unexpected download") },
+                    onCancel = {},
                     onDismiss = startup::dismiss,
                     onOpenDetails = { error("Unexpected navigation") },
                 )

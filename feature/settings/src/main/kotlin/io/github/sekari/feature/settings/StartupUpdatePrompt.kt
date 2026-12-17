@@ -1,7 +1,10 @@
 package io.github.sekari.feature.settings
 
+import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -11,12 +14,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.sekari.data.update.ApkDownloadState
 import io.github.sekari.data.update.AppUpdateInfo
 
 @Composable
@@ -31,9 +37,15 @@ fun StartupUpdatePrompt(
         model.onLibraryVisibilityChanged(eligible)
     }
     val prompt = update?.takeIf { eligible && it.showDialog } ?: return
+    val downloads: ApkDownloadViewModel = viewModel()
+    val download by downloads.state.collectAsStateWithLifecycle()
+    val release = prompt.release.info
     StartupUpdateDialog(
         installedVersionName = installedVersionName,
-        release = prompt.release.info,
+        release = release,
+        status = download?.takeIf { it.release == release }?.status,
+        onDownload = { downloads.download(release) },
+        onCancel = downloads::cancel,
         onDismiss = model::dismiss,
         onOpenDetails = {
             model.requestDetails()
@@ -46,9 +58,13 @@ fun StartupUpdatePrompt(
 internal fun StartupUpdateDialog(
     installedVersionName: String,
     release: AppUpdateInfo,
+    status: ApkDownloadState?,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
     onDismiss: () -> Unit,
     onOpenDetails: () -> Unit,
 ) {
+    val canDownload = status == null || status is ApkDownloadState.Failure
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -69,19 +85,51 @@ internal fun StartupUpdateDialog(
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
-                Text(
-                    text = release.changes.take(3).joinToString("\n") { "•  $it" },
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 6,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (status == null) {
+                    Text(
+                        text = release.changes.take(3).joinToString("\n") { "•  $it" },
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 6,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    ApkDownloadStatus(
+                        status = status,
+                        totalBytes = release.apkSizeBytes,
+                    )
+                }
+                if (canDownload) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = Formatter.formatFileSize(LocalContext.current, release.apkSizeBytes),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        TextButton(onClick = onOpenDetails) { Text(text = "자세히 보기") }
+                    }
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(text = "나중에") }
+            if (canDownload) {
+                TextButton(onClick = onDismiss) { Text(text = "나중에") }
+            } else {
+                TextButton(onClick = onOpenDetails) { Text(text = "자세히 보기") }
+            }
         },
         confirmButton = {
-            TextButton(onClick = onOpenDetails) { Text(text = "자세히 보기") }
+            when (status) {
+                is ApkDownloadState.Downloading -> TextButton(onClick = onCancel) { Text(text = "다운로드 취소") }
+
+                ApkDownloadState.Downloaded -> TextButton(onClick = onDismiss) { Text(text = "닫기") }
+
+                else -> TextButton(onClick = onDownload) {
+                    Text(text = if (status is ApkDownloadState.Failure) "다시 시도" else "다운로드")
+                }
+            }
         },
     )
 }

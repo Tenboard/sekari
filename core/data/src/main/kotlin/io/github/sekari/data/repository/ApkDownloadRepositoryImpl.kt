@@ -1,0 +1,139 @@
+package io.github.sekari.data.repository
+
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.sekari.data.update.ApkDownloadState
+import io.github.sekari.data.update.AppUpdateInfo
+import io.github.sekari.data.update.createAppUpdateHttpClient
+import io.github.sekari.data.update.releaseApkUrl
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.Call
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import java.io.File
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.ProtocolException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import javax.inject.Inject
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+internal class ApkDownloadRepositoryImpl(
+    private val client: OkHttpClient,
+    private val directory: () -> File,
+) : ApkDownloadRepository {
+    @Inject constructor(
+        @ApplicationContext context: Context,
+    ) : this(
+        createAppUpdateHttpClient()
+            .newBuilder()
+            .callTimeout(10.minutes)
+            .readTimeout(30.seconds)
+            .build(),
+        { File(context.cacheDir, "app-updates") },
+    )
+
+    // 취소한 전송의 임시 파일 정리가 끝난 다음에 새 전송을 시작합니다.
+    private val fileLock = Mutex()
+
+    override fun download(release: AppUpdateInfo): Flow<ApkDownloadState> =
+        channelFlow {
+            val request = Request
+                .Builder()
+                .url(releaseApkUrl(release.versionName))
+                .header("Accept-Encoding", "identity")
+                .build()
+            val call = client.newCall(request)
+            val transfer = launch(Dispatchers.IO) {
+                fileLock.withLock {
+                    val result = downloadToCache(call, release.apkSizeBytes) { bytes ->
+                        trySend(ApkDownloadState.Downloading(bytes))
+                    }
+                    send(result)
+                }
+            }
+            try {
+                transfer.join()
+            } finally {
+                // 응답 헤더나 다음 바이트를 기다리는 동안에도 즉시 연결을 끊습니다.
+                if (!transfer.isCompleted) call.cancel()
+            }
+        }.conflate()
+
+    private suspend fun downloadToCache(
+        call: Call,
+        expectedBytes: Long,
+        onProgress: (Long) -> Unit,
+    ): ApkDownloadState {
+        val folder = directory()
+        if (!folder.isDirectory && !folder.mkdirs()) return ApkDownloadState.Failure.STORAGE
+        val partial = File(folder, "sekari.part")
+        val pending = File(folder, "sekari.apk")
+        try {
+            val download = try {
+                call.execute()
+            } catch (error: IOException) {
+                return error.networkFailure()
+            }
+            download.use { response ->
+                if (!response.isFullDownload(expectedBytes)) return ApkDownloadState.Failure.INVALID_RESPONSE
+                val source = response.body.byteStream()
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var received = 0L
+                var lastPercent = 0
+                partial.outputStream().buffered().use { output ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val count = try {
+                            source.read(buffer)
+                        } catch (error: IOException) {
+                            return error.networkFailure()
+                        }
+                        if (count < 0) break
+                        if (count > expectedBytes - received) return ApkDownloadState.Failure.INVALID_RESPONSE
+                        output.write(buffer, 0, count)
+                        received += count
+                        val percent = (received * 100.0 / expectedBytes).toInt()
+                        if (percent > lastPercent && received < expectedBytes) {
+                            onProgress(received)
+                            lastPercent = percent
+                        }
+                    }
+                }
+                if (received != expectedBytes) return ApkDownloadState.Failure.INVALID_RESPONSE
+            }
+            currentCoroutineContext().ensureActive()
+            Files.move(partial.toPath(), pending.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            return ApkDownloadState.Downloaded
+        } catch (_: IOException) {
+            return ApkDownloadState.Failure.STORAGE
+        } finally {
+            partial.delete()
+        }
+    }
+
+    private fun Response.isFullDownload(expectedBytes: Long): Boolean {
+        val length = body.contentLength()
+        return code == 200 &&
+            (length == -1L || length == expectedBytes) &&
+            (header("Content-Encoding") ?: "identity").equals("identity", ignoreCase = true)
+    }
+
+    private fun IOException.networkFailure() =
+        when (this) {
+            is InterruptedIOException -> ApkDownloadState.Failure.TIMEOUT
+            is ProtocolException -> ApkDownloadState.Failure.INVALID_RESPONSE
+            else -> ApkDownloadState.Failure.NETWORK
+        }
+}

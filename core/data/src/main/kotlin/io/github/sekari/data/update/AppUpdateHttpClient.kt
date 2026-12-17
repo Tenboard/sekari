@@ -12,6 +12,8 @@ internal const val LATEST_UPDATE_URL = "https://github.com$RELEASE_PATH/latest/d
 private const val MAX_REDIRECTS = 5
 private val assetHosts = setOf("release-assets.githubusercontent.com", "objects.githubusercontent.com")
 
+internal fun releaseApkUrl(versionName: String) = "https://github.com$RELEASE_PATH/download/v$versionName/sekari.apk"
+
 internal fun createAppUpdateHttpClient(): OkHttpClient =
     OkHttpClient
         .Builder()
@@ -25,6 +27,7 @@ internal fun createAppUpdateHttpClient(): OkHttpClient =
 // 최신 릴리스 주소에서 버전별 주소와 서명된 파일 주소로 이동할 수 있습니다.
 private fun followReleaseRedirects(chain: Interceptor.Chain): Response {
     var request = chain.request()
+    val original = request.url
     var redirects = 0
     while (true) {
         val response = chain.proceed(request)
@@ -36,7 +39,7 @@ private fun followReleaseRedirects(chain: Interceptor.Chain): Response {
                 .singleOrNull()
                 ?.let(request.url::resolve)
         }
-        if (redirects >= MAX_REDIRECTS || next == null || !next.isReleaseUrl()) {
+        if (redirects >= MAX_REDIRECTS || next == null || !next.isReleaseUrl(original)) {
             throw ProtocolException("Invalid update redirect")
         }
         request = request.newBuilder().url(next).build()
@@ -44,9 +47,12 @@ private fun followReleaseRedirects(chain: Interceptor.Chain): Response {
     }
 }
 
-private fun HttpUrl.isReleaseUrl(): Boolean {
+private fun HttpUrl.isReleaseUrl(original: HttpUrl): Boolean {
     if (!isHttps || port != 443 || username.isNotEmpty() || password.isNotEmpty()) return false
     if (host in assetHosts) return true
+    if (original.encodedPath.endsWith("/sekari.apk")) {
+        return host == original.host && encodedPath == original.encodedPath
+    }
     return host == "github.com" &&
         encodedPath.startsWith("$RELEASE_PATH/download/", ignoreCase = true) &&
         encodedPath.endsWith("/update.json")

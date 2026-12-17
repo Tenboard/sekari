@@ -29,9 +29,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,6 +61,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.sekari.data.update.ApkDownloadState
 import io.github.sekari.data.update.AppUpdateFetchResult
 import io.github.sekari.data.update.AppUpdateInfo
 import io.github.sekari.domain.model.AppUpdateCheckResult
@@ -85,9 +88,17 @@ internal fun AppUpdateRoute(
     val model: AppUpdateViewModel = hiltViewModel()
     val settings: SettingsViewModel = viewModel(viewModelStoreOwner = activityOwner)
     val startup: StartupUpdateViewModel = viewModel(viewModelStoreOwner = activityOwner)
+    val downloads: ApkDownloadViewModel = viewModel(viewModelStoreOwner = activityOwner)
+    val download by downloads.state.collectAsStateWithLifecycle()
     val state by model.state.collectAsStateWithLifecycle()
     val checkOnLaunch by settings.checkOnLaunch.collectAsStateWithLifecycle()
     val update by startup.update.collectAsStateWithLifecycle()
+    LaunchedEffect(key1 = state) {
+        val result = (state as? AppUpdateUiState.Checked)?.result ?: return@LaunchedEffect
+        if (result !is AppUpdateCheckResult.Failure) {
+            downloads.discardOtherVersions((result as? AppUpdateCheckResult.Available)?.info)
+        }
+    }
     LaunchedEffect(key1 = update) {
         update?.takeUnless { it.showDialog }?.let {
             model.showStartupUpdate(it)
@@ -104,6 +115,9 @@ internal fun AppUpdateRoute(
         state = state,
         checkOnLaunch = checkOnLaunch,
         onCheckOnLaunchChange = settings::setCheckOnLaunch,
+        download = download,
+        onDownload = downloads::download,
+        onCancel = downloads::cancel,
         onCheck = model::checkForUpdate,
     )
 }
@@ -115,12 +129,16 @@ internal fun AppUpdateScreen(
     state: AppUpdateUiState,
     checkOnLaunch: Boolean?,
     onCheckOnLaunchChange: (Boolean) -> Unit,
+    download: ApkDownloadUiState?,
+    onDownload: (AppUpdateInfo) -> Unit,
+    onCancel: () -> Unit,
     onCheck: () -> Unit,
 ) {
     val result = (state as? AppUpdateUiState.Checked)?.result
     val release = when (result) {
         is AppUpdateCheckResult.Available -> result.info
         is AppUpdateCheckResult.Incompatible -> result.info
+        null -> download?.release?.takeIf { state == AppUpdateUiState.Idle }
         else -> null
     }
     Box(
@@ -140,6 +158,9 @@ internal fun AppUpdateScreen(
                     installedVersionName = installedVersionName,
                     release = release,
                     incompatible = result is AppUpdateCheckResult.Incompatible,
+                    status = download?.takeIf { it.release == release }?.status,
+                    onDownload = { onDownload(release) },
+                    onCancel = onCancel,
                     onCheck = onCheck,
                 )
             } else {
@@ -270,6 +291,9 @@ private fun LazyListScope.releaseCard(
     installedVersionName: String,
     release: AppUpdateInfo,
     incompatible: Boolean,
+    status: ApkDownloadState?,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
     onCheck: () -> Unit,
 ) {
     item {
@@ -336,17 +360,58 @@ private fun LazyListScope.releaseCard(
     }
     item {
         val square = CornerSize(0.dp)
-        Button(
-            onClick = onCheck,
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     shape = MaterialTheme.shapes.large.copy(topStart = square, topEnd = square),
-                ).padding(20.dp)
-                .heightIn(min = 48.dp),
+                ).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(text = "다시 확인")
+            val button = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+            if (!incompatible && status != null) {
+                ApkDownloadStatus(
+                    status = status,
+                    totalBytes = release.apkSizeBytes,
+                )
+            }
+            when {
+                incompatible || status == ApkDownloadState.Downloaded -> {
+                    Button(
+                        onClick = onCheck,
+                        modifier = button,
+                    ) {
+                        Text(text = "다시 확인")
+                    }
+                }
+
+                status is ApkDownloadState.Downloading -> {
+                    OutlinedButton(
+                        onClick = onCancel,
+                        modifier = button,
+                    ) {
+                        Text(text = "다운로드 취소")
+                    }
+                }
+
+                else -> {
+                    Button(
+                        onClick = onDownload,
+                        modifier = button,
+                    ) {
+                        Text(text = if (status is ApkDownloadState.Failure) "다시 시도" else "다운로드")
+                    }
+                    TextButton(
+                        onClick = onCheck,
+                        modifier = button,
+                    ) {
+                        Text(text = if (status is ApkDownloadState.Failure) "새 버전 다시 확인" else "다시 확인")
+                    }
+                }
+            }
         }
     }
 }
@@ -415,6 +480,9 @@ private fun AppUpdateScreenPreview() {
                 state = AppUpdateUiState.Checked(AppUpdateCheckResult.UpToDate, LocalDateTime.now()),
                 checkOnLaunch = true,
                 onCheckOnLaunchChange = {},
+                download = null,
+                onDownload = {},
+                onCancel = {},
                 onCheck = {},
             )
         }

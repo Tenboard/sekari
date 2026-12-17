@@ -1,0 +1,209 @@
+package io.github.sekari.data.repository
+
+import io.github.sekari.data.update.ApkDownloadState
+import io.github.sekari.data.update.AppUpdateInfo
+import io.github.sekari.data.update.createAppUpdateHttpClient
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.SocketEffect
+import okhttp3.OkHttpClient
+import okio.Buffer
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.net.Proxy
+import java.net.UnknownHostException
+import java.time.LocalDate
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+class ApkDownloadRepositoryImplTest {
+    @get:Rule
+    val cache = TemporaryFolder()
+    private val server = MockWebServer()
+    private val urls = mutableListOf<String>()
+    private lateinit var client: OkHttpClient
+    private lateinit var repository: ApkDownloadRepository
+    private val bytes = ByteArray(120_000) { it.toByte() }
+    private val info = AppUpdateInfo(
+        versionCode = 2,
+        versionName = "0.2.0",
+        minSdk = 26,
+        releaseDate = LocalDate.of(2026, 12, 17),
+        changes = listOf("서재 정렬 개선"),
+        apkSizeBytes = bytes.size.toLong(),
+        apkSha256 = "ab".repeat(32),
+    )
+    private val partial get() = File(cache.root, "sekari.part")
+    private val pending get() = File(cache.root, "sekari.apk")
+
+    @Before
+    fun setUp() {
+        server.start()
+        val local = server.url("/")
+        client = createAppUpdateHttpClient()
+            .newBuilder()
+            .proxy(Proxy.NO_PROXY)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                urls += request.url.toString()
+                val url = request.url
+                    .newBuilder()
+                    .scheme(local.scheme)
+                    .host(local.host)
+                    .port(local.port)
+                    .build()
+                chain.proceed(request.newBuilder().url(url).build())
+            }.build()
+        repository = ApkDownloadRepositoryImpl(client) { cache.root }
+    }
+
+    @After
+    fun tearDown() {
+        client.dispatcher.cancelAll()
+        client.connectionPool.evictAll()
+        server.close()
+    }
+
+    @Test
+    fun downloadsTheSelectedTagWithProgressAndPublishesOnlyAfterCompletion() =
+        runBlocking {
+            val target = "https://release-assets.githubusercontent.com/asset?signature=test"
+            redirect(target)
+            server.enqueue(
+                MockResponse
+                    .Builder()
+                    .chunkedBody(Buffer().write(bytes), 8192)
+                    .throttleBody(24_000, 50.milliseconds.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+                    .build(),
+            )
+            val events = repository.download(info).toList()
+            assertEquals(listOf("https://github.com/Tenboard/sekari/releases/download/v0.2.0/sekari.apk", target), urls)
+            val progress = events.filterIsInstance<ApkDownloadState.Downloading>().map { it.receivedBytes }
+            assertTrue(progress.isNotEmpty())
+            assertTrue(progress.zipWithNext().all { (a, b) -> a < b })
+            assertTrue(progress.all { it in 1 until info.apkSizeBytes })
+            assertEquals(ApkDownloadState.Downloaded, events.last())
+            assertArrayEquals(bytes, pending.readBytes())
+            assertFalse(partial.exists())
+        }
+
+    @Test
+    fun blocksRedirectsToOtherVersionsAndUntrustedHosts() =
+        runBlocking {
+            for (target in listOf(
+                "https://github.com/Tenboard/sekari/releases/download/v0.3.0/sekari.apk",
+                "https://github.com/Tenboard/sekari/releases/download/v0.2.0/update.json",
+                "http://release-assets.githubusercontent.com/file",
+                "https://example.com/sekari.apk",
+            )) {
+                redirect(target)
+                assertEquals(ApkDownloadState.Failure.INVALID_RESPONSE, repository.download(info).last())
+            }
+            assertEquals(4, server.requestCount)
+            assertFalse(pending.exists())
+        }
+
+    @Test
+    fun rejectsHttpErrorsPartialResponsesAndTruncatedOrExcessiveBodiesWithoutReplacingThePreviousFile() =
+        runBlocking {
+            pending.writeText("previous")
+            for (response in listOf(
+                MockResponse.Builder().code(404).build(),
+                MockResponse
+                    .Builder()
+                    .code(206)
+                    .body(Buffer().write(bytes))
+                    .build(),
+                MockResponse.Builder().body("short").build(),
+                MockResponse.Builder().chunkedBody(Buffer().writeUtf8("short"), 4).build(),
+                MockResponse.Builder().chunkedBody(Buffer().write(bytes).writeByte(1), 8192).build(),
+            )) {
+                server.enqueue(response)
+                assertEquals(ApkDownloadState.Failure.INVALID_RESPONSE, repository.download(info).last())
+                assertEquals("previous", pending.readText())
+                assertFalse(partial.exists())
+            }
+        }
+
+    @Test
+    fun cancelDuringBodyClosesTheCallRemovesPartialFileAndAllowsRetry() =
+        runBlocking {
+            server.enqueue(
+                MockResponse
+                    .Builder()
+                    .body(Buffer().write(bytes))
+                    .throttleBody(8192, 4.seconds.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+                    .build(),
+            )
+            val started = CompletableDeferred<Unit>()
+            val job = launch {
+                repository.download(info).collect { state ->
+                    if (state is ApkDownloadState.Downloading) started.complete(Unit)
+                }
+            }
+            withTimeout(3.seconds) { started.await() }
+            assertTrue(partial.exists())
+            assertFalse(pending.exists())
+            withTimeout(2.seconds) { job.cancelAndJoin() }
+            assertFalse(partial.exists())
+            assertFalse(pending.exists())
+            server.enqueue(MockResponse.Builder().body(Buffer().write(bytes)).build())
+            assertEquals(ApkDownloadState.Downloaded, repository.download(info).last())
+            assertArrayEquals(bytes, pending.readBytes())
+        }
+
+    @Test
+    fun reportsTimeoutAndNetworkFailureWithoutLeavingPartialData() =
+        runBlocking {
+            server.enqueue(
+                MockResponse
+                    .Builder()
+                    .body(Buffer().write(bytes))
+                    .onResponseBody(SocketEffect.Stall)
+                    .build(),
+            )
+            val impatient = client.newBuilder().readTimeout(300.milliseconds).build()
+            val timeout = ApkDownloadRepositoryImpl(impatient) { cache.root }
+            assertEquals(ApkDownloadState.Failure.TIMEOUT, timeout.download(info).last())
+            val offline = client.newBuilder().addInterceptor { throw UnknownHostException() }.build()
+            val disconnected = ApkDownloadRepositoryImpl(offline) { cache.root }
+            assertEquals(ApkDownloadState.Failure.NETWORK, disconnected.download(info).last())
+            assertFalse(partial.exists())
+            assertFalse(pending.exists())
+        }
+
+    @Test
+    fun reportsUnusableStorageWithoutSendingTheRequest() =
+        runBlocking {
+            val unavailable = cache.newFile()
+            val blocked = ApkDownloadRepositoryImpl(client) { unavailable }
+            assertEquals(ApkDownloadState.Failure.STORAGE, blocked.download(info).last())
+            assertEquals(0, server.requestCount)
+        }
+
+    private fun redirect(target: String) {
+        server.enqueue(
+            MockResponse
+                .Builder()
+                .code(302)
+                .addHeader("Location", target)
+                .build(),
+        )
+    }
+}

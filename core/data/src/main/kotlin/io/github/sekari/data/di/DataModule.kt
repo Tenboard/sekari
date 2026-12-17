@@ -5,6 +5,8 @@ import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import io.github.sekari.data.metadata.WorkMetadataLookup
+import io.github.sekari.data.repository.ApkDownloadRepository
+import io.github.sekari.data.repository.ApkDownloadRepositoryImpl
 import io.github.sekari.data.repository.AppUpdateRepository
 import io.github.sekari.data.repository.AppUpdateRepositoryImpl
 import io.github.sekari.data.repository.CoverRepository
@@ -29,6 +31,10 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 internal abstract class DataModule {
+    @Binds
+    @Singleton
+    abstract fun bindApkDownloadRepository(repository: ApkDownloadRepositoryImpl): ApkDownloadRepository
+
     @Binds
     @Singleton
     abstract fun bindAppUpdateRepository(repository: AppUpdateRepositoryImpl): AppUpdateRepository

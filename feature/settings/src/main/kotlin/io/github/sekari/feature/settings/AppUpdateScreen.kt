@@ -2,6 +2,7 @@ package io.github.sekari.feature.settings
 
 import android.content.res.Configuration
 import android.text.format.Formatter
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -18,33 +19,46 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.sekari.data.update.AppUpdateFetchResult
 import io.github.sekari.data.update.AppUpdateInfo
 import io.github.sekari.domain.model.AppUpdateCheckResult
@@ -65,13 +79,31 @@ private val checkTimeFormat = DateTimeFormatter.ofPattern("a h:mm", Locale.KOREA
 internal fun AppUpdateRoute(
     padding: PaddingValues,
     installedVersionName: String,
+    activityOwner: ViewModelStoreOwner,
+    onMessage: (String) -> Unit,
 ) {
     val model: AppUpdateViewModel = hiltViewModel()
+    val settings: SettingsViewModel = viewModel(viewModelStoreOwner = activityOwner)
+    val startup: StartupUpdateViewModel = viewModel(viewModelStoreOwner = activityOwner)
     val state by model.state.collectAsStateWithLifecycle()
+    val checkOnLaunch by settings.checkOnLaunch.collectAsStateWithLifecycle()
+    val update by startup.update.collectAsStateWithLifecycle()
+    LaunchedEffect(key1 = update) {
+        update?.takeUnless { it.showDialog }?.let {
+            model.showStartupUpdate(it)
+            startup.dismiss()
+        }
+    }
+    SettingsMessageEffect(
+        model = settings,
+        onMessage = onMessage,
+    )
     AppUpdateScreen(
         padding = padding,
         installedVersionName = installedVersionName,
         state = state,
+        checkOnLaunch = checkOnLaunch,
+        onCheckOnLaunchChange = settings::setCheckOnLaunch,
         onCheck = model::checkForUpdate,
     )
 }
@@ -81,6 +113,8 @@ internal fun AppUpdateScreen(
     padding: PaddingValues,
     installedVersionName: String,
     state: AppUpdateUiState,
+    checkOnLaunch: Boolean?,
+    onCheckOnLaunchChange: (Boolean) -> Unit,
     onCheck: () -> Unit,
 ) {
     val result = (state as? AppUpdateUiState.Checked)?.result
@@ -96,24 +130,54 @@ internal fun AppUpdateScreen(
             .padding(screenPadding(padding = padding)),
         contentAlignment = Alignment.TopCenter,
     ) {
-        val contentWidth = Modifier
-            .widthIn(max = 560.dp)
-            .fillMaxWidth()
-        if (release != null) {
-            ReleaseCard(
-                installedVersionName = installedVersionName,
-                release = release,
-                incompatible = result is AppUpdateCheckResult.Incompatible,
-                onCheck = onCheck,
-                modifier = contentWidth,
-            )
-        } else {
-            UpdateOverview(
-                installedVersionName = installedVersionName,
-                state = state,
-                onCheck = onCheck,
-                modifier = contentWidth,
-            )
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = 560.dp)
+                .fillMaxWidth(),
+        ) {
+            if (release != null) {
+                releaseCard(
+                    installedVersionName = installedVersionName,
+                    release = release,
+                    incompatible = result is AppUpdateCheckResult.Incompatible,
+                    onCheck = onCheck,
+                )
+            } else {
+                item {
+                    UpdateOverview(
+                        installedVersionName = installedVersionName,
+                        state = state,
+                        onCheck = onCheck,
+                    )
+                }
+            }
+            item {
+                Text(
+                    text = "업데이트 설정",
+                    modifier = Modifier
+                        .padding(start = 16.dp, top = 24.dp, bottom = 8.dp)
+                        .semantics { heading() },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                SettingItem(
+                    title = "앱 실행 시 업데이트 확인",
+                    modifier = Modifier
+                        .toggleable(
+                            value = checkOnLaunch == true,
+                            enabled = checkOnLaunch != null,
+                            role = Role.Switch,
+                            onValueChange = onCheckOnLaunchChange,
+                        ),
+                    trailingContent = {
+                        Switch(
+                            checked = checkOnLaunch == true,
+                            enabled = checkOnLaunch != null,
+                            onCheckedChange = null,
+                        )
+                    },
+                )
+            }
         }
     }
 }
@@ -123,12 +187,11 @@ private fun UpdateOverview(
     installedVersionName: String,
     state: AppUpdateUiState,
     onCheck: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val checked = state as? AppUpdateUiState.Checked
     val failure = checked?.result as? AppUpdateCheckResult.Failure
     val checking = state == AppUpdateUiState.Checking
-    Column(modifier = modifier.verticalScroll(rememberScrollState())) {
+    Column {
         if (checked != null) {
             Surface(
                 modifier = Modifier
@@ -203,89 +266,125 @@ private fun UpdateOverview(
     }
 }
 
-@Composable
-private fun ReleaseCard(
+private fun LazyListScope.releaseCard(
     installedVersionName: String,
     release: AppUpdateInfo,
     incompatible: Boolean,
     onCheck: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier,
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-    ) {
-        LazyColumn(
-            contentPadding = PaddingValues(20.dp),
+    item {
+        val square = CornerSize(0.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = MaterialTheme.shapes.large.copy(bottomStart = square, bottomEnd = square),
+                ).padding(start = 20.dp, end = 20.dp, top = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            item {
+            Text(
+                text = if (incompatible) "이 기기에서는 업데이트할 수 없습니다" else "새로운 업데이트가 있습니다",
+                modifier = Modifier.semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite
+                },
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            AppUpdateVersionText(
+                installedVersionName = installedVersionName,
+                latestVersionName = release.versionName,
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                latestStyle = SpanStyle(color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold),
+            )
+            val size = Formatter.formatFileSize(LocalContext.current, release.apkSizeBytes)
+            Text(
+                text = "${release.releaseDate.format(releaseDateFormat)} · $size",
+                modifier = Modifier.padding(top = 4.dp),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (incompatible) {
                 Text(
-                    text = if (incompatible) "이 기기에서는 업데이트할 수 없습니다" else "새로운 업데이트가 있습니다",
-                    modifier = Modifier.semantics {
-                        heading()
-                        liveRegion = LiveRegionMode.Polite
-                    },
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    text = "Android API ${release.minSdk} 이상이 필요합니다.",
+                    modifier = Modifier.padding(top = 8.dp),
+                    color = MaterialTheme.colorScheme.error,
                 )
             }
-            item {
-                val primary = MaterialTheme.colorScheme.primary
-                Text(
-                    text = buildAnnotatedString {
-                        append("$installedVersionName  →  ")
-                        withStyle(SpanStyle(color = primary, fontWeight = FontWeight.SemiBold)) {
-                            append(release.versionName)
-                        }
-                    },
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                val size = Formatter.formatFileSize(LocalContext.current, release.apkSizeBytes)
-                Text(
-                    text = "${release.releaseDate.format(releaseDateFormat)} · $size",
-                    modifier = Modifier.padding(top = 4.dp),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (incompatible) {
-                    Text(
-                        text = "Android API ${release.minSdk} 이상이 필요합니다.",
-                        modifier = Modifier.padding(top = 8.dp),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-            item {
-                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-                Text(
-                    text = "변경 사항",
-                    modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            items(items = release.changes) { change ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(text = "•")
-                    Text(text = change)
-                }
-            }
-            item {
-                Button(
-                    onClick = onCheck,
-                    modifier = Modifier
-                        .padding(top = 12.dp)
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
-                ) {
-                    Text(text = "다시 확인")
-                }
-            }
+            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+            Text(
+                text = "변경 사항",
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
+    items(items = release.changes) { change ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(color = MaterialTheme.colorScheme.surfaceContainer)
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(text = "•")
+            Text(text = change)
+        }
+    }
+    item {
+        val square = CornerSize(0.dp)
+        Button(
+            onClick = onCheck,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = MaterialTheme.shapes.large.copy(topStart = square, topEnd = square),
+                ).padding(20.dp)
+                .heightIn(min = 48.dp),
+        ) {
+            Text(text = "다시 확인")
+        }
+    }
+}
+
+@Composable
+internal fun AppUpdateVersionText(
+    installedVersionName: String,
+    latestVersionName: String,
+    style: TextStyle,
+    color: Color,
+    latestStyle: SpanStyle = SpanStyle(),
+) {
+    val arrow = InlineTextContent(
+        placeholder = Placeholder(
+            width = 0.9.em,
+            height = 0.9.em,
+            placeholderVerticalAlign = PlaceholderVerticalAlign.Center,
+        ),
+    ) {
+        AppIcon(
+            symbol = AppSymbol.BACK,
+            modifier = Modifier
+                .fillMaxSize()
+                .rotate(180f),
+            tint = color,
+        )
+    }
+    Text(
+        text = buildAnnotatedString {
+            append("$installedVersionName  ")
+            appendInlineContent(id = "versionArrow", alternateText = "→")
+            append("  ")
+            withStyle(latestStyle) { append(latestVersionName) }
+        },
+        inlineContent = mapOf("versionArrow" to arrow),
+        style = style,
+        color = color,
+    )
 }
 
 private fun LocalDateTime.lastCheckLabel(): String {
@@ -314,6 +413,8 @@ private fun AppUpdateScreenPreview() {
                 padding = PaddingValues(),
                 installedVersionName = "0.1.0",
                 state = AppUpdateUiState.Checked(AppUpdateCheckResult.UpToDate, LocalDateTime.now()),
+                checkOnLaunch = true,
+                onCheckOnLaunchChange = {},
                 onCheck = {},
             )
         }

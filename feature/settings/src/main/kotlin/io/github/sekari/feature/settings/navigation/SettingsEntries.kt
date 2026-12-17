@@ -53,6 +53,8 @@ fun EntryProviderScope<NavKey>.settingsEntries(
             AppUpdateRoute(
                 padding = padding,
                 installedVersionName = installedVersionName,
+                activityOwner = activityOwner,
+                onMessage = onMessage,
             )
         }
     }

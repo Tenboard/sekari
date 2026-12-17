@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.sekari.data.model.Platform
+import io.github.sekari.settings.AppUpdateSettingsRepository
 import io.github.sekari.settings.HistorySettingsRepository
 import io.github.sekari.settings.PlatformPrioritySettings
 import io.github.sekari.settings.PlatformPrioritySettingsRepository
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -28,6 +30,7 @@ internal class SettingsViewModel @Inject constructor(
     private val themeSettings: ThemeSettingsRepository,
     private val prioritySettings: PlatformPrioritySettingsRepository,
     private val historySettings: HistorySettingsRepository,
+    private val updateSettings: AppUpdateSettingsRepository,
 ) : ViewModel() {
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
@@ -70,6 +73,23 @@ internal class SettingsViewModel @Inject constructor(
     val deleteHistoryWithWork: StateFlow<Boolean?> = historySettings.deleteHistoryWithWork
         .catch { _message.value = "기록 설정을 불러오지 못했어요. 설정을 다시 열어 주세요." }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), null)
+
+    val checkOnLaunch: StateFlow<Boolean?> = updateSettings.settings
+        .map { it.checkOnLaunch }
+        .catch { error ->
+            if (error !is IOException) throw error
+            _message.value = "업데이트 설정을 불러오지 못했어요. 설정을 다시 열어 주세요."
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), null)
+
+    fun setCheckOnLaunch(enabled: Boolean) {
+        viewModelScope.launch {
+            try {
+                updateSettings.setCheckOnLaunch(enabled)
+            } catch (_: IOException) {
+                _message.value = "업데이트 설정을 저장하지 못했어요. 다시 시도해 주세요."
+            }
+        }
+    }
 
     fun setDeleteHistoryWithWork(enabled: Boolean) {
         viewModelScope.launch {

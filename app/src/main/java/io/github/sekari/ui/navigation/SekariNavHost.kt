@@ -28,6 +28,8 @@ import io.github.sekari.feature.library.detail.DetailRoute
 import io.github.sekari.feature.library.history.HistoryRoute
 import io.github.sekari.feature.library.merge.WorkMergeRoute
 import io.github.sekari.feature.library.registration.RegistrationRoute
+import io.github.sekari.feature.settings.StartupUpdatePrompt
+import io.github.sekari.feature.settings.navigation.SettingsDestination
 import io.github.sekari.feature.settings.navigation.navigateSettings
 import io.github.sekari.feature.settings.navigation.settingsEntries
 import io.github.sekari.ui.LibraryShell
@@ -57,6 +59,16 @@ internal fun SekariNavHost(
     val onAdd: () -> Unit = { backStack.openRegistration() }
     val top = backStack.lastOrNull()
     val latestShare by rememberUpdatedState(newValue = pendingShare)
+    StartupUpdatePrompt(
+        eligible = top == SekariDestination.Library && pendingShare == null && shareRejections.pendingReasons().isEmpty(),
+        installedVersionName = BuildConfig.VERSION_NAME,
+    ) {
+        if (backStack.lastOrNull() == SekariDestination.Library && latestShare == null) {
+            backStack.selectTab(SekariDestination.More)
+            backStack.openSettings()
+            backStack.navigateSettings(SettingsDestination.Home, SettingsDestination.AppUpdate)
+        }
+    }
     if (top !is SekariDestination.Detail && top !is SekariDestination.WorkMerge) {
         LaunchedEffect(key1 = shareRejections) {
             shareRejections.deliverTo(onMessage)

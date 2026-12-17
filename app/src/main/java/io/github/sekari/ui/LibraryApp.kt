@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
@@ -138,6 +139,7 @@ internal fun LibraryShell(
                                 IconButton(onClick = onBack) {
                                     AppIcon(
                                         symbol = AppSymbol.BACK,
+                                        modifier = Modifier.offset(y = 1.dp),
                                         description = settings.navigateUpLabel,
                                     )
                                 }

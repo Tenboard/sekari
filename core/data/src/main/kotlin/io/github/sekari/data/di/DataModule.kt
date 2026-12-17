@@ -18,6 +18,8 @@ import io.github.sekari.data.repository.WorkDeletionRepositoryImpl
 import io.github.sekari.data.repository.WorkMergeRepository
 import io.github.sekari.data.repository.WorkMergeRepositoryImpl
 import io.github.sekari.data.repository.WorkMetadataRepository
+import io.github.sekari.settings.AppUpdateSettingsRepository
+import io.github.sekari.settings.AppUpdateSettingsRepositoryImpl
 import io.github.sekari.settings.HistorySettingsRepository
 import io.github.sekari.settings.HistorySettingsRepositoryImpl
 import io.github.sekari.settings.PlatformPrioritySettingsRepository
@@ -30,6 +32,9 @@ internal abstract class DataModule {
     @Binds
     @Singleton
     abstract fun bindAppUpdateRepository(repository: AppUpdateRepositoryImpl): AppUpdateRepository
+
+    @Binds
+    abstract fun bindAppUpdateSettingsRepository(repository: AppUpdateSettingsRepositoryImpl): AppUpdateSettingsRepository
 
     @Binds
     @Singleton

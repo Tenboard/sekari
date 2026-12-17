@@ -29,6 +29,10 @@ internal class AppUpdateViewModel @Inject constructor(
     private val mutableState = MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle)
     val state = mutableState.asStateFlow()
 
+    fun showStartupUpdate(update: StartupUpdate) {
+        mutableState.compareAndSet(AppUpdateUiState.Idle, AppUpdateUiState.Checked(update.release, update.checkedAt))
+    }
+
     fun checkForUpdate() {
         viewModelScope.launch {
             if (mutableState.value == AppUpdateUiState.Checking) return@launch

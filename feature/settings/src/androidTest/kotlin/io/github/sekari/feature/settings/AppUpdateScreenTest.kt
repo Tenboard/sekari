@@ -26,14 +26,20 @@ import io.github.sekari.data.update.AppUpdateFetchResult
 import io.github.sekari.data.update.AppUpdateInfo
 import io.github.sekari.domain.model.AppUpdateCheckResult
 import io.github.sekari.domain.usecase.CheckAppUpdateUseCase
+import io.github.sekari.domain.usecase.CheckStartupUpdateUseCase
+import io.github.sekari.settings.AppUpdateSettings
+import io.github.sekari.settings.AppUpdateSettingsRepository
 import io.github.sekari.ui.theme.SekariTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 
@@ -72,6 +78,8 @@ class AppUpdateScreenTest {
                     padding = PaddingValues(),
                     installedVersionName = "0.1.0",
                     state = state,
+                    checkOnLaunch = false,
+                    onCheckOnLaunchChange = {},
                     onCheck = model::checkForUpdate,
                 )
             }
@@ -145,6 +153,8 @@ class AppUpdateScreenTest {
                             padding = PaddingValues(),
                             installedVersionName = "0.1.0",
                             state = AppUpdateUiState.Checked(AppUpdateCheckResult.Incompatible(info), LocalDateTime.now()),
+                            checkOnLaunch = true,
+                            onCheckOnLaunchChange = {},
                             onCheck = {},
                         )
                     }
@@ -160,6 +170,106 @@ class AppUpdateScreenTest {
         compose.onNode(lastNote).assertIsDisplayed()
         list.performScrollToNode(hasText("다시 확인"))
         compose.onNodeWithText("다시 확인").assertIsDisplayed()
+        list.performScrollToNode(hasText("앱 실행 시 업데이트 확인"))
+        compose.onNodeWithText("앱 실행 시 업데이트 확인").assertIsDisplayed()
+    }
+
+    @Test
+    fun recreationKeepsOnePromptAndDetailsUseTheSameResultUntilManualRefresh() {
+        var calls = 0
+        val repository = AppUpdateRepository {
+            calls++
+            AppUpdateFetchResult.Success(release)
+        }
+        val startup = startupModel(repository)
+        val detail = model(repository)
+        compose.runOnIdle {
+            startup.onLibraryVisibilityChanged(true)
+            startup.onLibraryVisibilityChanged(true)
+            val prompt = checkNotNull(startup.update.value)
+            assertTrue(prompt.showDialog)
+            startup.requestDetails()
+            startup.onLibraryVisibilityChanged(false)
+            val requested = checkNotNull(startup.update.value)
+            assertEquals(false, requested.showDialog)
+            detail.showStartupUpdate(requested)
+            startup.dismiss()
+            assertEquals(AppUpdateUiState.Checked(AppUpdateCheckResult.Available(release), prompt.checkedAt), detail.state.value)
+            assertEquals(1, calls)
+            detail.checkForUpdate()
+            assertEquals(2, calls)
+            startup.onLibraryVisibilityChanged(true)
+            assertNull(startup.update.value)
+            assertEquals(2, calls)
+        }
+    }
+
+    @Test
+    fun sharedLaunchAndLeavingTheLibraryPreventLatePrompts() {
+        var cancelled = false
+        val shared = startupModel { error("Unexpected lookup during share") }
+        val startup = startupModel {
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled = true
+            }
+        }
+        compose.runOnIdle {
+            shared.onLibraryVisibilityChanged(false)
+            shared.onLibraryVisibilityChanged(true)
+            startup.onLibraryVisibilityChanged(true)
+            startup.onLibraryVisibilityChanged(false)
+            startup.onLibraryVisibilityChanged(true)
+        }
+        compose.runOnIdle {
+            assertTrue(cancelled)
+            assertNull(startup.update.value)
+            assertNull(shared.update.value)
+        }
+    }
+
+    @Test
+    fun laterDismissesThePromptWithoutOpeningDetailsOrCheckingAgain() {
+        var calls = 0
+        val startup = startupModel {
+            calls++
+            AppUpdateFetchResult.Success(release)
+        }
+        compose.runOnIdle { startup.onLibraryVisibilityChanged(true) }
+        compose.setContent {
+            val update by startup.update.collectAsStateWithLifecycle()
+            update?.let {
+                StartupUpdateDialog(
+                    installedVersionName = "0.1.0",
+                    release = it.release.info,
+                    onDismiss = startup::dismiss,
+                    onOpenDetails = { error("Unexpected navigation") },
+                )
+            }
+        }
+        compose.onNodeWithText("0.1.0  →  0.2.0").assertIsDisplayed()
+        compose.onNodeWithText("나중에").performClick()
+        compose.runOnIdle {
+            startup.onLibraryVisibilityChanged(true)
+            assertNull(startup.update.value)
+            assertEquals(1, calls)
+        }
+        compose.onNodeWithText("자세히 보기").assertDoesNotExist()
+    }
+
+    private fun startupModel(repository: AppUpdateRepository): StartupUpdateViewModel {
+        val preferences = object : AppUpdateSettingsRepository {
+            override val settings = MutableStateFlow(AppUpdateSettings())
+
+            override suspend fun setCheckOnLaunch(enabled: Boolean) = error("Unexpected preference change")
+
+            override suspend fun recordSuccessfulCheck(time: Instant) {
+                settings.value = settings.value.copy(lastSuccessfulCheck = time)
+            }
+        }
+        val check = CheckAppUpdateUseCase(repository, installedVersionCode = 1, deviceSdk = 26)
+        return StartupUpdateViewModel(CheckStartupUpdateUseCase(preferences, check))
     }
 
     private fun model(repository: AppUpdateRepository) =

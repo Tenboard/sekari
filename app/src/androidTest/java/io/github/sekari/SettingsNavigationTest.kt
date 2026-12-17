@@ -38,10 +38,29 @@ class SettingsNavigationTest {
         setting.performScrollTo().assertTextContains(summary).performClick()
         compose.onNodeWithText(BuildConfig.VERSION_NAME).assertIsDisplayed()
         compose.onNodeWithText("업데이트 확인").assertIsDisplayed()
+        val preference = compose.onNodeWithText("앱 실행 시 업데이트 확인")
+
+        fun waitForChoice(expected: ToggleableState? = null) {
+            compose.waitUntil(timeoutMillis = 5.seconds.inWholeMilliseconds) {
+                val config = preference.fetchSemanticsNode().config
+                !config.contains(SemanticsProperties.Disabled) &&
+                    (expected == null || config[SemanticsProperties.ToggleableState] == expected)
+            }
+        }
+        preference.performScrollTo()
+        waitForChoice()
+        val original = preference.fetchSemanticsNode().config[SemanticsProperties.ToggleableState]
+        val changed = if (original == ToggleableState.On) ToggleableState.Off else ToggleableState.On
+        preference.performClick()
+        waitForChoice(changed)
         compose.activityRule.scenario.recreate()
+        waitForChoice(changed)
         compose.onNodeWithText("업데이트 확인").assertIsDisplayed()
         compose.onNodeWithContentDescription("설정으로 돌아가기").performClick()
         setting.assertTextContains(summary).performClick()
+        waitForChoice(changed)
+        preference.performClick()
+        waitForChoice(original)
         compose.onNodeWithText("업데이트 확인").assertIsDisplayed()
         pressBack()
         setting.assertTextContains(summary)

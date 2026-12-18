@@ -30,6 +30,8 @@ captures/
 .signing/
 *.jks
 *.keystore
+*.p12
+*.pfx
 google-services.json
 
 # Logs, editor backups, and OS metadata

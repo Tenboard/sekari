@@ -1,6 +1,7 @@
 name: Android CI
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:
@@ -40,9 +41,11 @@ jobs:
           bash ./gradlew --no-daemon
           spotlessCheck
           :build-logic:validatePlugins
+          :build-logic:test
           :app:assembleDebug
           :app:testDebugUnitTest
           :app:lintDebug
+          :app:assembleDebugAndroidTest
           :core:data:testDebugUnitTest
           :core:data:lintDebug
           :core:data:assembleDebugAndroidTest
@@ -54,3 +57,4 @@ jobs:
           :feature:library:lintDebug
           :feature:settings:testDebugUnitTest
           :feature:settings:lintDebug
+          :feature:settings:assembleDebugAndroidTest

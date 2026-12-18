@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sekari.data.model.Platform
+import io.github.sekari.settings.AppUpdateSetting
+import io.github.sekari.settings.AppUpdateSettings
+import io.github.sekari.settings.AppUpdateSettingsRepository
 import io.github.sekari.settings.HistorySettingsRepository
 import io.github.sekari.settings.PlatformPrioritySettings
 import io.github.sekari.settings.PlatformPrioritySettingsRepository
@@ -25,18 +28,35 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.IOException
+import java.time.Instant
 
 @RunWith(AndroidJUnit4::class)
 class SettingsViewModelTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val store = ViewModelStore()
     private val repository = ControlledPriorityRepository()
+    private var updateWriteFails = false
     private val reordered = listOf(Platform.KAKAO_PAGE, Platform.RIDI, Platform.NAVER_SERIES)
 
     @After
     fun clearModels() {
         onMain { store.clear() }
     }
+
+    @Test
+    fun failedStartupPreferenceWriteKeepsTheSavedChoiceAndCanBeRetried() =
+        scenario {
+            val model = newModel()
+            updateWriteFails = true
+            onMain { model.setUpdatePreference(AppUpdateSetting.CHECK_ON_LAUNCH, false) }
+            model.message.first { it != null }
+            assertEquals(true, model.updatePreferences.first { it != null }?.checkOnLaunch)
+            assertEquals("업데이트 설정을 저장하지 못했어요. 다시 시도해 주세요.", model.consumeMessage())
+            updateWriteFails = false
+            onMain { model.setUpdatePreference(AppUpdateSetting.CHECK_ON_LAUNCH, false) }
+            model.updatePreferences.first { it?.checkOnLaunch == false }
+            assertNull(model.message.value)
+        }
 
     @Test
     fun loadingIgnoresEditsAndDisablingPreservesTheSavedOrder() =
@@ -170,7 +190,21 @@ class SettingsViewModelTest {
                     deleteHistoryWithWork.value = enabled
                 }
             }
-            SettingsViewModel(ThemeSettingsRepository(instrumentation.targetContext), repository, historySettings).also {
+            val updateSettings = object : AppUpdateSettingsRepository {
+                override val settings = MutableStateFlow(AppUpdateSettings())
+
+                override suspend fun setEnabled(
+                    setting: AppUpdateSetting,
+                    enabled: Boolean,
+                ) {
+                    check(setting == AppUpdateSetting.CHECK_ON_LAUNCH)
+                    if (updateWriteFails) throw IOException()
+                    settings.value = settings.value.copy(checkOnLaunch = enabled)
+                }
+
+                override suspend fun recordSuccessfulCheck(time: Instant) = error("Unexpected automatic check")
+            }
+            SettingsViewModel(ThemeSettingsRepository(instrumentation.targetContext), repository, historySettings, updateSettings).also {
                 store.put(key, it)
             }
         }

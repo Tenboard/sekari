@@ -15,6 +15,8 @@ internal fun SettingsRoute(
     activityOwner: ViewModelStoreOwner,
     onOpenPlatformPriority: () -> Unit,
     onOpenWorkDeletionHistory: () -> Unit,
+    installedVersionName: String,
+    onOpenAppUpdate: () -> Unit,
 ) {
     // Keep pending settings writes alive when this navigation entry is removed.
     val model: SettingsViewModel = viewModel(viewModelStoreOwner = activityOwner)
@@ -33,6 +35,8 @@ internal fun SettingsRoute(
         deleteHistoryWithWork = deleteHistoryWithWork,
         onOpenWorkDeletionHistory = onOpenWorkDeletionHistory,
         onOpenPlatformPriority = onOpenPlatformPriority,
+        installedVersionName = installedVersionName,
+        onOpenAppUpdate = onOpenAppUpdate,
     )
 }
 

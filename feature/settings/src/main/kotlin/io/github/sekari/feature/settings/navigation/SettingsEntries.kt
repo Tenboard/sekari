@@ -13,6 +13,7 @@ import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.metadata
 import androidx.navigation3.ui.NavDisplay
+import io.github.sekari.feature.settings.AppUpdateRoute
 import io.github.sekari.feature.settings.PlatformPriorityRoute
 import io.github.sekari.feature.settings.SettingsRoute
 import io.github.sekari.feature.settings.WorkDeletionHistoryRoute
@@ -29,6 +30,7 @@ private fun settingsPopTransition() = EnterTransition.None togetherWith slideOut
 
 fun EntryProviderScope<NavKey>.settingsEntries(
     activityOwner: ViewModelStoreOwner,
+    installedVersionName: String,
     onMessage: (String) -> Unit,
     onNavigate: (from: SettingsDestination, to: SettingsDestination) -> Unit,
     contentWrapper: @Composable (SettingsDestination, @Composable (PaddingValues) -> Unit) -> Unit,
@@ -41,6 +43,18 @@ fun EntryProviderScope<NavKey>.settingsEntries(
                 activityOwner = activityOwner,
                 onOpenPlatformPriority = { onNavigate(destination, SettingsDestination.PlatformPriority) },
                 onOpenWorkDeletionHistory = { onNavigate(destination, SettingsDestination.WorkDeletionHistory) },
+                installedVersionName = installedVersionName,
+                onOpenAppUpdate = { onNavigate(destination, SettingsDestination.AppUpdate) },
+            )
+        }
+    }
+    entry<SettingsDestination.AppUpdate>(metadata = settingsTransitions) { destination ->
+        contentWrapper(destination) { padding ->
+            AppUpdateRoute(
+                padding = padding,
+                installedVersionName = installedVersionName,
+                activityOwner = activityOwner,
+                onMessage = onMessage,
             )
         }
     }

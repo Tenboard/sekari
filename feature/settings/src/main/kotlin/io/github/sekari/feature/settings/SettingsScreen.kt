@@ -29,6 +29,8 @@ internal fun SettingsScreen(
     onOpenPlatformPriority: () -> Unit,
     deleteHistoryWithWork: Boolean?,
     onOpenWorkDeletionHistory: () -> Unit,
+    installedVersionName: String,
+    onOpenAppUpdate: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier
@@ -70,6 +72,17 @@ internal fun SettingsScreen(
                     ),
             )
         }
+        item {
+            SettingItem(
+                title = SettingsDestination.AppUpdate.title,
+                description = "현재 버전 $installedVersionName",
+                modifier = Modifier
+                    .clickable(
+                        onClickLabel = "앱 업데이트 화면 열기",
+                        onClick = onOpenAppUpdate,
+                    ),
+            )
+        }
     }
 }
 
@@ -88,6 +101,8 @@ private fun SettingsScreenPreview() {
                 onOpenPlatformPriority = {},
                 deleteHistoryWithWork = false,
                 onOpenWorkDeletionHistory = {},
+                installedVersionName = "0.1.0",
+                onOpenAppUpdate = {},
             )
         }
     }

@@ -24,6 +24,7 @@ enum class AppSymbol(
     DELETE(R.drawable.ms_delete_24),
     SETTINGS(R.drawable.ms_settings_24),
     NEXT(R.drawable.ms_chevron_right_24),
+    CHECK_CIRCLE(R.drawable.ms_check_circle_24),
     BOOK(R.drawable.ms_book_24),
     DRAG_HANDLE(R.drawable.ms_drag_handle_24),
 }

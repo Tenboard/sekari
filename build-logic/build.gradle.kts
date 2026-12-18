@@ -10,6 +10,8 @@ dependencies {
     compileOnly(libs.android.gradle.plugin)
     compileOnly(libs.kotlin.gradle.plugin)
     compileOnly(libs.androidx.room.gradle.plugin)
+    implementation(libs.kotlinx.serialization.json)
+    testImplementation(libs.junit)
 }
 
 gradlePlugin {

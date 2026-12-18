@@ -767,11 +767,15 @@ class PlatformPrioritySettingTest {
                     onOpenPlatformPriority = { opened++ },
                     deleteHistoryWithWork = false,
                     onOpenWorkDeletionHistory = { historyOpened++ },
+                    installedVersionName = "0.1.0",
+                    onOpenAppUpdate = {},
                 )
             }
         }
         compose.onNodeWithTag("platformPriorityEnabled").assertDoesNotExist()
         row(Platform.RIDI).assertDoesNotExist()
+        compose.onNodeWithText("앱 업데이트").assertTextContains("현재 버전 0.1.0")
+        compose.onNodeWithText("자동 확인", substring = true).assertDoesNotExist()
         compose.onNodeWithText("기록도 함께 삭제").assertDoesNotExist()
         compose.onNodeWithText("서재에서 작품을 삭제할 때").assertTextContains("기록 남기기").performClick()
         compose.runOnIdle { assertEquals(1, historyOpened) }

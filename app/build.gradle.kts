@@ -1,3 +1,7 @@
+import com.android.build.api.variant.SigningConfigInfo
+import release.GenerateReleaseMetadataTask
+import java.security.KeyStore
+
 plugins {
     id("sekari.android.application")
     id("sekari.android.compose")
@@ -7,12 +11,15 @@ plugins {
 
 android {
     namespace = "io.github.sekari"
+    buildFeatures {
+        buildConfig = true
+    }
 
     defaultConfig {
         applicationId = "io.github.sekari"
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("sekari.versionCode").get().toInt()
+        versionName = providers.gradleProperty("sekari.versionName").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -22,6 +29,41 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        val keystorePath = providers.environmentVariable("SEKARI_KEYSTORE_PATH")
+        if (!keystorePath.isPresent) return@onVariants
+
+        val projectRoot = rootDir
+        val environment = providers
+        val signing = keystorePath.map { path ->
+            SigningConfigInfo(
+                storeFile = projectRoot.resolve(path),
+                storePassword = environment.environmentVariable("SEKARI_STORE_PASSWORD").get(),
+                keyAlias = environment.environmentVariable("SEKARI_KEY_ALIAS").get(),
+                keyPassword = environment.environmentVariable("SEKARI_KEY_PASSWORD").get(),
+                storeType = KeyStore.getDefaultType(),
+            )
+        }
+        variant.signingConfig.from(signing)
+    }
+}
+
+tasks.register<GenerateReleaseMetadataTask>("generateReleaseMetadata") {
+    group = "release"
+    description = "Generate update.json from the signed APK and its verification reports."
+
+    val work = layout.projectDirectory.dir(providers.environmentVariable("RUNNER_TEMP"))
+    tag.set(providers.environmentVariable("GITHUB_REF_NAME"))
+    expectedCertificateSha256.set(providers.environmentVariable("SEKARI_CERT_SHA256"))
+    certificateOutput.set(providers.fileContents(work.map { it.file("certificate.txt") }).asText)
+    badging.set(providers.fileContents(work.map { it.file("badging.txt") }).asText)
+    previousUpdateJson.set(providers.fileContents(work.map { it.file("previous.json") }).asText)
+    apk.set(work.map { it.file("sekari.apk") })
+    notesDirectory.set(rootProject.layout.projectDirectory.dir("releases"))
+    outputFile.set(work.map { it.file("update.json") })
 }
 
 dependencies {

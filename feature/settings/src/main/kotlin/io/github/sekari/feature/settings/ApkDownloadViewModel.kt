@@ -104,7 +104,7 @@ internal class ApkDownloadViewModel @Inject constructor(
         mutableState.value = ApkDownloadUiState(release, ApkDownloadState.Downloading(0))
         job = viewModelScope.launch {
             repository.download(release).collect { status ->
-                ensureActive()
+                currentCoroutineContext().ensureActive()
                 mutableState.value = ApkDownloadUiState(release, status)
             }
         }

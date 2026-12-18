@@ -7,6 +7,7 @@ import io.github.sekari.data.repository.CoverRepository
 import io.github.sekari.domain.model.LibraryCardSummary
 import io.github.sekari.domain.usecase.ObserveLibraryCardsUseCase
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -73,7 +74,7 @@ internal class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 observeLibraryCards().collect { items ->
-                    ensureActive()
+                    currentCoroutineContext().ensureActive()
                     _selected.value?.takeIf { it.isNotEmpty() }?.let { ids ->
                         _selected.value = items.mapNotNullTo(mutableSetOf()) { it.workId.takeIf(ids::contains) }.ifEmpty { null }
                     }

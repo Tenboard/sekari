@@ -12,6 +12,9 @@ import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.UntrackedTask
 
+// AppUpdateRepositoryImpl에서 허용하는 update.json의 최대 크기입니다.
+private const val MAX_UPDATE_BYTES = 64 * 1024
+
 @UntrackedTask(because = "Each release must be validated and dated in UTC at execution time.")
 abstract class GenerateReleaseMetadataTask : DefaultTask() {
     @get:Input
@@ -53,6 +56,11 @@ abstract class GenerateReleaseMetadataTask : DefaultTask() {
             apk = apk.get().asFile.toPath(),
             notesDirectory = notesDirectory.get().asFile.toPath(),
         )
-        outputFile.get().asFile.writeText(metadata.toJson())
+        val bytes = metadata.toJson().encodeToByteArray()
+        require(bytes.size <= MAX_UPDATE_BYTES) {
+            "update.json is ${bytes.size} bytes and exceeds the $MAX_UPDATE_BYTES-byte limit. " +
+                "Shorten releases/${version.versionName}.md."
+        }
+        outputFile.get().asFile.writeBytes(bytes)
     }
 }

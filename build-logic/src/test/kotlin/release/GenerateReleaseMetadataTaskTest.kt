@@ -8,6 +8,7 @@ import org.gradle.testfixtures.ProjectBuilder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -48,6 +49,24 @@ class GenerateReleaseMetadataTaskTest {
         val changes = result.getValue("changes").jsonArray
         assertEquals("서재 정렬 개선", changes.single().jsonPrimitive.content)
         assertEquals("3", result.getValue("apkSizeBytes").jsonPrimitive.content)
+    }
+
+    @Test
+    fun acceptsExactly64KiBOfUtf8AndPreservesItWhenOneMoreByteIsAdded() {
+        val notes = files.root.resolve("releases/0.2.0.md")
+        notes.writeText("""- "서재" 경로 A\B""")
+        task.generate()
+
+        // 한글과 JSON 이스케이프를 포함한 실제 출력에서 남은 바이트만큼 채웁니다.
+        notes.appendText("a".repeat(65_536 - output.length().toInt()))
+        task.generate()
+        assertEquals(65_536L, output.length())
+        val accepted = output.readText()
+
+        notes.appendText("a")
+        val error = assertThrows(IllegalArgumentException::class.java) { task.generate() }
+        assertTrue(error.message.orEmpty().contains("65537"))
+        assertEquals(accepted, output.readText())
     }
 
     @Test

@@ -50,6 +50,8 @@ Release 빌드에서는 `SEKARI_KEYSTORE_PATH`를 지정하면 나머지 세 변
 
 Gradle Task는 인증서, 앱 ID, 디버그 가능 여부, 태그, 버전 코드 증가 여부와 변경 사항을 검사합니다. 검증에 성공하면 `$RUNNER_TEMP/update.json`을 생성합니다. `versionCode`, `versionName`, `minSdk`는 APK에서 읽습니다. `releaseDate`는 생성 시점의 UTC 날짜이며 `changes`는 Markdown 항목의 순서를 따릅니다.
 
+앱이 읽을 수 있는 `update.json`의 최대 크기는 64 KiB(65,536바이트)입니다. Gradle Task는 JSON 서식과 마지막 줄바꿈을 포함한 전체 파일의 UTF-8 바이트 수를 검사합니다. 한도를 초과하면 파일을 쓰기 전에 배포가 중단됩니다. 이때는 `releases/<버전 이름>.md`의 변경 사항을 줄이세요.
+
 서명 검증을 마친 `sekari.apk`의 크기는 `apkSizeBytes`에 바이트 단위 정수로, 파일 전체의 SHA-256은 `apkSha256`에 소문자 16진수 64자리로 기록합니다. `SEKARI_CERT_SHA256`은 서명 인증서를 확인할 때 사용합니다. APK가 없거나 비어 있으면 배포를 중단합니다.
 
 ## APK 교체 전후의 데이터 보존 검사

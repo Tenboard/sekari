@@ -45,6 +45,7 @@ jobs:
           :app:assembleDebug
           :app:testDebugUnitTest
           :app:lintDebug
+          :app:assembleDebugAndroidTest
           :core:data:testDebugUnitTest
           :core:data:lintDebug
           :core:data:assembleDebugAndroidTest
@@ -56,3 +57,4 @@ jobs:
           :feature:library:lintDebug
           :feature:settings:testDebugUnitTest
           :feature:settings:lintDebug
+          :feature:settings:assembleDebugAndroidTest

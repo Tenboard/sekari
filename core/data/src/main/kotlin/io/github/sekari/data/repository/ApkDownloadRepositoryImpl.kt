@@ -40,11 +40,16 @@ import javax.inject.Inject
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
+internal data class ApkVersion(
+    val code: Long,
+    val name: String?,
+)
+
 internal class ApkDownloadRepositoryImpl(
     private val client: OkHttpClient,
     private val directory: () -> File,
     private val wifiClients: (OkHttpClient) -> Flow<WifiDownloadClient?>,
-    private val matchesPackage: (File, AppUpdateInfo) -> Boolean,
+    private val readAppVersion: (File) -> ApkVersion?,
 ) : ApkDownloadRepository {
     @Inject constructor(
         @ApplicationContext context: Context,
@@ -56,17 +61,30 @@ internal class ApkDownloadRepositoryImpl(
             .build(),
         { File(context.cacheDir, "app-updates") },
         { client -> context.wifiDownloadClients(client) },
-        { apk, release ->
-            val archive = context.packageManager.getPackageArchiveInfo(apk.path, 0)
-            archive != null &&
-                archive.packageName == context.packageName &&
-                PackageInfoCompat.getLongVersionCode(archive) == release.versionCode.toLong() &&
-                archive.versionName == release.versionName
+        { apk ->
+            context.packageManager
+                .getPackageArchiveInfo(apk.path, 0)
+                ?.takeIf { it.packageName == context.packageName }
+                ?.let { ApkVersion(PackageInfoCompat.getLongVersionCode(it), it.versionName) }
         },
     )
 
     // 취소한 전송의 임시 파일 정리가 끝난 다음에 새 전송을 시작합니다.
     private val fileLock = Mutex()
+
+    override suspend fun cleanupOnStartup(installedVersionCode: Int) {
+        withContext(Dispatchers.IO) {
+            fileLock.withLock {
+                val folder = directory()
+                Files.deleteIfExists(File(folder, PARTIAL_APK).toPath())
+                val apk = File(folder, VERIFIED_APK)
+                if (!apk.isFile) return@withLock
+                // 자동 확인을 건너뛰는 날에도 설치가 끝난 APK는 정리합니다.
+                val version = readAppVersion(apk)
+                if (version == null || version.code <= installedVersionCode) Files.deleteIfExists(apk.toPath())
+            }
+        }
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun download(
@@ -125,6 +143,7 @@ internal class ApkDownloadRepositoryImpl(
                 val apk = File(directory(), VERIFIED_APK)
                 try {
                     if (apk.matches(release)) return@withLock apk
+                    currentCoroutineContext().ensureActive()
                     apk.delete()
                     null
                 } catch (_: IOException) {
@@ -147,7 +166,8 @@ internal class ApkDownloadRepositoryImpl(
                 digest.update(buffer, 0, count)
             }
         }
-        return digest.digest().toHexString() == release.apkSha256 && matchesPackage(this, release)
+        return digest.digest().toHexString() == release.apkSha256 &&
+            readAppVersion(this) == ApkVersion(release.versionCode.toLong(), release.versionName)
     }
 
     private suspend fun downloadToCache(
@@ -159,9 +179,11 @@ internal class ApkDownloadRepositoryImpl(
         val expectedBytes = release.apkSizeBytes
         val folder = directory()
         if (!folder.isDirectory && !folder.mkdirs()) return ApkDownloadState.Failure.STORAGE
-        val partial = File(folder, "sekari.part.apk")
+        val partial = File(folder, PARTIAL_APK)
         val pending = File(folder, VERIFIED_APK)
         try {
+            // 화면이 캐시를 확인하는 동안 다운로드를 눌러도 같은 파일을 다시 받지 않습니다.
+            if (pending.matches(release)) return ApkDownloadState.ReadyToInstall
             val download = try {
                 call.execute()
             } catch (error: IOException) {
@@ -236,6 +258,7 @@ internal class ApkDownloadRepositoryImpl(
     }
 
     private companion object {
+        const val PARTIAL_APK = "sekari.part.apk"
         const val VERIFIED_APK = "verified/sekari.apk"
         val wifiCallbackGrace = 1.seconds
     }

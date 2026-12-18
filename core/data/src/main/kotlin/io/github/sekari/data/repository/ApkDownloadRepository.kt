@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.Flow
 import java.io.File
 
 interface ApkDownloadRepository {
+    suspend fun cleanupOnStartup(installedVersionCode: Int)
+
     fun download(
         release: AppUpdateInfo,
         wifiOnly: Boolean = false,

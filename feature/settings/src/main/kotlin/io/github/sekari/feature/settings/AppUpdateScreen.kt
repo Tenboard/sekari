@@ -99,7 +99,7 @@ internal fun AppUpdateRoute(
     LaunchedEffect(key1 = state) {
         val result = (state as? AppUpdateUiState.Checked)?.result ?: return@LaunchedEffect
         if (result !is AppUpdateCheckResult.Failure) {
-            downloads.discardOtherVersions((result as? AppUpdateCheckResult.Available)?.info)
+            downloads.onUpdateChecked((result as? AppUpdateCheckResult.Available)?.info)
         }
     }
     LaunchedEffect(key1 = update) {

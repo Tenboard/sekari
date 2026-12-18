@@ -193,17 +193,103 @@ class AppUpdateScreenTest {
     }
 
     @Test
-    fun autoDownloadNeedsBothPreferencesAndReusesAVerifiedApk() {
-        val repository = fakeDownloads(verify = { File("verified.apk") }) { error("Unexpected transfer") }
+    fun autoDownloadStillNeedsBothPreferencesWhenNoApkIsCached() {
+        val repository = fakeDownloads(verify = { null }) { error("Unexpected transfer") }
         for (preferences in listOf(AppUpdateSettings(), AppUpdateSettings(checkOnLaunch = false, autoDownload = true))) {
             val downloads = ApkDownloadViewModel(repository, TestUpdateSettings(preferences))
             compose.runOnIdle { downloads.onStartupUpdate(release) }
             compose.runOnIdle { assertNull(downloads.state.value) }
         }
-        val enabled = TestUpdateSettings(AppUpdateSettings(autoDownload = true))
-        val cached = ApkDownloadViewModel(repository, enabled)
-        compose.runOnIdle { cached.onStartupUpdate(release) }
-        compose.runOnIdle { assertEquals(ApkDownloadState.ReadyToInstall, cached.state.value?.status) }
+    }
+
+    @Test
+    fun startupReusesAVerifiedApkEvenWhenAutoDownloadIsDisabled() {
+        val repository = fakeDownloads(verify = { File("verified.apk") }) { error("Unexpected transfer") }
+        for (enabled in listOf(false, true)) {
+            val settings = TestUpdateSettings(AppUpdateSettings(autoDownload = enabled))
+            val downloads = ApkDownloadViewModel(repository, settings)
+            compose.runOnIdle { downloads.onStartupUpdate(release) }
+            compose.runOnIdle { assertEquals(ApkDownloadState.ReadyToInstall, downloads.state.value?.status) }
+        }
+    }
+
+    @Test
+    fun manualCheckAfterRestartOffersInstallWithoutAnotherDownload() {
+        var checks = 0
+        val downloads = ApkDownloadViewModel(
+            settings = TestUpdateSettings(AppUpdateSettings(checkOnLaunch = false)),
+            repository = fakeDownloads(verify = {
+                assertEquals(release, it)
+                checks++
+                File("verified.apk")
+            }) { error("Unexpected transfer") },
+        )
+        compose.runOnIdle { downloads.onUpdateChecked(release) }
+        compose.setContent {
+            val transfer by downloads.state.collectAsStateWithLifecycle()
+            SekariTheme(darkTheme = false) {
+                AppUpdateScreen(
+                    padding = PaddingValues(),
+                    installedVersionName = "0.1.0",
+                    state = AppUpdateUiState.Checked(AppUpdateCheckResult.Available(release), LocalDateTime.now()),
+                    preferences = AppUpdateSettings(checkOnLaunch = false),
+                    onPreferenceChange = { _, _ -> },
+                    download = transfer,
+                    onDownload = downloads::download,
+                    onInstall = {},
+                    onCancel = downloads::cancel,
+                    onCheck = { error("Unexpected lookup") },
+                )
+            }
+        }
+        compose.onNodeWithText("설치하기").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("다운로드").assertDoesNotExist()
+        compose.runOnIdle {
+            downloads.onUpdateChecked(release)
+            assertEquals(1, checks)
+            downloads.onUpdateChecked(null)
+            assertNull(downloads.state.value)
+        }
+    }
+
+    @Test
+    fun aManualCacheMissDoesNotDownloadOrRestoreAnOlderCheck() {
+        val previous = CompletableDeferred<File?>()
+        val newer = release.copy(versionCode = 3, versionName = "0.3.0")
+        val downloads = ApkDownloadViewModel(
+            settings = TestUpdateSettings(AppUpdateSettings(autoDownload = true)),
+            repository = fakeDownloads(verify = {
+                if (it == release) previous.await() else null
+            }) { error("Manual check must not start a transfer") },
+        )
+        compose.runOnIdle {
+            downloads.onUpdateChecked(release)
+            downloads.onUpdateChecked(newer)
+            previous.complete(File("old.apk"))
+        }
+        compose.runOnIdle { assertNull(downloads.state.value) }
+    }
+
+    @Test
+    fun openingDetailsDuringCacheVerificationSharesTheStartupCheck() {
+        val pending = CompletableDeferred<File?>()
+        var checks = 0
+        val downloads = ApkDownloadViewModel(
+            settings = TestUpdateSettings(AppUpdateSettings(autoDownload = true)),
+            repository = fakeDownloads(verify = {
+                checks++
+                pending.await()
+            }) { error("Unexpected transfer") },
+        )
+        compose.runOnIdle {
+            downloads.onStartupUpdate(release)
+            downloads.onUpdateChecked(release)
+            pending.complete(File("verified.apk"))
+        }
+        compose.runOnIdle {
+            assertEquals(1, checks)
+            assertEquals(ApkDownloadState.ReadyToInstall, downloads.state.value?.status)
+        }
     }
 
     @Test
@@ -314,7 +400,7 @@ class AppUpdateScreenTest {
         val finish = CompletableDeferred<Unit>()
         val downloads = ApkDownloadViewModel(
             settings = TestUpdateSettings(),
-            repository = fakeDownloads { requested ->
+            repository = fakeDownloads(verify = { null }) { requested ->
                 assertEquals(release, requested)
                 flow {
                     when (++attempts) {
@@ -398,7 +484,7 @@ class AppUpdateScreenTest {
             assertEquals(1, installRequests)
             downloads.download(release)
             assertEquals(3, attempts)
-            downloads.discardOtherVersions(release.copy(versionCode = 3))
+            downloads.onUpdateChecked(release.copy(versionCode = 3))
             assertNull(downloads.state.value)
         }
     }
@@ -561,6 +647,8 @@ class AppUpdateScreenTest {
         transfer: (AppUpdateInfo) -> Flow<ApkDownloadState>,
     ): ApkDownloadRepository =
         object : ApkDownloadRepository {
+            override suspend fun cleanupOnStartup(installedVersionCode: Int) = error("Unexpected cleanup")
+
             override fun download(
                 release: AppUpdateInfo,
                 wifiOnly: Boolean,

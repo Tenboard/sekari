@@ -9,6 +9,7 @@ import io.github.sekari.data.update.AppUpdateInfo
 import io.github.sekari.settings.AppUpdateSettingsRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,40 +39,61 @@ internal class ApkDownloadViewModel @Inject constructor(
     val state = mutableState.asStateFlow()
     private var job: Job? = null
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     fun onStartupUpdate(release: AppUpdateInfo) {
         if (mutableState.value != null || job?.isActive == true) return
-        job = viewModelScope.launch {
-            settings.settings
-                .map { if (it.checkOnLaunch && it.autoDownload) it.wifiOnly else null }
-                .distinctUntilChanged()
-                .catch { error ->
-                    if (error !is IOException) throw error
-                    emit(null)
-                }.transformLatest { wifiOnly ->
-                    when {
-                        wifiOnly == null -> {
-                            emit(null)
-                        }
+        checkCache(release, allowAutoDownload = true)
+    }
 
-                        repository.verifiedApk(release) != null -> {
-                            emit(ApkDownloadState.ReadyToInstall)
-                        }
-
-                        else -> {
-                            if (!wifiOnly) emit(ApkDownloadState.Downloading(0))
-                            emitAll(repository.download(release, wifiOnly))
-                        }
-                    }
-                }.onEach { status ->
-                    ensureActive()
-                    mutableState.value = if (status == null) {
-                        mutableState.value?.copy(status = null)
-                    } else {
-                        ApkDownloadUiState(release, status)
-                    }
-                }.first { it?.inProgress != true }
+    fun onUpdateChecked(available: AppUpdateInfo?) {
+        // 팝업에서 상세 화면을 열어도 진행 중인 검증이나 전송을 이어갑니다.
+        if (mutableState.value?.release == available) return
+        job?.cancel()
+        if (available == null) {
+            mutableState.value = null
+        } else {
+            checkCache(available, allowAutoDownload = false)
         }
+    }
+
+    private fun checkCache(
+        release: AppUpdateInfo,
+        allowAutoDownload: Boolean,
+    ) {
+        mutableState.value = ApkDownloadUiState(release, null)
+        job = viewModelScope.launch {
+            val cached = repository.verifiedApk(release)
+            currentCoroutineContext().ensureActive()
+            when {
+                cached != null -> mutableState.value = ApkDownloadUiState(release, ApkDownloadState.ReadyToInstall)
+                allowAutoDownload -> autoDownload(release)
+                else -> mutableState.value = null
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun autoDownload(release: AppUpdateInfo) {
+        settings.settings
+            .map { if (it.checkOnLaunch && it.autoDownload) it.wifiOnly else null }
+            .distinctUntilChanged()
+            .catch { error ->
+                if (error !is IOException) throw error
+                emit(null)
+            }.transformLatest { wifiOnly ->
+                if (wifiOnly == null) {
+                    emit(null)
+                } else {
+                    if (!wifiOnly) emit(ApkDownloadState.Downloading(0))
+                    emitAll(repository.download(release, wifiOnly))
+                }
+            }.onEach { status ->
+                currentCoroutineContext().ensureActive()
+                mutableState.value = if (status == null && mutableState.value?.status == null) {
+                    null
+                } else {
+                    ApkDownloadUiState(release, status)
+                }
+            }.first { it?.inProgress != true }
     }
 
     fun download(release: AppUpdateInfo) {
@@ -107,15 +129,10 @@ internal class ApkDownloadViewModel @Inject constructor(
     fun postpone() {
         // 설정이나 캐시를 읽는 동안 '나중에'를 눌러도 뒤늦게 전송하지 않습니다.
         val status = mutableState.value?.status
-        if (status == null) job?.cancel()
-        if (status == ApkDownloadState.WaitingForWifi) cancel()
-    }
-
-    fun discardOtherVersions(available: AppUpdateInfo?) {
-        val current = mutableState.value ?: return
-        if (current.release != available && current.status !is ApkDownloadState.Downloading) {
+        if (status == null) {
             job?.cancel()
             mutableState.value = null
         }
+        if (status == ApkDownloadState.WaitingForWifi) cancel()
     }
 }

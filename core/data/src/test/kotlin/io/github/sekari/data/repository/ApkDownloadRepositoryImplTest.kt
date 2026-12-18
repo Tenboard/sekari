@@ -8,6 +8,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.last
@@ -63,10 +64,9 @@ class ApkDownloadRepositoryImplTest {
     private fun downloads(
         http: OkHttpClient = client,
         folder: File = cache.root,
-    ) = ApkDownloadRepositoryImpl(http, { folder }, { error("Unexpected Wi-Fi check") }) { _, release ->
-        release.versionCode ==
-            info.versionCode
-    }
+        wifi: Flow<WifiDownloadClient?>? = null,
+        version: ApkVersion? = ApkVersion(info.versionCode.toLong(), info.versionName),
+    ) = ApkDownloadRepositoryImpl(http, { folder }, { wifi ?: error("Unexpected Wi-Fi check") }) { version }
 
     @Before
     fun setUp() {
@@ -121,10 +121,64 @@ class ApkDownloadRepositoryImplTest {
         }
 
     @Test
+    fun aNewProcessReusesTheVerifiedApkWithoutAnotherHttpRequest() =
+        runBlocking {
+            server.enqueue(MockResponse.Builder().body(Buffer().write(bytes)).build())
+            assertEquals(ApkDownloadState.ReadyToInstall, repository.download(info).last())
+            val reopened = downloads(client.newBuilder().addInterceptor { error("Unexpected transfer") }.build())
+            reopened.cleanupOnStartup(installedVersionCode = 1)
+            assertEquals(pending, reopened.verifiedApk(info))
+            assertEquals(listOf(ApkDownloadState.ReadyToInstall), reopened.download(info).toList())
+            assertEquals(1, server.requestCount)
+            assertArrayEquals(bytes, pending.readBytes())
+        }
+
+    @Test
+    fun startupRemovesInterruptedAndInstalledFilesButPreservesANewerApk() =
+        runBlocking {
+            val unrelated = cache.newFile("other.tmp")
+            pending.parentFile!!.mkdirs()
+            pending.writeBytes(bytes)
+            partial.writeText("interrupted")
+            repository.cleanupOnStartup(installedVersionCode = 1)
+            assertFalse(partial.exists())
+            assertTrue(pending.exists())
+            for (installed in listOf(2, 3)) {
+                pending.writeBytes(bytes)
+                repository.cleanupOnStartup(installed)
+                assertFalse(pending.exists())
+            }
+            pending.writeBytes(bytes)
+            downloads(version = null).cleanupOnStartup(installedVersionCode = 1)
+            assertFalse(pending.exists())
+            assertTrue(unrelated.exists())
+            assertEquals(0, server.requestCount)
+        }
+
+    @Test
+    fun aDifferentReleaseOrPackageCannotReuseThePreviousFile() =
+        runBlocking {
+            pending.parentFile!!.mkdirs()
+            for (update in listOf(
+                info.copy(versionCode = 3),
+                info.copy(versionName = "0.3.0"),
+                info.copy(apkSha256 = "00".repeat(32)),
+                info.copy(apkSizeBytes = 1),
+            )) {
+                pending.writeBytes(bytes)
+                assertEquals(null, repository.verifiedApk(update))
+                assertFalse(pending.exists())
+            }
+            pending.writeBytes(bytes)
+            assertEquals(null, downloads(version = null).verifiedApk(info))
+            assertFalse(pending.exists())
+        }
+
+    @Test
     fun wifiOnlyWaitsForWifiClearsPartialOnLossAndRestartsWhenWifiReturns() =
         runBlocking {
             val wifi = MutableStateFlow<WifiDownloadClient?>(null)
-            val downloads = ApkDownloadRepositoryImpl(client, { cache.root }, { wifi }) { _, _ -> true }
+            val downloads = downloads(wifi = wifi)
             server.enqueue(
                 MockResponse
                     .Builder()
@@ -171,7 +225,7 @@ class ApkDownloadRepositoryImplTest {
                     throw IOException("Wi-Fi disconnected")
                 }.build()
             val wifi = MutableStateFlow<WifiDownloadClient?>(WifiDownloadClient(disconnected) { true })
-            val downloads = ApkDownloadRepositoryImpl(client, { cache.root }, { wifi }) { _, _ -> true }
+            val downloads = downloads(wifi = wifi)
             server.enqueue(MockResponse.Builder().body(Buffer().write(bytes)).build())
             val events = Channel<ApkDownloadState>(Channel.UNLIMITED)
             val job = launch {
@@ -196,7 +250,7 @@ class ApkDownloadRepositoryImplTest {
     fun wifiOnlyDiscardsATruncatedBodyAndWaitsWhenTheNetworkIsNoLongerCurrent() =
         runBlocking {
             val wifi = MutableStateFlow(WifiDownloadClient(client) { false })
-            val downloads = ApkDownloadRepositoryImpl(client, { cache.root }, { wifi }) { _, _ -> true }
+            val downloads = downloads(wifi = wifi)
             server.enqueue(
                 MockResponse
                     .Builder()
@@ -235,7 +289,7 @@ class ApkDownloadRepositoryImplTest {
                     throw IOException("Wi-Fi disconnected")
                 }.build()
             val wifi = MutableStateFlow(WifiDownloadClient(failed) { true })
-            val downloads = ApkDownloadRepositoryImpl(client, { cache.root }, { wifi }) { _, _ -> true }
+            val downloads = downloads(wifi = wifi)
             val states = mutableListOf<ApkDownloadState>()
             val job = launch { downloads.download(info, wifiOnly = true).toList(states) }
             withTimeout(5.seconds) {
@@ -259,7 +313,7 @@ class ApkDownloadRepositoryImplTest {
             )) {
                 val failed = client.newBuilder().addInterceptor { throw error }.build()
                 val wifi = MutableStateFlow(WifiDownloadClient(failed) { true })
-                val downloads = ApkDownloadRepositoryImpl(client, { cache.root }, { wifi }) { _, _ -> true }
+                val downloads = downloads(wifi = wifi)
                 val final = withTimeout(5.seconds) { downloads.download(info, wifiOnly = true).last() }
                 assertEquals(expected, final)
                 assertEquals(0, wifi.subscriptionCount.value)
@@ -270,7 +324,7 @@ class ApkDownloadRepositoryImplTest {
     @Test
     fun unavailableWifiMonitorNeverFallsBackToAnUnrestrictedDownload() =
         runBlocking {
-            val downloads = ApkDownloadRepositoryImpl(client, { cache.root }, { flow { throw IOException() } }) { _, _ -> true }
+            val downloads = downloads(wifi = flow { throw IOException() })
             assertEquals(ApkDownloadState.Failure.NETWORK, downloads.download(info, wifiOnly = true).last())
             assertEquals(0, server.requestCount)
         }
@@ -279,7 +333,7 @@ class ApkDownloadRepositoryImplTest {
     fun wifiOnlyStopsWatchingAfterAnHttpFailure() =
         runBlocking {
             val wifi = MutableStateFlow(WifiDownloadClient(client) { error("HTTP errors are final") })
-            val downloads = ApkDownloadRepositoryImpl(client, { cache.root }, { wifi }) { _, _ -> true }
+            val downloads = downloads(wifi = wifi)
             server.enqueue(MockResponse.Builder().code(404).build())
             val final = withTimeout(5.seconds) { downloads.download(info, wifiOnly = true).last() }
             assertEquals(ApkDownloadState.Failure.INVALID_RESPONSE, final)

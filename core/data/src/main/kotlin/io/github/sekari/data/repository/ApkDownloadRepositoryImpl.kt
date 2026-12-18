@@ -5,12 +5,14 @@ import androidx.core.content.pm.PackageInfoCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.sekari.data.update.ApkDownloadState
 import io.github.sekari.data.update.AppUpdateInfo
+import io.github.sekari.data.update.WifiDownloadClient
 import io.github.sekari.data.update.createAppUpdateHttpClient
 import io.github.sekari.data.update.releaseApkUrl
 import io.github.sekari.data.update.wifiDownloadClients
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -41,7 +43,7 @@ import kotlin.time.Duration.Companion.seconds
 internal class ApkDownloadRepositoryImpl(
     private val client: OkHttpClient,
     private val directory: () -> File,
-    private val wifiClients: (OkHttpClient) -> Flow<OkHttpClient?>,
+    private val wifiClients: (OkHttpClient) -> Flow<WifiDownloadClient?>,
     private val matchesPackage: (File, AppUpdateInfo) -> Boolean,
 ) : ApkDownloadRepository {
     @Inject constructor(
@@ -71,7 +73,7 @@ internal class ApkDownloadRepositoryImpl(
         release: AppUpdateInfo,
         wifiOnly: Boolean,
     ): Flow<ApkDownloadState> {
-        if (!wifiOnly) return transfer(release, client)
+        if (!wifiOnly) return transfer(release)
         return wifiClients(client)
             .transformLatest { wifi ->
                 if (wifi == null) {
@@ -91,7 +93,7 @@ internal class ApkDownloadRepositoryImpl(
 
     private fun transfer(
         release: AppUpdateInfo,
-        http: OkHttpClient,
+        wifi: WifiDownloadClient? = null,
     ): Flow<ApkDownloadState> =
         channelFlow {
             val request = Request
@@ -99,10 +101,10 @@ internal class ApkDownloadRepositoryImpl(
                 .url(releaseApkUrl(release.versionName))
                 .header("Accept-Encoding", "identity")
                 .build()
-            val call = http.newCall(request)
+            val call = (wifi?.http ?: client).newCall(request)
             val transfer = launch(Dispatchers.IO) {
                 fileLock.withLock {
-                    val result = downloadToCache(call, release) { bytes ->
+                    val result = downloadToCache(call, release, wifi) { bytes ->
                         trySend(ApkDownloadState.Downloading(bytes))
                     }
                     send(result)
@@ -151,6 +153,7 @@ internal class ApkDownloadRepositoryImpl(
     private suspend fun downloadToCache(
         call: Call,
         release: AppUpdateInfo,
+        wifi: WifiDownloadClient?,
         onProgress: (Long) -> Unit,
     ): ApkDownloadState {
         val expectedBytes = release.apkSizeBytes
@@ -162,7 +165,7 @@ internal class ApkDownloadRepositoryImpl(
             val download = try {
                 call.execute()
             } catch (error: IOException) {
-                return error.networkFailure()
+                return error.networkFailure(wifi)
             }
             download.use { response ->
                 if (!response.isFullDownload(expectedBytes)) return ApkDownloadState.Failure.INVALID_RESPONSE
@@ -176,7 +179,7 @@ internal class ApkDownloadRepositoryImpl(
                         val count = try {
                             source.read(buffer)
                         } catch (error: IOException) {
-                            return error.networkFailure()
+                            return error.networkFailure(wifi)
                         }
                         if (count < 0) break
                         if (count > expectedBytes - received) return ApkDownloadState.Failure.INVALID_RESPONSE
@@ -214,14 +217,26 @@ internal class ApkDownloadRepositoryImpl(
             (header("Content-Encoding") ?: "identity").equals("identity", ignoreCase = true)
     }
 
-    private fun IOException.networkFailure() =
-        when (this) {
+    private suspend fun IOException.networkFailure(wifi: WifiDownloadClient?): ApkDownloadState {
+        if (wifi != null) {
+            // 소켓 오류가 먼저 오면 transformLatest가 연결 변경을 받아 전송을 취소할 시간을 줍니다.
+            delay(wifiCallbackGrace)
+            // 콜백이 더 늦어져도 전송에 사용한 Wi-Fi가 사라졌다면 감시를 유지합니다.
+            try {
+                if (!wifi.isCurrent()) return ApkDownloadState.WaitingForWifi
+            } catch (_: SecurityException) {
+                return ApkDownloadState.Failure.NETWORK
+            }
+        }
+        return when (this) {
             is InterruptedIOException -> ApkDownloadState.Failure.TIMEOUT
             is ProtocolException -> ApkDownloadState.Failure.INVALID_RESPONSE
             else -> ApkDownloadState.Failure.NETWORK
         }
+    }
 
     private companion object {
         const val VERIFIED_APK = "verified/sekari.apk"
+        val wifiCallbackGrace = 1.seconds
     }
 }

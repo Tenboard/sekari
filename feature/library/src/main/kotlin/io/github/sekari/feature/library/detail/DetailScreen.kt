@@ -6,6 +6,8 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,11 +37,15 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,6 +66,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -68,6 +76,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -125,6 +134,8 @@ internal fun DetailScreen(
     onOpenLink: suspend (platform: String, url: String) -> Boolean,
     onLinkOpened: suspend (title: String, link: PlatformLinkOption, selectionLabel: String?) -> Boolean = { _, _, _ -> true },
     recentRangeId: Long? = null,
+    onAddNext: (NextHoldingRequest) -> Unit = {},
+    onUndoNext: (AddedHolding) -> Unit = {},
     onAddFirstRange: (editionId: Long, linkId: Long, range: LongRange, unit: LibraryHoldingUnit?) -> Unit = { _, _, _, _ -> },
     onUpdateHoldingRange: (
         editionId: Long,
@@ -166,13 +177,27 @@ internal fun DetailScreen(
     var editingEditionId by rememberSaveable { mutableStateOf<Long?>(null) }
     var activeEdit by rememberSaveable { mutableStateOf<DetailEdit?>(null) }
     var editingWorkId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var nextLinkIds by rememberSaveable { mutableStateOf(longArrayOf()) }
     val workId = detail?.summary?.workId
+    var added by remember(workId) { mutableStateOf<AddedHolding?>(null) }
+
+    val openEditor: (DetailEdit) -> Unit = { edit ->
+        added = null
+        editingWorkId = workId
+        if (edit != DetailEdit.WORK_INFO) {
+            editingEditionId = edition?.id
+            selectedEditionId = editingEditionId
+        }
+        activeEdit = edit
+    }
+
     val editingSelectedEdition = edition != null && edition.id == editingEditionId
     val editorToShow = activeEdit?.takeIf { edit ->
         detail != null && editingWorkId == workId && when (edit) {
             DetailEdit.WORK_INFO -> true
             DetailEdit.PLATFORM -> editingEditionId == null || editingSelectedEdition
-            DetailEdit.ADD_RANGE -> canAddRange && editingSelectedEdition
+            DetailEdit.ADD_RANGE, DetailEdit.ADD_NEXT -> canAddRange && editingSelectedEdition
+            DetailEdit.UNDO_NEXT -> false
             DetailEdit.EDIT_RANGE, DetailEdit.EDIT_LINK -> editingSelectedEdition
         }
     }
@@ -182,13 +207,33 @@ internal fun DetailScreen(
         if (saveState is DetailSaveState.Saved) {
             if (activeEdit == saveState.edit) {
                 activeEdit = null
+                added = saveState.added
                 saveState.selectedEditionId?.let { selectedEditionId = it }
                 if (saveState.edit == DetailEdit.WORK_INFO) {
                     scope.launch { snackbar.showSnackbar(message = "작품 정보를 수정했어요.") }
                 }
             }
+            if (saveState.edit == DetailEdit.UNDO_NEXT) {
+                scope.launch { snackbar.showSnackbar(message = "추가를 취소했어요.") }
+            }
+            onClearSaveResult(saveState)
+        } else if (saveState is DetailSaveState.Failed && saveState.edit == DetailEdit.UNDO_NEXT) {
+            scope.launch { snackbar.showSnackbar(message = saveState.message) }
             onClearSaveResult(saveState)
         }
+    }
+    LaunchedEffect(key1 = added) {
+        val last = added ?: return@LaunchedEffect
+        val request = last.request
+        val number = "${request.number}${request.unitLabel}"
+        val particle = if (request.unitLabel == "화") "를" else "을"
+        val result = snackbar.showSnackbar(
+            message = "${platformLabel(request.platform)}에 $number$particle 추가했어요.",
+            actionLabel = "실행 취소",
+            duration = SnackbarDuration.Long,
+        )
+        added = null
+        if (result == SnackbarResult.ActionPerformed) onUndoNext(last)
     }
     LaunchedEffect(key1 = groupingError) {
         if (groupingError != null) {
@@ -230,14 +275,7 @@ internal fun DetailScreen(
                     onChooseGrouping = { choosingGrouping = true },
                     onMerge = onMerge,
                     onDelete = { detail?.summary?.let(onRequestDelete) },
-                    onEdit = { edit ->
-                        editingWorkId = workId
-                        if (edit != DetailEdit.WORK_INFO) {
-                            editingEditionId = edition?.id
-                            selectedEditionId = editingEditionId
-                        }
-                        activeEdit = edit
-                    },
+                    onEdit = openEditor,
                 )
             },
             snackbarHost = {
@@ -269,7 +307,15 @@ internal fun DetailScreen(
                         listState = listState,
                         page = page,
                         onPageChange = { page = it },
-                        onSelectEdition = { selectedEditionId = it },
+                        onSelectEdition = {
+                            if (it != edition?.id) added = null
+                            selectedEditionId = it
+                        },
+                        added = added,
+                        onAddNext = { row ->
+                            nextLinkIds = row.sources.map { it.holding.linkId }.toLongArray()
+                            openEditor(DetailEdit.ADD_NEXT)
+                        },
                         savedCoverFile = savedCoverFile,
                         openingRow = openingLink?.row,
                         onOpenLink = { row, link ->
@@ -366,6 +412,20 @@ internal fun DetailScreen(
             )
         }
 
+        DetailEdit.ADD_NEXT -> if (edition != null) {
+            NextHoldingDialog(
+                edition = edition,
+                linkIds = nextLinkIds,
+                unitLabel = unitLabel,
+                saving = saving,
+                saveError = failure?.message,
+                onClearSaveError = clearError,
+                onSave = onAddNext,
+                shareNotice = shareNotice,
+                onDismiss = dismissEditor,
+            )
+        }
+
         DetailEdit.PLATFORM -> AddPlatformDialog(
             initialUnit = if (editingEditionId == null) LibraryHoldingUnit.VOLUME else edition?.unit,
             onSave = onAddPlatform,
@@ -404,7 +464,7 @@ internal fun DetailScreen(
             )
         }
 
-        null -> Unit
+        DetailEdit.UNDO_NEXT, null -> Unit
     }
     if (hasIncomingShare && !saving) {
         IncomingShareDialog(
@@ -430,6 +490,8 @@ private fun WorkDetailContent(
     page: Long,
     onPageChange: (Long) -> Unit,
     onSelectEdition: (Long) -> Unit,
+    added: AddedHolding?,
+    onAddNext: (HoldingRow) -> Unit,
     savedCoverFile: (String) -> File?,
     openingRow: HoldingRow?,
     onOpenLink: (HoldingRow, PlatformLinkOption) -> Unit,
@@ -494,6 +556,9 @@ private fun WorkDetailContent(
                     unitLabel = unitLabel,
                     grouping = grouping,
                     isOpening = row == openingRow,
+                    justAdded = added != null && row.ranges.any { added.request.number in it } &&
+                        row.sources.any { it.holding.linkId == added.request.linkId },
+                    onAddNext = if (edition.unit != null) ({ onAddNext(row) }) else null,
                     onOpenLink = { link -> onOpenLink(row, link) },
                 )
                 Spacer(modifier = Modifier.height(4.dp))
@@ -659,6 +724,8 @@ private fun HoldingListItem(
     unitLabel: String,
     grouping: HoldingGrouping,
     isOpening: Boolean,
+    justAdded: Boolean,
+    onAddNext: (() -> Unit)?,
     onOpenLink: (PlatformLinkOption) -> Unit,
 ) {
     val platforms = row.sources
@@ -668,22 +735,52 @@ private fun HoldingListItem(
     val links = row.platformLinkOptions(platformPriority)
     var choosingLink by rememberSaveable(links) { mutableStateOf(false) }
     val singleLink = links.singleOrNull()
-    val action = if (links.isEmpty()) {
-        Modifier
-    } else {
-        Modifier.clickable(role = Role.Button) {
-            if (singleLink == null) choosingLink = true else onOpenLink(singleLink)
-        }
-    }
     val platformFirst = grouping == HoldingGrouping.PLATFORM
     val numbers = row.ranges.rangeLabel(unitLabel)
     ListItem(
         modifier = Modifier
             .clip(MaterialTheme.shapes.small)
-            .then(action),
+            .holdingActions(
+                hasLink = links.isNotEmpty(),
+                unitLabel = unitLabel,
+                onAddNext = onAddNext,
+            ) {
+                if (singleLink == null) choosingLink = true else onOpenLink(singleLink)
+            },
+        verticalAlignment = if (platformFirst) Alignment.CenterVertically else ListItemDefaults.verticalAlignment(),
+        colors = ListItemDefaults.colors(
+            containerColor = if (justAdded) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface,
+        ),
         supportingContent = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(text = if (platformFirst) numbers else platforms)
+                if (justAdded && platformFirst) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // ListItem treats different first and last baselines as multiple supporting lines.
+                        Text(
+                            text = numbers,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .alignByBaseline(),
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Surface(
+                            modifier = Modifier.alignByBaseline(),
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = MaterialTheme.shapes.extraLarge,
+                        ) {
+                            Text(
+                                text = "+1$unitLabel",
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp, vertical = 1.dp)
+                                    .graphicsLayer { translationY = -1.dp.toPx() },
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                } else {
+                    Text(text = if (platformFirst) numbers else platforms)
+                }
                 if (row.isRecent) {
                     Text(
                         text = "방금 추가한 범위예요",
@@ -703,7 +800,10 @@ private fun HoldingListItem(
                     strokeWidth = 2.dp,
                 )
 
-                links.isNotEmpty() -> AppIcon(symbol = AppSymbol.NEXT)
+                links.isNotEmpty() -> AppIcon(
+                    symbol = AppSymbol.NEXT,
+                    modifier = Modifier.testTag("holdingChevron"),
+                )
             }
         },
     ) {
@@ -722,6 +822,32 @@ private fun HoldingListItem(
             },
         )
     }
+}
+
+private fun Modifier.holdingActions(
+    hasLink: Boolean,
+    unitLabel: String,
+    onAddNext: (() -> Unit)?,
+    onOpen: () -> Unit,
+): Modifier {
+    val label = "다음 $unitLabel 추가"
+    if (hasLink) {
+        return combinedClickable(
+            role = Role.Button,
+            onClick = onOpen,
+            onLongClickLabel = label.takeIf { onAddNext != null },
+            onLongClick = onAddNext,
+        )
+    }
+    if (onAddNext == null) return this
+    // A holding without a URL has no tap action to announce or launch.
+    return pointerInput(onAddNext) { detectTapGestures(onLongPress = { onAddNext() }) }
+        .semantics(mergeDescendants = true) {
+            onLongClick(label = label) {
+                onAddNext()
+                true
+            }
+        }
 }
 
 internal fun LibraryPlatformHolding.rangeLabel(unitLabel: String): String = numberRanges.rangeLabel(unitLabel)

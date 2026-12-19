@@ -289,6 +289,32 @@ class WorkDetailRepositoryTest {
         }
 
     @Test
+    fun nextHoldingRejectsStaleNumbersAcrossPlatformsAndUndoChecksTheExactRow() =
+        runBlocking {
+            val work = dao.insertWork(Work(title = "다음 화", kind = "COMIC"))
+            val edition = dao.insertEdition(Edition(workId = work, unit = EditionUnit.EPISODE))
+            val volume = dao.insertEdition(Edition(workId = work, unit = EditionUnit.VOLUME))
+            val ridi = dao.insertLink(PlatformLink(editionId = edition, platform = "RIDI"))
+            val series = dao.insertLink(PlatformLink(editionId = edition, platform = "NAVER_SERIES"))
+            val book = dao.insertLink(PlatformLink(editionId = volume, platform = "RIDI"))
+            repository.addHoldingRange(work, edition, ridi, 42L..42L)
+            repository.addHoldingRange(work, edition, series, 1L..28L)
+            repository.addNextHolding(work, volume, book, 1)
+            val first = repository.addNextHolding(work, edition, series, 43)
+            val stale = runCatching { repository.addNextHolding(work, edition, ridi, 43) }
+            assertTrue(stale.exceptionOrNull() is IllegalArgumentException)
+            assertEquals(listOf(42L), dao.findHoldingRanges(edition, "RIDI").map { it.endNumber })
+            repository.undoNextHolding(work, edition, series, first, 43)
+            assertEquals(listOf(28L), dao.findHoldingRanges(edition, "NAVER_SERIES").map { it.endNumber })
+
+            val added = repository.addNextHolding(work, edition, series, 43)
+            repository.updateHoldingRange(work, edition, series, mapOf(added to 43L..43L), 43L..44L)
+            val edited = runCatching { repository.undoNextHolding(work, edition, series, added, 43) }
+            assertTrue(edited.exceptionOrNull() is IllegalArgumentException)
+            assertEquals(44L, dao.findHoldingRanges(edition, "NAVER_SERIES").single { it.id == added }.endNumber)
+        }
+
+    @Test
     fun correctsTheLatestRangeAloneAndThenEditsAdjacentRangesAsOne() =
         runBlocking {
             val work = dao.insertWork(Work(title = "범위 정정", kind = "COMIC"))

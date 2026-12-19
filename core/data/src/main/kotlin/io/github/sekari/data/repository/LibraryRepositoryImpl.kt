@@ -139,6 +139,38 @@ internal class LibraryRepositoryImpl @Inject constructor(
             dao.insertHoldingRange(holding)
         }
 
+    override suspend fun addNextHolding(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        number: Long,
+    ): Long =
+        database.withTransaction {
+            requireNotNull(dao.findPlatformForHoldingRange(workId, editionId, linkId)) {
+                "보유 범위를 추가할 단위와 플랫폼 항목을 다시 확인해 주세요."
+            }
+            // The number must still be the one confirmed, even if another platform was updated.
+            require(number > 0 && (dao.highestHoldingNumber(editionId) ?: 0L) == number - 1) {
+                "보유 범위가 바뀌었어요. 추가할 번호를 다시 확인해 주세요."
+            }
+            dao.insertHoldingRange(HoldingRange(platformLinkId = linkId, startNumber = number, endNumber = number))
+        }
+
+    override suspend fun undoNextHolding(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        rangeId: Long,
+        number: Long,
+    ) {
+        database.withTransaction {
+            require(
+                dao.findPlatformForHoldingRange(workId, editionId, linkId) != null &&
+                    dao.deleteSingleHolding(rangeId, linkId, number) == 1,
+            ) { "보유 범위가 바뀌어 추가를 취소할 수 없어요." }
+        }
+    }
+
     override suspend fun addFirstHoldingRange(
         workId: Long,
         editionId: Long,

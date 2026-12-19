@@ -59,6 +59,21 @@ internal class TestRegistrationRepository(
         range: LongRange,
     ): Nothing = error("이 테스트에서 보유 범위 추가가 호출됐습니다.")
 
+    override suspend fun addNextHolding(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        number: Long,
+    ): Nothing = error("이 테스트에서 다음 번호 추가가 호출됐습니다.")
+
+    override suspend fun undoNextHolding(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        rangeId: Long,
+        number: Long,
+    ): Nothing = error("이 테스트에서 다음 번호 추가 취소가 호출됐습니다.")
+
     override suspend fun addFirstHoldingRange(
         workId: Long,
         editionId: Long,

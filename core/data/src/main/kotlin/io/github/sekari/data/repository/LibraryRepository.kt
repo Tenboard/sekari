@@ -52,6 +52,21 @@ interface LibraryRepository {
         range: LongRange,
     ): Long
 
+    suspend fun addNextHolding(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        number: Long,
+    ): Long
+
+    suspend fun undoNextHolding(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        rangeId: Long,
+        number: Long,
+    )
+
     suspend fun addFirstHoldingRange(
         workId: Long,
         editionId: Long,

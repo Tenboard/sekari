@@ -53,6 +53,8 @@ fun DetailRoute(
         hasIncomingShare = hasIncomingShare && deletionState == WorkDeletionState.Idle,
         onKeepCurrentDraft = onKeepCurrentDraft,
         onAddRange = model::addHoldingRange,
+        onAddNext = model::addNextHolding,
+        onUndoNext = model::undoNextHolding,
         onAddFirstRange = model::addFirstHoldingRange,
         onUpdateHoldingRange = model::updateHoldingRange,
         recentRangeId = recentRangeId,

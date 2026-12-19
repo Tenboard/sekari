@@ -16,7 +16,20 @@ internal sealed interface DetailState {
     data object Error : DetailState
 }
 
-internal enum class DetailEdit { WORK_INFO, ADD_RANGE, EDIT_RANGE, PLATFORM, EDIT_LINK }
+internal enum class DetailEdit { WORK_INFO, ADD_RANGE, ADD_NEXT, UNDO_NEXT, EDIT_RANGE, PLATFORM, EDIT_LINK }
+
+internal data class NextHoldingRequest(
+    val editionId: Long,
+    val linkId: Long,
+    val platform: String,
+    val number: Long,
+    val unitLabel: String,
+)
+
+internal data class AddedHolding(
+    val request: NextHoldingRequest,
+    val rangeId: Long,
+)
 
 internal sealed interface DetailSaveState {
     data object Idle : DetailSaveState
@@ -28,6 +41,7 @@ internal sealed interface DetailSaveState {
     data class Saved(
         val edit: DetailEdit,
         val selectedEditionId: Long? = null,
+        val added: AddedHolding? = null,
     ) : DetailSaveState
 
     data class Failed(

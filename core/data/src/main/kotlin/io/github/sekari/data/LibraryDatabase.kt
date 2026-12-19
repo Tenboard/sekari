@@ -315,6 +315,27 @@ interface LibraryDao {
         platform: String,
     ): List<HoldingRange>
 
+    @Query(
+        """
+        SELECT MAX(r.endNumber) FROM holding_ranges r
+        JOIN platform_links l ON l.id = r.platformLinkId
+        WHERE l.editionId = :editionId
+        """,
+    )
+    suspend fun highestHoldingNumber(editionId: Long): Long?
+
+    @Query(
+        """
+        DELETE FROM holding_ranges
+        WHERE id = :rangeId AND platformLinkId = :linkId AND startNumber = :number AND endNumber = :number
+        """,
+    )
+    suspend fun deleteSingleHolding(
+        rangeId: Long,
+        linkId: Long,
+        number: Long,
+    ): Int
+
     @Query("SELECT EXISTS (SELECT 1 FROM holding_ranges WHERE platformLinkId = :linkId)")
     suspend fun hasHoldingRanges(linkId: Long): Boolean
 

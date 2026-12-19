@@ -49,7 +49,7 @@ internal fun EditPlatformLinkDialog(
     }
 
     DetailAddDialog(
-        title = "플랫폼 링크 수정",
+        title = { Text(text = "플랫폼 링크 수정") },
         saving = saving,
         canSave = selected != null && !selectionChanged && !input.tooLong && urlChanged,
         error = error,
@@ -59,7 +59,7 @@ internal fun EditPlatformLinkDialog(
         confirmLabel = "저장",
     ) { enabled ->
         HoldingLinkChoices(
-            edition = edition,
+            holdingsByPlatform = edition.holdingsByPlatform,
             unitLabel = unitLabel,
             selectedId = linkId.takeUnless { selectionChanged },
             enabled = enabled,

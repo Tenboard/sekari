@@ -15,7 +15,36 @@ data class LibraryUnitHoldings(
         .flatten()
         .flatMap(LibraryPlatformHolding::numberRanges)
         .countDistinctOwnedNumbers()
+
+    fun nextHolding(): NextHolding? {
+        if (unit == null) return null
+        var highest = 0L
+        var source: String? = null
+        for ((platform, holdings) in holdingsByPlatform) {
+            for (holding in holdings) {
+                val last = holding.numberRanges.maxOfOrNull { it.last } ?: continue
+                if (last > highest) {
+                    highest = last
+                    source = platform
+                }
+            }
+        }
+        return if (highest == Long.MAX_VALUE) null else NextHolding(highest + 1, source)
+    }
+
+    fun rangesAfterAdding(
+        platform: String,
+        number: Long,
+    ): List<LongRange> {
+        val current = holdingsByPlatform.getValue(platform).flatMap(LibraryPlatformHolding::numberRanges)
+        return (current + listOf(number..number)).summarizeOwnedRanges().ranges
+    }
 }
+
+data class NextHolding(
+    val number: Long,
+    val previousPlatform: String?,
+)
 
 enum class LibraryHoldingUnit(
     val label: String,

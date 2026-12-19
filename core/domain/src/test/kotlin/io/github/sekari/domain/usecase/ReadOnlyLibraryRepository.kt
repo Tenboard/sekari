@@ -57,6 +57,21 @@ internal abstract class ReadOnlyLibraryRepository : LibraryRepository {
         range: LongRange,
     ): Nothing = error("Unexpected write")
 
+    override suspend fun addNextHolding(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        number: Long,
+    ): Nothing = error("Unexpected write")
+
+    override suspend fun undoNextHolding(
+        workId: Long,
+        editionId: Long,
+        linkId: Long,
+        rangeId: Long,
+        number: Long,
+    ): Nothing = error("Unexpected write")
+
     override suspend fun addFirstHoldingRange(
         workId: Long,
         editionId: Long,

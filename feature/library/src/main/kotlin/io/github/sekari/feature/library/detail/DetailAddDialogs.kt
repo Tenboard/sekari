@@ -63,7 +63,7 @@ internal fun AddPlatformDialog(
         else -> null
     }
     DetailAddDialog(
-        title = "플랫폼 추가",
+        title = { Text(text = "플랫폼 추가") },
         saving = saving,
         canSave = platform != Platform.UNKNOWN && inputError == null && (link.text.isNotBlank() || range != null),
         error = inputError ?: saveError,
@@ -177,7 +177,7 @@ internal fun DetailRangeFields(
 
 @Composable
 internal fun DetailAddDialog(
-    title: String,
+    title: @Composable () -> Unit,
     saving: Boolean,
     canSave: Boolean,
     error: String?,
@@ -191,7 +191,7 @@ internal fun DetailAddDialog(
         onDismissRequest = { if (!saving) onDismiss() },
         title = {
             Column {
-                Text(text = title)
+                title()
                 shareNotice()
             }
         },

@@ -52,7 +52,7 @@ internal fun AddHoldingRangeDialog(
     val range = rangeInput.numbers
 
     DetailAddDialog(
-        title = "보유 범위 추가",
+        title = { Text(text = "보유 범위 추가") },
         saving = saving,
         canSave = selected != null && range != null,
         error = rangeInput.error ?: saveError,
@@ -61,7 +61,7 @@ internal fun AddHoldingRangeDialog(
         onDismiss = onDismiss,
     ) { enabled ->
         HoldingLinkChoices(
-            edition = edition,
+            holdingsByPlatform = edition.holdingsByPlatform,
             unitLabel = unitLabel,
             selectedId = selected,
             enabled = enabled,
@@ -83,7 +83,7 @@ internal fun AddHoldingRangeDialog(
 
 @Composable
 internal fun HoldingLinkChoices(
-    edition: LibraryUnitHoldings,
+    holdingsByPlatform: Map<String, List<LibraryPlatformHolding>>,
     unitLabel: String,
     selectedId: Long?,
     enabled: Boolean,
@@ -91,7 +91,7 @@ internal fun HoldingLinkChoices(
     onSelect: (LibraryPlatformHolding) -> Unit,
 ) {
     Column(modifier = Modifier.selectableGroup()) {
-        edition.holdingsByPlatform.forEach { (platform, holdings) ->
+        holdingsByPlatform.forEach { (platform, holdings) ->
             val originalUrlCounts = remember(holdings) { holdings.groupingBy { it.originalUrl }.eachCount() }
 
             fun addressFor(holding: LibraryPlatformHolding): DisplayedLinkAddress {

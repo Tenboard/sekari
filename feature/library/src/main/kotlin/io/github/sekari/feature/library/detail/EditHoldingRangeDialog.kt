@@ -85,7 +85,7 @@ internal fun EditHoldingRangeDialog(
     }
 
     DetailAddDialog(
-        title = "보유 범위 수정",
+        title = { Text(text = "보유 범위 수정") },
         saving = saving,
         canSave = submit != null,
         error = if (selectionChanged && !saving) "보유 범위가 변경됐어요. 수정할 범위를 다시 선택해 주세요." else rangeInput.error ?: saveError,

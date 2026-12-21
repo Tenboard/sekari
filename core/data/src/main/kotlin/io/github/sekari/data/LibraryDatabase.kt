@@ -230,7 +230,17 @@ interface LibraryDao {
     @Query("DELETE FROM editions WHERE workId IN (:ids)")
     suspend fun deleteEditionsForWorks(ids: List<Long>)
 
-    @Query("DELETE FROM work_merge_commits WHERE keptWorkId IN (:ids)")
+    // A stale deletion request for an already merged work must not break the chain to a live work.
+    @Query(
+        """
+        WITH RECURSIVE mergedWorks(id) AS (
+            SELECT id FROM works WHERE id IN (:ids)
+            UNION
+            SELECT c.movedWorkId FROM work_merge_commits c JOIN mergedWorks w ON c.keptWorkId = w.id
+        )
+        DELETE FROM work_merge_commits WHERE keptWorkId IN (SELECT id FROM mergedWorks)
+        """,
+    )
     suspend fun deleteMergeCommitsForWorks(ids: List<Long>)
 
     @Query("DELETE FROM works WHERE id IN (:ids)")

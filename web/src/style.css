@@ -1,0 +1,286 @@
+@import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
+
+:root {
+    --green: #00783f;
+    --line: #c4e5d9;
+    --gutter: min(3.85vw, 3.5rem);
+    font-family: "Pretendard Variable", system-ui, sans-serif;
+    color: #0c1713;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+    letter-spacing: -.025em;
+    scroll-behavior: smooth;
+    scroll-padding-top: 1rem;
+}
+
+* { box-sizing: border-box; }
+body, h1, h2, p, ol { margin: 0; }
+a { color: inherit; text-decoration: none; }
+button { background: none; color: inherit; padding: 0; border: 0; font: inherit; }
+button, summary { cursor: pointer; }
+:focus-visible { outline: 3px solid #007158; outline-offset: 4px; }
+.wrap { width: min(100%, 90.5rem); margin-inline: auto; }
+
+.icon, .guides a::after, .next::after, .text-link::after, #install .text-link::before {
+    content: "";
+    display: inline-block;
+    flex: none;
+    width: 1.3em;
+    aspect-ratio: 1;
+    background-color: currentColor;
+    mask: var(--symbol) center / contain no-repeat;
+}
+
+header { position: relative; z-index: 1; border-bottom: 1px solid #a1e9d3; }
+.header-row, #navigation, .brand, .download, .text-link, .guides a, footer {
+    display: flex;
+    align-items: center;
+}
+.header-row { justify-content: space-between; min-height: 4.625rem; padding-inline: var(--gutter); }
+.brand { gap: .37em; font-size: 2.5rem; font-weight: 880; letter-spacing: -.025em; }
+.brand::before {
+    content: "";
+    width: .8em;
+    height: .93em;
+    background: url("./assets/sekari.svg") center / contain no-repeat;
+}
+#navigation { gap: clamp(1.5rem, 3.65vw, 3.375rem); font-size: clamp(1.125rem, 1.52vw, 1.375rem); font-weight: 650; }
+#navigation a { padding-block: .8rem; }
+#navigation a:hover, footer :is(a, button):hover { color: var(--green); text-decoration: underline; }
+#menu { display: none; --symbol: url("@material-symbols/svg-400/rounded/menu.svg"); }
+
+/* 첫 화면 */
+.hero { background: #eafaf6; }
+.hero-inner { display: grid; align-items: center; }
+.intro, .phones { grid-area: 1 / 1; }
+.intro {
+    justify-self: start;
+    position: relative;
+    z-index: 1;
+    margin-left: 5.4%;
+    padding-block: 2rem 2.75rem;
+    font-size: clamp(1rem, 1.59vw, 1.4375rem);
+}
+h1 { font-size: 2.34em; line-height: 1.1; letter-spacing: -.04em; word-spacing: .05em; font-weight: 880; }
+h1 span { position: relative; color: var(--green); }
+h1 span::after {
+    content: "";
+    position: absolute;
+    inset: 99% -.2em auto;
+    height: .25em;
+    border-top: .145em solid #76dfaf;
+    border-radius: 50%;
+    transform: rotate(-2deg);
+}
+.intro p { margin-block: 1.58em 1.32em; line-height: 1.45; font-weight: 500; letter-spacing: -.01em; }
+.actions {
+    display: grid;
+    align-items: center;
+    gap: .6em 1.15em;
+    font-size: .9em;
+    width: fit-content;
+}
+.download, #upcoming button, .next {
+    --symbol: url("@material-symbols/svg-400/rounded/download.svg");
+    background: var(--green);
+    color: white;
+    border-radius: .48em;
+    font-weight: 750;
+    justify-content: center;
+    gap: .45em;
+    padding: .62em 1.15em;
+    min-height: 2.75rem;
+}
+.download:hover, #upcoming button:hover, .next:hover { background: #005f31; }
+.download .icon { width: 1.45em; }
+.actions small { grid-row: 2; font-size: .8em; color: #374d44; }
+.text-link { color: var(--green); font-weight: 730; min-height: 2.75rem; }
+.text-link::after, .guides a::after { --symbol: url("@material-symbols/svg-400/rounded/chevron_right.svg"); }
+.text-link:hover { text-decoration: underline; text-underline-offset: .2em; }
+.actions .text-link { grid-column: 2; grid-row: 1; }
+
+/* 프레임의 투명한 두 창에 앱 캡처를 각각 맞춥니다. */
+.phones {
+    position: relative;
+    justify-self: end;
+    width: 68.37%;
+    aspect-ratio: 990 / 584;
+}
+.phones picture, .screen { position: absolute; }
+.phones picture { inset: 0; pointer-events: none; }
+.phones img { width: 100%; height: 100%; display: block; }
+.screen {
+    top: 6.6%;
+    width: 28.4%;
+    height: 87.8%;
+    background: #f5faf8;
+    cursor: zoom-in;
+}
+.shelf { left: 14.85%; }
+.detail { left: 47.17%; }
+.screen:focus-visible::after {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    inset: -5%;
+    outline: 3px solid var(--green);
+    border-radius: 12% / 7%;
+}
+
+/* 설치 요약과 가이드 */
+.sections, footer { padding-inline: var(--gutter); }
+.sections section { padding-block: clamp(1.75rem, 2.25vw, 2.125rem); border-bottom: 1px solid var(--line); }
+h2 { font-size: clamp(1.875rem, 3vw, 2.75rem); letter-spacing: -.03em; font-weight: 820; }
+#install { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 1.25rem; }
+#install-help { display: contents; }
+#install-help::details-content { grid-column: 1 / -1; }
+#install-help:not([open])::details-content { display: none; }
+#install-help p {
+    grid-column: 1 / -1;
+    background: #eef9f4;
+    border-radius: .75rem;
+    padding: 1rem 1.25rem;
+}
+#install .text-link {
+    grid-area: 1 / 2;
+    justify-self: end;
+    cursor: pointer;
+    font-size: clamp(1.125rem, 1.75vw, 1.625rem);
+    text-decoration: underline;
+    text-underline-offset: .2em;
+}
+#install .text-link::before { --symbol: url("@material-symbols/svg-400/rounded/help.svg"); margin-right: .35em; }
+summary::-webkit-details-marker { display: none; }
+details[open] > summary::after { transform: rotate(90deg); }
+ol {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 1fr 1.15fr .8fr;
+    padding: 0;
+    list-style: none;
+    font-size: clamp(1.1rem, 1.93vw, 1.75rem);
+    counter-reset: step;
+}
+li { display: flex; align-items: center; gap: .8em; }
+li::before {
+    counter-increment: step;
+    content: counter(step);
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 1.9em;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: #dcf7e9;
+    color: var(--green);
+    font-weight: 800;
+}
+.guides {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 1rem;
+    margin-top: 1.25rem;
+}
+.guides a {
+    border: 1px solid var(--green);
+    border-radius: .9rem;
+    font-weight: 740;
+    padding: .72em .91em;
+    gap: .6em;
+    font-size: clamp(1.125rem, 1.42vw, 1.3125rem);
+}
+.guides a:hover { color: var(--green); background: #f1fbf6; }
+.guides a::after { margin-left: auto; }
+.guides .icon { width: 1.92em; color: var(--green); }
+.add { --symbol: url("@material-symbols/svg-400/rounded/library_add.svg"); }
+.layers { --symbol: url("@material-symbols/svg-400/rounded/layers.svg"); }
+.quick-add { --symbol: url("@material-symbols/svg-400/rounded/touch_app.svg"); }
+.merge { --symbol: url("@material-symbols/svg-400/rounded/merge.svg"); }
+.sections p, dialog p { line-height: 1.65; color: #354a42; font-size: 1.125rem; }
+#updates h2 { margin-bottom: 1rem; }
+footer { padding-block: 2rem; flex-wrap: wrap; gap: 1rem; color: #49665a; }
+footer a:first-child { margin-right: auto; font-weight: 700; }
+
+/* 화면 확대 및 배포 안내 */
+body:has(dialog[open]) { overflow: hidden; }
+dialog { border: 0; color: inherit; border-radius: 1.1rem; padding: 0; }
+dialog::backdrop { background: rgb(1 23 14 / 68%); }
+#preview { overflow: visible; }
+#preview img { display: block; max-width: 90vw; max-height: 84dvh; border-radius: inherit; }
+#license form { display: flex; align-items: center; justify-content: space-between; padding: .5rem 1rem; }
+#license h2 { font-size: 1.2rem; }
+#license pre { max-height: 65dvh; margin: 0; padding: 1rem; overflow: auto; white-space: pre-wrap; }
+#license pre:focus-visible { outline-offset: -3px; }
+#preview button, #license button, #menu { width: 2.75rem; height: 2.75rem; place-items: center; }
+#license button, #preview button { display: grid; --symbol: url("@material-symbols/svg-400/rounded/close.svg"); }
+#preview button {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + .25rem);
+    color: white;
+    font-size: 1.25rem;
+}
+#upcoming { padding: 1.75rem; width: min(90%, 26rem); }
+#upcoming h2 { font-size: 1.5rem; }
+#upcoming p { margin: 1rem 0; }
+#upcoming button { width: 100%; }
+
+@media (max-width: 78rem) {
+    .guides { grid-template-columns: repeat(2, 1fr); }
+}
+
+@media (max-width: 56rem) {
+    :root { --gutter: clamp(1rem, 5.4vw, 2.5rem); }
+    .header-row { min-height: 3rem; padding-inline: var(--gutter) calc(var(--gutter) - .5rem); }
+    .brand { font-size: 1.625rem; }
+    #menu { display: grid; font-size: 1.25rem; }
+    #menu[aria-expanded="true"] { --symbol: url("@material-symbols/svg-400/rounded/close.svg"); }
+    #menu[aria-expanded="false"] + #navigation { display: none; }
+    #navigation {
+        position: absolute;
+        inset: 100% 0 auto;
+        display: grid;
+        gap: 0;
+        padding: .5rem var(--gutter);
+        background: white;
+        border-bottom: 1px solid var(--line);
+        box-shadow: 0 1rem 1.5rem rgb(3 57 32 / 8%);
+    }
+    .hero-inner { display: block; text-align: center; }
+    .intro {
+        justify-self: stretch;
+        font-size: clamp(.94rem, 4vw, 1.25rem);
+        margin: 0;
+        padding: 1.5rem .75rem 0;
+        z-index: auto;
+    }
+    h1 { font-size: 2.45em; }
+    .intro p { margin-block: 1.3em .9em; line-height: 1.4; }
+    .actions { display: flex; flex-direction: column; gap: 0; margin: auto; width: min(82%, 21rem); font-size: 1em; }
+    .actions small { margin-top: .55rem; }
+    .download { width: 100%; padding-block: .52em; font-size: 1.12em; }
+    .phones { margin-inline: auto; width: min(100%, 36rem); aspect-ratio: 887 / 579; }
+    .screen { top: 6.1%; height: 87.05%; width: 31.2%; }
+    .shelf { left: 17.02%; }
+    .detail { left: 51.97%; }
+    .sections section { padding-block: 1.5rem; }
+    #install { display: flex; flex-direction: column; align-items: start; gap: .8rem; }
+    h2 { font-size: clamp(1.5rem, 6vw, 2rem); }
+    ol { grid-template-columns: 1fr; font-size: clamp(1rem, 4.15vw, 1.25rem); gap: .65rem; }
+    li { gap: .62em; }
+    #install .text-link { font-size: 1rem; min-height: 2.75rem; margin-block: -.4rem -.75rem; }
+    .guides { grid-template-columns: 1fr; gap: .65rem; margin-top: 1rem; }
+    .guides a { border-radius: .6rem; padding: .68em .9em; gap: .7em; font-size: 1.125rem; }
+    .guides .icon { width: 1.5em; }
+    .sections p { font-size: 1rem; }
+    footer { gap: .75rem; font-size: .875rem; }
+    footer a:first-child { width: 100%; }
+}
+
+@media (max-height: 38rem) {
+    #preview img { max-height: calc(100dvh - 7rem); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :root { scroll-behavior: auto; }
+}

@@ -3,6 +3,8 @@
 .kotlin/
 build/
 out/
+/web/node_modules/
+/web/dist/
 
 # Local SDK paths and IDE settings
 local.properties

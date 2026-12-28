@@ -1,6 +1,11 @@
 name: Web CI
 
 on:
+  workflow_call:
+    inputs:
+      release_tag:
+        required: true
+        type: string
   push:
     branches: [main]
     paths:
@@ -43,3 +48,15 @@ jobs:
       - run: npx playwright install --with-deps --only-shell chromium
       - name: Check release rules, build and test the website
         run: npm test
+
+      - name: Build the website for the published APK
+        if: inputs.release_tag != ''
+        env:
+          SEKARI_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: npm run build
+
+      - name: Upload the website for GitHub Pages
+        if: inputs.release_tag != ''
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: web/dist

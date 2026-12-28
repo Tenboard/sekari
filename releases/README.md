@@ -34,6 +34,7 @@ Release 빌드에서는 `SEKARI_KEYSTORE_PATH`를 지정하면 나머지 세 변
 2. 이 환경의 **Secrets**에 키 저장소 파일을 한 줄짜리 Base64로 인코딩한 `SEKARI_KEYSTORE_BASE64`와 위 표의 `SEKARI_STORE_PASSWORD`, `SEKARI_KEY_ALIAS`, `SEKARI_KEY_PASSWORD`를 등록하세요. Base64 문자열도 키와 동일하게 보호하세요. 키 파일 경로는 실행기가 지정합니다.
 3. **Variables**에 배포 인증서의 SHA-256 지문을 `SEKARI_CERT_SHA256`으로 등록하세요. 신뢰할 수 있는 배포 키의 인증서에서 얻은 64자리 16진수를 사용하세요. 콜론으로 구분한 지문도 허용합니다.
 4. 첫 공개 전에는 저장소 이력에 비밀 정보가 없는지 확인하세요. 저장소를 공개해야 로그인하지 않은 사용자도 업데이트 파일을 받을 수 있습니다.
+5. 첫 정식 배포 전 **Settings → Pages → Build and deployment**에서 [배포 소스](https://docs.github.com/ko/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)를 **GitHub Actions**로 선택하세요. **Settings → Environments**에서 `github-pages` 환경의 배포 대상을 신뢰하는 `v*` 태그로 제한하세요. 서명 정보는 `release` 환경에만 둡니다.
 
 ## 버전별 배포 절차
 
@@ -43,6 +44,16 @@ Release 빌드에서는 `SEKARI_KEYSTORE_PATH`를 지정하면 나머지 세 변
 4. 배포할 커밋에 새 태그를 만들어 원격에 푸시하면 [배포 워크플로](../.github/workflows/release.yml)가 실행됩니다. 태그는 버전 이름 앞에 `v`를 붙입니다. `v0.1.0`은 Latest로 게시하고 `v0.2.0-beta.1`은 Pre-release로 게시해 기존 Latest를 유지합니다.
 
 [공통 검사](../.github/workflows/android.yml)를 통과하면 배포 작업을 한 번에 하나씩 실행합니다. 초안을 제외하고 게시 시간이 가장 최근인 릴리스의 `update.json`을 가져옵니다. 게시된 릴리스가 없을 때만 첫 배포로 처리합니다. 이전 파일 다운로드나 버전 확인에 실패하면 게시를 중단합니다.
+
+## 홈페이지 배포
+
+`main` 대상 PR과 `main` 푸시에서 웹 관련 파일이 바뀌면 [웹 CI](../.github/workflows/web.yml)가 테스트만 실행합니다. 사전 출시 버전은 기존 홈페이지를 유지합니다.
+
+1. [Release APK](../.github/workflows/release.yml)의 `publish`가 정식 APK와 `update.json`을 게시하면 `build-pages`가 같은 태그의 코드로 웹 테스트를 실행합니다.
+2. 테스트를 통과하면 해당 태그를 `SEKARI_RELEASE_TAG`로 전달해 홈페이지를 빌드합니다. 로그인 없이 조회한 최신 정식 릴리스의 태그와 APK가 [검증 조건](../web/release.ts)에 맞아야 `web/dist`를 업로드합니다.
+3. `deploy-pages`가 최신 태그를 다시 확인한 뒤 GitHub Pages에 게시합니다. 승인을 기다리거나 실패한 작업을 다시 실행하는 사이에 새 정식 버전이 나왔다면 이전 버전의 게시를 중단합니다.
+
+홈페이지 단계에서 실패해도 이미 게시된 APK는 유지됩니다. 해당 태그가 여전히 최신 정식 버전이면 설정이나 통신 문제를 해결한 뒤 **Actions → Release APK**에서 [실패한 작업만 다시 실행하세요](https://docs.github.com/ko/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs). 업로드한 파일이 만료됐다면 `build-pages`부터 다시 실행하세요. 태그를 다시 만들거나 APK를 다시 게시할 필요는 없습니다.
 
 ## 업데이트 정보 생성
 
@@ -85,8 +96,9 @@ adb -s SERIAL shell am instrument -w -e class io.github.sekari.AppUpdateRetentio
 
 ## 정식 배포 후 확인
 
-로그아웃 상태에서 다음 파일을 확인하세요.
+GitHub에서 로그아웃한 상태로 홈페이지와 배포 파일을 확인하세요.
 
+- `deploy-pages`에 표시된 홈페이지 주소를 열어 버전과 **Android 다운로드**의 대상이 같은 정식 버전인지 확인하세요. 사용 가이드 상세 화면을 새로고침해 사진과 안내가 표시되는지도 확인하세요.
 - 최신 정보는 `https://github.com/Tenboard/sekari/releases/latest/download/update.json`에서 확인합니다.
 - APK는 확인한 버전에 맞춰 `https://github.com/Tenboard/sekari/releases/download/v<버전 이름>/sekari.apk`에서 받습니다.
 - 내려받은 APK의 바이트 수와 SHA-256이 같은 버전의 `update.json`에 기록된 `apkSizeBytes`, `apkSha256`과 각각 일치하는지 확인하세요.

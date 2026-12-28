@@ -17,5 +17,5 @@ Android 8.0 이상을 지원합니다. 첫 정식 버전이 공개되면 [다운
 ## 개발 및 배포
 
 - Kotlin · Jetpack Compose · Room
-- [첫 버전의 주요 기능](releases/0.1.0.md) · [APK 빌드와 배포 절차](releases/README.md)
+- [첫 버전의 주요 기능](releases/0.1.0.md) · [APK와 홈페이지 배포 절차](releases/README.md)
 - [Apache License 2.0](LICENSE) · [외부 라이브러리와 자료 출처](THIRD_PARTY_NOTICES.md)

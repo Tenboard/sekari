@@ -15,7 +15,7 @@ import choose from "./assets/guide/choose.webp";
 import review from "./assets/guide/review.webp";
 import merged from "./assets/guide/merged.webp";
 
-interface Step {
+export interface Step {
     label: string;
     heading: string;
     description: string;

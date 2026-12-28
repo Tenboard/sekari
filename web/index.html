@@ -114,9 +114,17 @@
         </form>
         <pre lang="en" tabindex="0"></pre>
     </dialog>
-    <dialog id="preview" aria-label="세카리 화면 확대">
-        <form method="dialog"><button aria-label="닫기"><span class="icon" aria-hidden="true"></span></button></form>
-        <img alt="">
+    <dialog id="preview" aria-labelledby="preview-title">
+        <form method="dialog">
+            <h2 id="preview-title"></h2>
+            <button aria-label="닫기"><span class="icon" aria-hidden="true"></span></button>
+        </form>
+        <div class="preview-scroll" tabindex="0" autofocus>
+            <div class="preview-image">
+                <img alt="">
+                <span class="preview-highlight" aria-hidden="true" hidden></span>
+            </div>
+        </div>
     </dialog>
     <dialog id="upcoming" aria-labelledby="release-title">
         <h2 id="release-title">첫 버전을 준비하고 있어요</h2>

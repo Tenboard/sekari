@@ -1,6 +1,6 @@
 import fontLicense from "pretendard/dist/LICENSE.txt?raw";
 import iconLicense from "@material-symbols/svg-400/LICENSE?raw";
-import { guides } from "./guides";
+import { guides, type Step } from "./guides";
 
 declare const __APP_VERSION__: string;
 declare const __PUBLISHED__: boolean;
@@ -29,14 +29,42 @@ header.addEventListener("focusout", (event) => {
 matchMedia("(max-width: 56rem)").addEventListener("change", () => setMenu(false));
 
 const preview = document.querySelector<HTMLDialogElement>("#preview")!;
+const previewTitle = preview.querySelector("h2")!;
+const previewScroll = preview.querySelector<HTMLElement>(".preview-scroll")!;
 const enlarged = preview.querySelector("img")!;
-for (const screen of document.querySelectorAll<HTMLButtonElement>(".screen, .example")) {
-    screen.addEventListener("click", () => {
-        const image = screen.querySelector("img")!;
-        enlarged.src = image.src;
-        enlarged.alt = image.alt;
-        preview.showModal();
-    });
+const previewHighlight = preview.querySelector<HTMLElement>(".preview-highlight")!;
+
+function positionHighlight(marker: HTMLElement, step: Step, top: number, frameHeight: number) {
+    const [x, y, width, height] = step.focus;
+    marker.style.left = `${x / 1080 * 100}%`;
+    marker.style.top = `${(y - top) / frameHeight * 100}%`;
+    marker.style.width = `${width / 1080 * 100}%`;
+    marker.style.height = `${height / frameHeight * 100}%`;
+}
+
+function centerPreviewHighlight() {
+    if (!preview.open || previewHighlight.hidden) return;
+    previewScroll.scrollTop = previewHighlight.offsetTop
+        + (previewHighlight.offsetHeight - previewScroll.clientHeight) / 2;
+}
+
+matchMedia("(orientation: landscape)").addEventListener("change", centerPreviewHighlight);
+
+function openPreview(image: HTMLImageElement, title: string, step?: Step) {
+    previewTitle.textContent = title;
+    enlarged.src = image.src;
+    enlarged.alt = image.alt;
+    // 처음 열 때도 원본 비율로 높이를 확보한 뒤 안내 지점을 가운데에 놓습니다.
+    enlarged.style.aspectRatio = `${image.naturalWidth} / ${image.naturalHeight}`;
+    previewHighlight.hidden = !step;
+    if (step) positionHighlight(previewHighlight, step, 0, 2400);
+    preview.showModal();
+    if (step) centerPreviewHighlight();
+    else previewScroll.scrollTop = 0;
+}
+
+for (const screen of document.querySelectorAll<HTMLButtonElement>(".screen")) {
+    screen.addEventListener("click", () => openPreview(screen.querySelector("img")!, screen.ariaLabel!));
 }
 preview.addEventListener("click", (event) => {
     if (event.target === preview) preview.close();
@@ -132,11 +160,8 @@ function showGuide() {
         example.alt = step.alt;
         // 전체 캡처는 확대용으로 남겨 두고, 설명 옆에는 해당 구간만 표시합니다.
         example.style.transform = `translateY(-${step.top / 2400 * 100}%)`;
-        const [x, y, width, height] = step.focus;
-        highlight.style.left = `${x / 1080 * 100}%`;
-        highlight.style.top = `${(y - step.top) / 1000 * 100}%`;
-        highlight.style.width = `${width / 1080 * 100}%`;
-        highlight.style.height = `${height / 1000 * 100}%`;
+        positionHighlight(highlight, step, step.top, 1000);
+        exampleButton.onclick = () => openPreview(example, `${index + 1}단계 · ${step.label}`, step);
         if (index === 0 && document.activeElement === previous) buttons[0].focus();
         previous.hidden = index === 0;
         previous.onclick = index === 0 ? null : () => showStep(index - 1);

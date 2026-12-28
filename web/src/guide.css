@@ -116,7 +116,7 @@ body:has(#walkthrough:not([hidden])) #navigation a[href="#guide"] {
 .retry:hover { background: #ecf9f4; }
 .crop { display: block; position: relative; overflow: hidden; }
 .crop img { display: block; width: 100%; height: auto; }
-.highlight {
+.highlight, .preview-highlight {
     position: absolute;
     border: 3px solid #f43b26;
     border-radius: .8rem;
@@ -149,7 +149,7 @@ body:has(#walkthrough:not([hidden])) #navigation a[href="#guide"] {
     .instruction p { font-size: 1rem; margin-top: .55rem; }
     .example-area { margin-top: 1rem; }
     .crop, .image-feedback { border-radius: .7rem; }
-    .highlight { border-width: 2px; border-radius: .55rem; }
+    .highlight, .preview-highlight { border-width: 2px; border-radius: .55rem; }
     .enlarge { margin-top: .2rem; }
     .step-actions { align-self: stretch; margin-top: .35rem; gap: 1rem; }
     .previous { padding-inline: .45rem; font-size: 1rem; }

@@ -150,6 +150,7 @@ h2 { font-size: clamp(1.875rem, 3vw, 2.75rem); letter-spacing: -.03em; font-weig
 #updates h2 { margin-bottom: 1rem; }
 footer { padding-block: 2rem; flex-wrap: wrap; gap: 1rem; color: #49665a; }
 footer a:first-child { margin-right: auto; font-weight: 700; }
+footer small { flex-basis: 100%; font-size: .875rem; line-height: 1.6; text-wrap: balance; }
 
 /* 화면 확대 및 배포 안내 */
 body:has(dialog[open]) { overflow: hidden; }

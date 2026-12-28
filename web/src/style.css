@@ -14,14 +14,13 @@
 }
 
 * { box-sizing: border-box; }
-body, h1, h2, p, ol { margin: 0; }
+body, h1, h2, p { margin: 0; }
 a { color: inherit; text-decoration: none; }
-button { background: none; color: inherit; padding: 0; border: 0; font: inherit; }
-button, summary { cursor: pointer; }
+button { background: none; color: inherit; padding: 0; border: 0; font: inherit; cursor: pointer; }
 :focus-visible { outline: 3px solid #007158; outline-offset: 4px; }
 .wrap { width: min(100%, 90.5rem); margin-inline: auto; }
 
-.icon, .guides a::after, .next::after, .text-link::after, #install .text-link::before {
+.icon, .guides a::after, .next::after {
     content: "";
     display: inline-block;
     flex: none;
@@ -32,7 +31,7 @@ button, summary { cursor: pointer; }
 }
 
 header { position: relative; z-index: 1; border-bottom: 1px solid #a1e9d3; }
-.header-row, #navigation, .brand, .download, .text-link, .guides a, footer {
+.header-row, #navigation, .brand, .download, .guides a, footer {
     display: flex;
     align-items: center;
 }
@@ -75,8 +74,7 @@ h1 span::after {
 .intro p { margin-block: 1.58em 1.32em; line-height: 1.45; font-weight: 500; letter-spacing: -.01em; }
 .actions {
     display: grid;
-    align-items: center;
-    gap: .6em 1.15em;
+    gap: .6em;
     font-size: .9em;
     width: fit-content;
 }
@@ -93,11 +91,7 @@ h1 span::after {
 }
 .download:hover, #upcoming button:hover, .next:hover { background: #005f31; }
 .download .icon { width: 1.45em; }
-.actions small { grid-row: 2; font-size: .8em; color: #374d44; }
-.text-link { color: var(--green); font-weight: 730; min-height: 2.75rem; }
-.text-link::after, .guides a::after { --symbol: url("@material-symbols/svg-400/rounded/chevron_right.svg"); }
-.text-link:hover { text-decoration: underline; text-underline-offset: .2em; }
-.actions .text-link { grid-column: 2; grid-row: 1; }
+.actions small { font-size: .8em; color: #374d44; text-align: center; }
 
 /* 프레임의 투명한 두 창에 앱 캡처를 각각 맞춥니다. */
 .phones {
@@ -127,54 +121,10 @@ h1 span::after {
     border-radius: 12% / 7%;
 }
 
-/* 설치 요약과 가이드 */
+/* 사용 가이드와 업데이트 */
 .sections, footer { padding-inline: var(--gutter); }
 .sections section { padding-block: clamp(1.75rem, 2.25vw, 2.125rem); border-bottom: 1px solid var(--line); }
 h2 { font-size: clamp(1.875rem, 3vw, 2.75rem); letter-spacing: -.03em; font-weight: 820; }
-#install { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 1.25rem; }
-#install-help { display: contents; }
-#install-help::details-content { grid-column: 1 / -1; }
-#install-help:not([open])::details-content { display: none; }
-#install-help p {
-    grid-column: 1 / -1;
-    background: #eef9f4;
-    border-radius: .75rem;
-    padding: 1rem 1.25rem;
-}
-#install .text-link {
-    grid-area: 1 / 2;
-    justify-self: end;
-    cursor: pointer;
-    font-size: clamp(1.125rem, 1.75vw, 1.625rem);
-    text-decoration: underline;
-    text-underline-offset: .2em;
-}
-#install .text-link::before { --symbol: url("@material-symbols/svg-400/rounded/help.svg"); margin-right: .35em; }
-summary::-webkit-details-marker { display: none; }
-details[open] > summary::after { transform: rotate(90deg); }
-ol {
-    grid-column: 1 / -1;
-    display: grid;
-    grid-template-columns: 1fr 1.15fr .8fr;
-    padding: 0;
-    list-style: none;
-    font-size: clamp(1.1rem, 1.93vw, 1.75rem);
-    counter-reset: step;
-}
-li { display: flex; align-items: center; gap: .8em; }
-li::before {
-    counter-increment: step;
-    content: counter(step);
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 1.9em;
-    aspect-ratio: 1;
-    border-radius: 50%;
-    background: #dcf7e9;
-    color: var(--green);
-    font-weight: 800;
-}
 .guides {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
@@ -190,7 +140,7 @@ li::before {
     font-size: clamp(1.125rem, 1.42vw, 1.3125rem);
 }
 .guides a:hover { color: var(--green); background: #f1fbf6; }
-.guides a::after { margin-left: auto; }
+.guides a::after { margin-left: auto; --symbol: url("@material-symbols/svg-400/rounded/chevron_right.svg"); }
 .guides .icon { width: 1.92em; color: var(--green); }
 .add { --symbol: url("@material-symbols/svg-400/rounded/library_add.svg"); }
 .layers { --symbol: url("@material-symbols/svg-400/rounded/layers.svg"); }
@@ -256,19 +206,14 @@ dialog::backdrop { background: rgb(1 23 14 / 68%); }
     }
     h1 { font-size: 2.45em; }
     .intro p { margin-block: 1.3em .9em; line-height: 1.4; }
-    .actions { display: flex; flex-direction: column; gap: 0; margin: auto; width: min(82%, 21rem); font-size: 1em; }
-    .actions small { margin-top: .55rem; }
+    .actions { margin: 0 auto 1rem; width: min(82%, 21rem); font-size: 1em; }
     .download { width: 100%; padding-block: .52em; font-size: 1.12em; }
     .phones { margin-inline: auto; width: min(100%, 36rem); aspect-ratio: 887 / 579; }
     .screen { top: 6.1%; height: 87.05%; width: 31.2%; }
     .shelf { left: 17.02%; }
     .detail { left: 51.97%; }
     .sections section { padding-block: 1.5rem; }
-    #install { display: flex; flex-direction: column; align-items: start; gap: .8rem; }
     h2 { font-size: clamp(1.5rem, 6vw, 2rem); }
-    ol { grid-template-columns: 1fr; font-size: clamp(1rem, 4.15vw, 1.25rem); gap: .65rem; }
-    li { gap: .62em; }
-    #install .text-link { font-size: 1rem; min-height: 2.75rem; margin-block: -.4rem -.75rem; }
     .guides { grid-template-columns: 1fr; gap: .65rem; margin-top: 1rem; }
     .guides a { border-radius: .6rem; padding: .68em .9em; gap: .7em; font-size: 1.125rem; }
     .guides .icon { width: 1.5em; }

@@ -31,15 +31,15 @@ import java.net.UnknownHostException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-// URL fixture 외 응답·변형 URL은 합성 자료이며 모든 HTTP 요청은 로컬 TLS 서버로만 보냅니다.
+// 모든 요청은 로컬 TLS 서버로만 보냅니다.
 class KakaoPageResolverTest {
     private val server = MockWebServer()
     private val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
     private val serverCertificates = HandshakeCertificates.Builder().heldCertificate(certificate).build()
     private val clientCertificates = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
     private val clients = mutableListOf<OkHttpClient>()
-    private val sharedUrl = "https://link-page.kakao.com/open/content?utm_source=sh_more&series_id=52742170"
-    private val detailUrl = "https://page.kakao.com/content/52742170?keep=a%2Fb+Z&empty=#fragment"
+    private val sharedUrl = "https://link-page.kakao.com/open/content?utm_source=test&series_id=30000001"
+    private val detailUrl = "https://page.kakao.com/content/30000001?keep=a%2Fb+Z&empty=#fragment"
 
     @Before
     fun startServer() {
@@ -68,7 +68,7 @@ class KakaoPageResolverTest {
         runBlocking {
             val result = success(resolver().resolve(detailUrl))
 
-            assertEquals(KakaoPageTarget(detailUrl, detailUrl, "52742170"), result)
+            assertEquals(KakaoPageTarget(detailUrl, detailUrl, "30000001"), result)
             assertEquals(0, server.requestCount)
         }
 
@@ -78,16 +78,16 @@ class KakaoPageResolverTest {
             val resolver = resolver()
             val urls = listOf(
                 "https://naver.me/example",
-                "https://ridibooks.com/books/52742170",
-                "http://link-page.kakao.com/open/content?series_id=52742170",
-                "https://link-page.kakao.com.evil.test/open/content?series_id=52742170",
-                "https://link-page.kakao.com:8443/open/content?series_id=52742170",
-                "https://user@link-page.kakao.com/open/content?series_id=52742170",
+                "https://ridibooks.com/books/30000001",
+                "http://link-page.kakao.com/open/content?series_id=30000001",
+                "https://link-page.kakao.com.evil.test/open/content?series_id=30000001",
+                "https://link-page.kakao.com:8443/open/content?series_id=30000001",
+                "https://user@link-page.kakao.com/open/content?series_id=30000001",
                 "https://link-page.kakao.com/open/content",
                 "$sharedUrl&series_id=999",
                 "https://link-page.kakao.com/open/content?series_id=abc",
                 "https://page.kakao.com/bridge/applink?prurl=${encode(detailUrl)}",
-                "https://page.kakao.com/content/52742170/chapters",
+                "https://page.kakao.com/content/30000001/chapters",
             )
 
             for (url in urls) failure(resolver.resolve(url), KakaoPageResolveFailureReason.UNSUPPORTED_LINK)
@@ -96,22 +96,22 @@ class KakaoPageResolverTest {
         }
 
     @Test
-    fun capturedBridgeUrlResolvesItsExactPageUrlWithoutFetchingTheDetailAgain() =
+    fun nestedBridgeUrlIsDecodedOnceWithoutFetchingTheDetailAgain() =
         runBlocking {
-            val bridgeUrl = fixtureBridgeUrl()
+            val bridgeUrl = MetadataFixtures.kakaoBridgeUrl
             server.enqueue(redirect(bridgeUrl))
             server.enqueue(html())
 
             val target = success(resolver().resolve(sharedUrl))
 
-            val expected = "https://page.kakao.com/content/52742170?utm_source=sh_more&plpu=" +
-                "https%3A%2F%2Flink-page.kakao.com%2Fopen%2Fcontent%3Futm_source%3Dsh_more%26series_id%3D52742170%26alfallback%3Dstore"
+            val expected = "https://page.kakao.com/content/30000001?utm_source=test&plpu=" +
+                "https%3A%2F%2Flink-page.kakao.com%2Fopen%2Fcontent%3Futm_source%3Dtest%26series_id%3D30000001%26alfallback%3Dstore"
             assertEquals(sharedUrl, target.originalUrl)
             assertEquals(expected, target.pageUrl)
-            assertEquals("52742170", target.contentId)
+            assertEquals("30000001", target.contentId)
             assertTrue(target.acceptsPage(expected))
             assertEquals(2, server.requestCount)
-            assertEquals("/open/content?utm_source=sh_more&series_id=52742170", checkNotNull(server.takeRequest()).target)
+            assertEquals("/open/content?utm_source=test&series_id=30000001", checkNotNull(server.takeRequest()).target)
             assertEquals(bridgeUrl.substringAfter("https://page.kakao.com"), checkNotNull(server.takeRequest()).target)
         }
 
@@ -125,7 +125,7 @@ class KakaoPageResolverTest {
 
             assertEquals(sharedUrl, target.originalUrl)
             assertEquals(detailUrl, target.pageUrl)
-            assertEquals("52742170", target.contentId)
+            assertEquals("30000001", target.contentId)
             assertEquals(2, server.requestCount)
         }
 
@@ -134,12 +134,12 @@ class KakaoPageResolverTest {
         runBlocking {
             val badPages = listOf(
                 "https://page.kakao.com/content/99999999",
-                "http://page.kakao.com/content/52742170",
-                "https://page.kakao.com.evil.test/content/52742170",
-                "https://page.kakao.com:8443/content/52742170",
-                "https://user@page.kakao.com/content/52742170",
+                "http://page.kakao.com/content/30000001",
+                "https://page.kakao.com.evil.test/content/30000001",
+                "https://page.kakao.com:8443/content/30000001",
+                "https://user@page.kakao.com/content/30000001",
                 "https://page.kakao.com/login",
-                "kakaopage://open/content?series_id=52742170",
+                "kakaopage://open/content?series_id=30000001",
                 encode(detailUrl),
             )
             val badDestinations = badPages.map { "https://page.kakao.com/bridge/applink?prurl=${encode(it)}" } + listOf(
@@ -185,7 +185,7 @@ class KakaoPageResolverTest {
             val resolver = resolver()
             for (title in listOf("로그인", "카카오계정 로그인", "접근 제한 | 카카오페이지", "접근 차단", "CAPTCHA verification", "Access Denied")) {
                 val before = server.requestCount
-                server.enqueue(redirect(fixtureBridgeUrl()))
+                server.enqueue(redirect(MetadataFixtures.kakaoBridgeUrl))
                 server.enqueue(html("<title>$title</title>"))
 
                 failure(resolver.resolve(sharedUrl), KakaoPageResolveFailureReason.BLOCKED_PAGE)
@@ -199,12 +199,12 @@ class KakaoPageResolverTest {
         runBlocking {
             val resolver = resolver()
             for (title in listOf("오류", "페이지를 찾을 수 없습니다 | 카카오페이지", "404 Not Found", "500 Internal Server Error")) {
-                server.enqueue(redirect(fixtureBridgeUrl()))
+                server.enqueue(redirect(MetadataFixtures.kakaoBridgeUrl))
                 server.enqueue(html("<title>$title</title>"))
 
                 failure(resolver.resolve(sharedUrl), KakaoPageResolveFailureReason.UNVERIFIED_TARGET)
             }
-            server.enqueue(redirect(fixtureBridgeUrl()))
+            server.enqueue(redirect(MetadataFixtures.kakaoBridgeUrl))
             server.enqueue(
                 MockResponse
                     .Builder()
@@ -256,7 +256,7 @@ class KakaoPageResolverTest {
             assertEquals(HtmlFetchFailureReason.REDIRECT_FAILED, missing.fetchFailure?.reason)
             assertEquals(1, server.requestCount)
 
-            server.enqueue(redirect("https://outside.example.test/content/52742170"))
+            server.enqueue(redirect("https://outside.example.test/content/30000001"))
             val unsupported = failure(resolver.resolve(sharedUrl), KakaoPageResolveFailureReason.FETCH_FAILED)
             assertEquals(HtmlFetchFailureReason.UNSUPPORTED_URL, unsupported.fetchFailure?.reason)
             assertEquals(2, server.requestCount)
@@ -357,11 +357,6 @@ class KakaoPageResolverTest {
             .code(302)
             .addHeader("Location", destination)
             .build()
-
-    private fun fixtureBridgeUrl(): String =
-        checkNotNull(javaClass.getResourceAsStream("/metadata/public/2026-11-18/kakao-bridge-final-url.txt"))
-            .bufferedReader()
-            .use { input -> input.lineSequence().single { it.startsWith("https://") } }
 
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 

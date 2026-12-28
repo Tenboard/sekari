@@ -1,4 +1,0 @@
-# Source: https://link-page.kakao.com/open/content?utm_source=sh_more&series_id=52742170
-# Captured at: 2026-11-18T09:09:52.549946400+09:00
-# Reduced: final response URL only; captured HTTP result, not rendered DOM.
-https://page.kakao.com/bridge/applink?prurl=https%3A%2F%2Fpage.kakao.com%2Fcontent%2F52742170%3Futm_source%3Dsh_more%26plpu%3Dhttps%253A%252F%252Flink-page.kakao.com%252Fopen%252Fcontent%253Futm_source%253Dsh_more%2526series_id%253D52742170%2526alfallback%253Dstore&pscme=kakaopage%3A%2F%2Fopen%2Fcontent%3Futm_source%3Dsh_more%26series_id%3D52742170&lpuid=1794960590987

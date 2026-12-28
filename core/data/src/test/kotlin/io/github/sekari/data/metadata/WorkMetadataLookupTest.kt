@@ -34,19 +34,19 @@ import java.net.UnknownHostException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-// 실제 축소 fixture 외 응답·리디렉션·DOM 변형은 합성 자료이며 모든 요청은 로컬 TLS 서버로만 보냅니다.
+// 모든 요청은 로컬 TLS 서버로만 보냅니다.
 class WorkMetadataLookupTest {
     private val server = MockWebServer()
     private val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
     private val serverCertificates = HandshakeCertificates.Builder().heldCertificate(certificate).build()
     private val clientCertificates = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
     private val clients = mutableListOf<OkHttpClient>()
-    private val ridiSharedUrl = "https://link.ridi.com/m2btumd?keep=a%2Fb+Z#source"
-    private val ridiDetailUrl = "https://ridibooks.com/books/1019109406?keep=a%2Fb+Z#detail"
-    private val seriesSharedUrl = "https://naver.me/5FERtD2Z?keep=a%2Fb+Z#source"
-    private val seriesDetailUrl = "https://m.series.naver.com/comic/detail.series?productNo=13278059&keep=a%2Fb+Z#detail"
-    private val kakaoSharedUrl = "https://link-page.kakao.com/open/content?utm_source=sh_more&series_id=52742170"
-    private val kakaoDetailUrl = "https://page.kakao.com/content/52742170?keep=a%2Fb+Z&empty=#fragment"
+    private val ridiSharedUrl = "https://link.ridi.com/sampleR?keep=a%2Fb+Z#source"
+    private val ridiDetailUrl = "https://ridibooks.com/books/1000000001?keep=a%2Fb+Z#detail"
+    private val seriesSharedUrl = "https://naver.me/sampleN1?keep=a%2Fb+Z#source"
+    private val seriesDetailUrl = "https://m.series.naver.com/comic/detail.series?productNo=20000001&keep=a%2Fb+Z#detail"
+    private val kakaoSharedUrl = "https://link-page.kakao.com/open/content?utm_source=test&series_id=30000001"
+    private val kakaoDetailUrl = "https://page.kakao.com/content/30000001?keep=a%2Fb+Z&empty=#fragment"
 
     @Before
     fun startServer() {
@@ -79,14 +79,14 @@ class WorkMetadataLookupTest {
                 Triple(seriesDetailUrl, "naver-series-detail.html", Platform.NAVER_SERIES),
             )) {
                 val before = server.requestCount
-                server.enqueue(html(fixture(fixtureName)))
+                server.enqueue(html(MetadataFixtures.text(fixtureName)))
 
                 val result = success(lookup.lookup(url))
 
                 assertEquals(url, result.originalUrl)
                 assertEquals(url, result.finalUrl)
                 assertEquals(platform, result.resolvedPlatform)
-                assertEquals(candidate("마남 이치"), result.metadata.title)
+                assertEquals(candidate("유리 섬의 편지"), result.metadata.title)
                 assertEquals(before + 1, server.requestCount)
             }
         }
@@ -95,40 +95,40 @@ class WorkMetadataLookupTest {
     fun ridiSharedLinkKeepsOriginalAndFinalUrlsAndReturnsHtmlCandidates() =
         runBlocking {
             server.enqueue(redirect(ridiDetailUrl))
-            server.enqueue(html(fixture("ridi-detail.html")))
+            server.enqueue(html(MetadataFixtures.text("ridi-detail.html")))
 
             val result = success(lookup().lookup(ridiSharedUrl))
 
             assertEquals(ridiSharedUrl, result.originalUrl)
             assertEquals(ridiDetailUrl, result.finalUrl)
             assertEquals(Platform.RIDI, result.resolvedPlatform)
-            assertEquals(candidate("마남 이치"), result.metadata.title)
-            assertEquals(candidate("우사자키 시로 그림, 니시 오사무 글"), result.metadata.authorDisplay)
-            assertEquals(candidate("https://img.ridicdn.net/cover/1019125566/xxlarge#1"), result.metadata.coverImageUrl)
-            assertEquals(candidate("1019109406"), result.metadata.contentId)
+            assertEquals(candidate("유리 섬의 편지"), result.metadata.title)
+            assertEquals(candidate("두루 민 그림, 보리 하나 글"), result.metadata.authorDisplay)
+            assertEquals(candidate("https://img.ridicdn.net/cover/1000000002/xxlarge#1"), result.metadata.coverImageUrl)
+            assertEquals(candidate("1000000001"), result.metadata.contentId)
             assertEquals(2, server.requestCount)
         }
 
     @Test
-    fun naverShortLinkFollowsTheRecordedDetailRedirectsAndUsesTheFinalProductNumber() =
+    fun naverShortLinkFollowsDetailRedirectsAndUsesTheFinalProductNumber() =
         runBlocking {
-            server.enqueue(redirect("https://m.series.naver.com/comic/detail.nhn?originalProductId=669235"))
-            server.enqueue(redirect("https://m.series.naver.com/comic/detail.series?originalProductId=669235"))
+            server.enqueue(redirect("https://m.series.naver.com/comic/detail.nhn?originalProductId=200002"))
+            server.enqueue(redirect("https://m.series.naver.com/comic/detail.series?originalProductId=200002"))
             server.enqueue(redirect(seriesDetailUrl))
-            server.enqueue(html(fixture("naver-series-detail.html")))
+            server.enqueue(html(MetadataFixtures.text("naver-series-detail.html")))
 
             val result = success(lookup().lookup(seriesSharedUrl))
 
             assertEquals(seriesSharedUrl, result.originalUrl)
             assertEquals(seriesDetailUrl, result.finalUrl)
             assertEquals(Platform.NAVER_SERIES, result.resolvedPlatform)
-            assertEquals(candidate("마남 이치"), result.metadata.title)
-            assertEquals(candidate("Osamu Nishi, Shiro Usazaki"), result.metadata.authorDisplay)
+            assertEquals(candidate("유리 섬의 편지"), result.metadata.title)
+            assertEquals(candidate("Hana Bori, Min Duru"), result.metadata.authorDisplay)
             assertEquals(
-                candidate("https://comicthumb-phinf.pstatic.net/20261026_180/pocket_1793001549149OhbE1_JPEG/001.jpg"),
+                candidate("https://comicthumb-phinf.pstatic.net/synthetic/cover.jpg"),
                 result.metadata.coverImageUrl,
             )
-            assertEquals(candidate("13278059"), result.metadata.contentId)
+            assertEquals(candidate("20000001"), result.metadata.contentId)
             assertEquals(4, server.requestCount)
         }
 
@@ -136,14 +136,14 @@ class WorkMetadataLookupTest {
     fun naverShortDomainDoesNotForceTheSeriesParser() =
         runBlocking {
             server.enqueue(redirect(ridiDetailUrl))
-            server.enqueue(html(fixture("ridi-detail.html")))
+            server.enqueue(html(MetadataFixtures.text("ridi-detail.html")))
 
             val result = success(lookup().lookup(seriesSharedUrl))
 
             assertEquals(seriesSharedUrl, result.originalUrl)
             assertEquals(ridiDetailUrl, result.finalUrl)
             assertEquals(Platform.RIDI, result.resolvedPlatform)
-            assertEquals(candidate("1019109406"), result.metadata.contentId)
+            assertEquals(candidate("1000000001"), result.metadata.contentId)
             assertEquals(2, server.requestCount)
         }
 
@@ -153,7 +153,7 @@ class WorkMetadataLookupTest {
             val result = lookup().lookup(kakaoDetailUrl)
 
             assertEquals(
-                MetadataLookupResult.RequiresWebView(KakaoPageTarget(kakaoDetailUrl, kakaoDetailUrl, "52742170")),
+                MetadataLookupResult.RequiresWebView(KakaoPageTarget(kakaoDetailUrl, kakaoDetailUrl, "30000001")),
                 result,
             )
             assertEquals(0, server.requestCount)
@@ -162,20 +162,20 @@ class WorkMetadataLookupTest {
     @Test
     fun kakaoSharedLinkFollowsOneRedirectChainWithoutRefetchingOrLoadingTheDetail() =
         runBlocking {
-            val bridgeUrl = fixtureBridgeUrl()
+            val bridgeUrl = MetadataFixtures.kakaoBridgeUrl
             server.enqueue(redirect(bridgeUrl))
-            server.enqueue(html(fixture("kakao-app-link-bridge.html")))
+            server.enqueue(html(MetadataFixtures.text("kakao-app-link-bridge.html")))
 
             val result = lookup().lookup(kakaoSharedUrl)
 
             assertTrue(result is MetadataLookupResult.RequiresWebView)
             val target = (result as MetadataLookupResult.RequiresWebView).target
-            val expectedPageUrl = "https://page.kakao.com/content/52742170?utm_source=sh_more&plpu=" +
-                "https%3A%2F%2Flink-page.kakao.com%2Fopen%2Fcontent%3Futm_source%3Dsh_more%26series_id%3D52742170%26alfallback%3Dstore"
-            assertEquals(KakaoPageTarget(kakaoSharedUrl, expectedPageUrl, "52742170"), target)
+            val expectedPageUrl = "https://page.kakao.com/content/30000001?utm_source=test&plpu=" +
+                "https%3A%2F%2Flink-page.kakao.com%2Fopen%2Fcontent%3Futm_source%3Dtest%26series_id%3D30000001%26alfallback%3Dstore"
+            assertEquals(KakaoPageTarget(kakaoSharedUrl, expectedPageUrl, "30000001"), target)
             assertTrue(target.acceptsPage(expectedPageUrl))
             assertEquals(2, server.requestCount)
-            assertEquals("/open/content?utm_source=sh_more&series_id=52742170", checkNotNull(server.takeRequest()).target)
+            assertEquals("/open/content?utm_source=test&series_id=30000001", checkNotNull(server.takeRequest()).target)
             assertEquals(bridgeUrl.substringAfter("https://page.kakao.com"), checkNotNull(server.takeRequest()).target)
         }
 
@@ -185,9 +185,9 @@ class WorkMetadataLookupTest {
             val lookup = lookup()
             for ((url, reason) in listOf(
                 "javascript:alert(1)" to HtmlFetchFailureReason.INVALID_URL,
-                "https://user@ridibooks.com/books/1019109406" to HtmlFetchFailureReason.INVALID_URL,
+                "https://user@ridibooks.com/books/1000000001" to HtmlFetchFailureReason.INVALID_URL,
                 "https://outside.example.test/work" to HtmlFetchFailureReason.UNSUPPORTED_URL,
-                "https://page.kakao.com:8443/content/52742170" to HtmlFetchFailureReason.UNSUPPORTED_URL,
+                "https://page.kakao.com:8443/content/30000001" to HtmlFetchFailureReason.UNSUPPORTED_URL,
             )) {
                 assertEquals(MetadataLookupResult.Failure.Fetch(HtmlFetchResult.Failure(url, reason)), lookup.lookup(url))
             }
@@ -277,7 +277,7 @@ class WorkMetadataLookupTest {
                 Triple(seriesDetailUrl, "<title>홈</title><h1>추천 작품</h1>", MetadataParseFailureReason.INVALID_PAGE),
                 Triple(
                     ridiDetailUrl,
-                    "<link rel='canonical' href='https://ridibooks.com/books/1019109406'>",
+                    "<link rel='canonical' href='https://ridibooks.com/books/1000000001'>",
                     MetadataParseFailureReason.METADATA_UNAVAILABLE,
                 ),
             )) {
@@ -292,14 +292,14 @@ class WorkMetadataLookupTest {
     @Test
     fun partialStaticMetadataKeepsMissingFieldsNull() =
         runBlocking {
-            val document = Jsoup.parse(fixture("ridi-detail.html"))
+            val document = Jsoup.parse(MetadataFixtures.text("ridi-detail.html"))
             document.select("meta[property=og:image], ul.book-detail-direct-n71l5c").remove()
             server.enqueue(html(document.outerHtml()))
 
             val result = success(lookup().lookup(ridiDetailUrl))
 
-            assertEquals(candidate("마남 이치"), result.metadata.title)
-            assertEquals(candidate("1019109406"), result.metadata.contentId)
+            assertEquals(candidate("유리 섬의 편지"), result.metadata.title)
+            assertEquals(candidate("1000000001"), result.metadata.contentId)
             assertNull(result.metadata.authorDisplay)
             assertNull(result.metadata.coverImageUrl)
             assertEquals(1, server.requestCount)
@@ -308,7 +308,7 @@ class WorkMetadataLookupTest {
     @Test
     fun kakaoSharedLinkKeepsTheBlockedPageReasonForARecognizedBridge() =
         runBlocking {
-            server.enqueue(redirect(fixtureBridgeUrl()))
+            server.enqueue(redirect(MetadataFixtures.kakaoBridgeUrl))
             server.enqueue(html("<title>카카오계정 로그인</title>"))
             assertEquals(MetadataLookupResult.Failure.Resolve(KakaoPageResolveFailureReason.BLOCKED_PAGE), lookup().lookup(kakaoSharedUrl))
             assertEquals(2, server.requestCount)
@@ -329,7 +329,7 @@ class WorkMetadataLookupTest {
     @Test
     fun unresolvedShortLinkCannotUseAnUnrelatedDetailFixtureAsMetadata() =
         runBlocking {
-            server.enqueue(html(fixture("naver-series-detail.html")))
+            server.enqueue(html(MetadataFixtures.text("naver-series-detail.html")))
 
             assertEquals(
                 MetadataLookupResult.Failure.Parse(MetadataParseFailureReason.INVALID_PAGE),
@@ -440,13 +440,6 @@ class WorkMetadataLookupTest {
             .code(302)
             .addHeader("Location", destination)
             .build()
-
-    private fun fixture(name: String): String =
-        checkNotNull(javaClass.getResourceAsStream("/metadata/public/2026-11-18/$name"))
-            .bufferedReader()
-            .use { it.readText() }
-
-    private fun fixtureBridgeUrl(): String = fixture("kakao-bridge-final-url.txt").lineSequence().single { it.startsWith("https://") }
 
     private fun candidate(value: String): MetadataCandidate = MetadataCandidate(value, ValueSource.HTML)
 

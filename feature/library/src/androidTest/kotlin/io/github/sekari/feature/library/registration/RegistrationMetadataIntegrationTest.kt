@@ -288,11 +288,11 @@ class RegistrationMetadataIntegrationTest {
 
     @Test
     fun loadingTheSeriesShortLinkCorrectsThePlatformAndReusesCachedMetadata() {
-        val original = "https://naver.me/5FERtD2Z"
-        val detail = "https://m.series.naver.com/comic/detail.series?productNo=13278059"
+        val original = "https://naver.me/sampleN1"
+        val detail = "https://m.series.naver.com/comic/detail.series?productNo=20000001"
         LocalMetadataServer().use { server ->
             server.redirect(detail)
-            server.html(publicHtml("naver-series-detail.html"))
+            server.html(syntheticHtml("naver-series-detail.html"))
             val session = showRegistration(lookupMetadata = server.lookup::lookup)
             choosePlatform(Platform.RIDI)
             compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
@@ -302,8 +302,8 @@ class RegistrationMetadataIntegrationTest {
             startFetch(original)
             compose.waitUntil(5_000) { session.model.state.value.metadata is RegistrationMetadataState.Succeeded }
             awaitCover("표지를 불러오지 못했어요")
-            compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
-            compose.onNodeWithTag("registrationAuthor").assertTextContains("Osamu Nishi, Shiro Usazaki")
+            compose.onNodeWithTag("registrationTitle").assertTextContains("유리 섬의 편지")
+            compose.onNodeWithTag("registrationAuthor").assertTextContains("Hana Bori, Min Duru")
             compose.onNodeWithTag("linkFacts-1").performScrollTo().performClick()
             dialogText(original).assertIsDisplayed()
             dialogText("확인한 최종 링크").assertIsDisplayed()
@@ -354,11 +354,11 @@ class RegistrationMetadataIntegrationTest {
     @Test
     fun sharedRidiLinkLoadsItsTitleAndCoverOnceAndCancelLeavesRoomEmpty() {
         val context = instrumentation.targetContext
-        val detail = "https://ridibooks.com/books/1019109406"
+        val detail = "https://ridibooks.com/books/1000000001"
         val allowResponse = CompletableDeferred<Unit>()
         InMemoryLibrary(context).use { library ->
             LocalMetadataServer().use { server ->
-                server.html(publicHtml("ridi-detail.html"))
+                server.html(syntheticHtml("ridi-detail.html"))
                 server.image(syntheticCoverPng())
                 val session = showRegistration(
                     sharedText = detail,
@@ -372,8 +372,8 @@ class RegistrationMetadataIntegrationTest {
                 assertInputsLocked()
                 allowResponse.complete(Unit)
                 awaitCover("불러온 표지")
-                compose.onNodeWithTag("sharedWorkTitle").assertIsDisplayed().assertTextContains("마남 이치")
-                compose.onNodeWithTag("registrationAuthor").assertTextContains("우사자키 시로 그림, 니시 오사무 글")
+                compose.onNodeWithTag("sharedWorkTitle").assertIsDisplayed().assertTextContains("유리 섬의 편지")
+                compose.onNodeWithTag("registrationAuthor").assertTextContains("두루 민 그림, 보리 하나 글")
                 val previewFile = (session.model.coverPreview.value as RegistrationCoverPreview.Ready).file
                 assertTrue(previewFile.isFile)
 
@@ -401,9 +401,9 @@ class RegistrationMetadataIntegrationTest {
 
     @Test
     fun ridiButtonShowsTheParsedCoverAndReusesItOnAnotherClick() {
-        val detail = "https://ridibooks.com/books/1019109406"
+        val detail = "https://ridibooks.com/books/1000000001"
         LocalMetadataServer().use { server ->
-            server.html(publicHtml("ridi-detail.html"))
+            server.html(syntheticHtml("ridi-detail.html"))
             server.image(syntheticCoverPng())
             val session = showRegistration(
                 loadCoverPreview = server.coverLoader(instrumentation.targetContext.cacheDir)::load,
@@ -413,8 +413,8 @@ class RegistrationMetadataIntegrationTest {
             compose.waitUntil(8_000) { session.model.state.value.metadata is RegistrationMetadataState.Succeeded }
             awaitCover("불러온 표지")
 
-            compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
-            compose.onNodeWithTag("registrationAuthor").assertTextContains("우사자키 시로 그림, 니시 오사무 글")
+            compose.onNodeWithTag("registrationTitle").assertTextContains("유리 섬의 편지")
+            compose.onNodeWithTag("registrationAuthor").assertTextContains("두루 민 그림, 보리 하나 글")
             compose.runOnIdle {
                 val item = session.model.state.value.items
                     .single()
@@ -450,13 +450,13 @@ class RegistrationMetadataIntegrationTest {
     @SdkSuppress(minSdkVersion = 29)
     fun fetchShowsAnOverwriteNoticeAndAppliesLinkFieldsToRoom() {
         val title = "직접 입력한 다른 작품"
-        val detail = "https://ridibooks.com/books/1019109406"
-        val author = "우사자키 시로 그림, 니시 오사무 글"
+        val detail = "https://ridibooks.com/books/1000000001"
+        val author = "두루 민 그림, 보리 하나 글"
         val context = instrumentation.targetContext
         InMemoryLibrary(context).use { library ->
             LocalMetadataServer().use { server ->
                 val image = syntheticCoverPng()
-                server.html(publicHtml("ridi-detail.html"))
+                server.html(syntheticHtml("ridi-detail.html"))
                 server.image(image)
                 val session = showRegistration(
                     loadCoverPreview = server.coverLoader(context.cacheDir)::load,
@@ -472,7 +472,7 @@ class RegistrationMetadataIntegrationTest {
                 assertEquals(0, server.requestCount)
                 clickFetchButton()
                 awaitCover("불러온 표지")
-                compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
+                compose.onNodeWithTag("registrationTitle").assertTextContains("유리 섬의 편지")
                 compose.onNodeWithTag("registrationAuthor").assertTextContains(author)
                 compose.waitUntil(5_000) { !manual.exists() && session.model.coverReadyForSave.value }
                 val loaded = requireNotNull(session.model.coverFile.value)
@@ -486,13 +486,13 @@ class RegistrationMetadataIntegrationTest {
                 }
                 clickFetchButton()
                 awaitCover("불러온 표지")
-                compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
+                compose.onNodeWithTag("registrationTitle").assertTextContains("유리 섬의 편지")
                 compose
                     .onNodeWithTag("registerBook")
                     .assertIsEnabled()
                     .performClick()
                 compose.waitUntil(5_000) { session.model.closed.value }
-                val name = requireNotNull(library.coverNames("마남 이치").single())
+                val name = requireNotNull(library.coverNames("유리 섬의 편지").single())
                 val saved = requireNotNull(CoverStorage(context).savedFileFor(name))
                 try {
                     assertArrayEquals(image, saved.readBytes())
@@ -508,15 +508,15 @@ class RegistrationMetadataIntegrationTest {
     @Test
     @SdkSuppress(minSdkVersion = 29)
     fun fetchingAfterChoosingAnotherCoverRestoresTheCachedRidiCover() {
-        val detail = "https://ridibooks.com/books/1019109406"
+        val detail = "https://ridibooks.com/books/1000000001"
         LocalMetadataServer().use { server ->
-            server.html(publicHtml("ridi-detail.html"))
+            server.html(syntheticHtml("ridi-detail.html"))
             server.image(syntheticCoverPng())
             val session = showRegistration(
                 loadCoverPreview = server.coverLoader(instrumentation.targetContext.cacheDir)::load,
                 lookupMetadata = server.lookup::lookup,
             )
-            compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement("마남 이치")
+            compose.onNodeWithTag("registrationTitle").performScrollTo().performTextReplacement("유리 섬의 편지")
             assertPersistedCover(session, expected = null)
             startFetch(detail)
             awaitCover("불러온 표지")
@@ -536,7 +536,7 @@ class RegistrationMetadataIntegrationTest {
             assertEquals(previousPreview.file, restored.file)
             assertTrue(restored.file.isFile)
             assertPersistedCover(session, expected = restored.file)
-            compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
+            compose.onNodeWithTag("registrationTitle").assertTextContains("유리 섬의 편지")
             assertEquals(listOf(detail), session.resolvedUrls)
             assertEquals(2, server.requestCount)
             compose.runOnIdle { session.model.closeRegistration() }
@@ -547,9 +547,9 @@ class RegistrationMetadataIntegrationTest {
     @Test
     @SdkSuppress(minSdkVersion = 29)
     fun retryAfterCachedFileEvictionRequestsOnlyTheImageAndKeepsTheManualCoverOnFailure() {
-        val detail = "https://ridibooks.com/books/1019109406"
+        val detail = "https://ridibooks.com/books/1000000001"
         LocalMetadataServer().use { server ->
-            server.html(publicHtml("ridi-detail.html"))
+            server.html(syntheticHtml("ridi-detail.html"))
             server.image(syntheticCoverPng())
             val session = showRegistration(
                 loadCoverPreview = server.coverLoader(instrumentation.targetContext.cacheDir)::load,
@@ -574,9 +574,9 @@ class RegistrationMetadataIntegrationTest {
     @Test
     @SdkSuppress(minSdkVersion = 29)
     fun failedCoverRequestsAndCorruptFilesKeepTheManualCoverUntilRetrySucceeds() {
-        val detail = "https://ridibooks.com/books/1019109406"
+        val detail = "https://ridibooks.com/books/1000000001"
         LocalMetadataServer().use { server ->
-            server.html(publicHtml("ridi-detail.html"))
+            server.html(syntheticHtml("ridi-detail.html"))
             val loader = server.coverLoader(instrumentation.targetContext.cacheDir)
             val candidates = CopyOnWriteArrayList<File>()
             val session = showRegistration(
@@ -602,7 +602,7 @@ class RegistrationMetadataIntegrationTest {
             val brokenFile = candidates.single()
             compose.waitUntil(5_000) { !brokenFile.exists() }
             assertPersistedCover(session, expected = manualFile)
-            compose.onNodeWithTag("registrationTitle").assertTextContains("마남 이치")
+            compose.onNodeWithTag("registrationTitle").assertTextContains("유리 섬의 편지")
 
             server.image(syntheticCoverPng())
             clickFetchButton()
@@ -613,9 +613,9 @@ class RegistrationMetadataIntegrationTest {
 
     @Test
     fun retryingAnUndecodableCoverReusesTheMetadataAndLoadsANewCoverFile() {
-        val detail = "https://ridibooks.com/books/1019109406"
+        val detail = "https://ridibooks.com/books/1000000001"
         LocalMetadataServer().use { server ->
-            server.html(publicHtml("ridi-detail.html"))
+            server.html(syntheticHtml("ridi-detail.html"))
             server.image("invalid png".encodeToByteArray())
             server.image(syntheticCoverPng())
             val session = showRegistration(
@@ -625,13 +625,13 @@ class RegistrationMetadataIntegrationTest {
             startFetch(detail)
 
             awaitCover("표지를 불러오지 못했어요")
-            compose.onNodeWithTag("registrationTitle").assertIsEnabled().assertTextContains("마남 이치")
+            compose.onNodeWithTag("registrationTitle").assertIsEnabled().assertTextContains("유리 섬의 편지")
             compose.onNodeWithTag("registrationAuthor").performScrollTo().performTextReplacement("직접 수정한 작가")
             assertEquals(2, server.requestCount)
 
             clickFetchButton()
             awaitCover("불러온 표지")
-            compose.onNodeWithTag("registrationAuthor").assertTextContains("우사자키 시로 그림, 니시 오사무 글")
+            compose.onNodeWithTag("registrationAuthor").assertTextContains("두루 민 그림, 보리 하나 글")
             assertEquals(listOf(detail), session.resolvedUrls)
             assertEquals(3, server.requestCount)
         }
@@ -643,14 +643,14 @@ class RegistrationMetadataIntegrationTest {
         InMemoryLibrary(context).use { library ->
             LocalMetadataServer().use { server ->
                 val image = syntheticCoverPng()
-                server.html(publicHtml("ridi-detail.html"))
+                server.html(syntheticHtml("ridi-detail.html"))
                 server.image(image)
                 val session = showRegistration(
                     loadCoverPreview = server.coverLoader(context.cacheDir)::load,
                     lookupMetadata = server.lookup::lookup,
                     library = library.repository,
                 )
-                startFetch("https://ridibooks.com/books/1019109406")
+                startFetch("https://ridibooks.com/books/1000000001")
                 awaitCover("불러온 표지")
                 val preview = (session.model.coverPreview.value as RegistrationCoverPreview.Ready).file
                 compose.onNodeWithTag("kind-COMIC").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
@@ -659,7 +659,7 @@ class RegistrationMetadataIntegrationTest {
                     .assertIsEnabled()
                     .performClick()
                 compose.waitUntil(5_000) { session.model.closed.value }
-                val name = requireNotNull(library.coverNames("마남 이치").single())
+                val name = requireNotNull(library.coverNames("유리 섬의 편지").single())
                 val saved = requireNotNull(CoverStorage(context).savedFileFor(name))
                 try {
                     assertFalse(preview.exists())
@@ -1141,9 +1141,9 @@ class RegistrationMetadataIntegrationTest {
         }
     }
 
-    private fun publicHtml(name: String): String =
+    private fun syntheticHtml(name: String): String =
         instrumentation.context.assets
-            .open("metadata/public/2026-11-18/$name")
+            .open("metadata/synthetic/$name")
             .bufferedReader()
             .use { it.readText() }
 

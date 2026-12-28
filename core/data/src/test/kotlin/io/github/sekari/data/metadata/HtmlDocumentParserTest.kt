@@ -17,23 +17,22 @@ import org.junit.Test
 import java.nio.charset.Charset
 import kotlin.coroutines.CoroutineContext
 
-// resources의 실제 축소 HTML 외 URL·헤더·인코딩·문서 변형은 합성 자료입니다.
 class HtmlDocumentParserTest {
     private val parser = HtmlDocumentParser()
     private val originalUrl = "https://naver.me/shared-test?keep=a%2Fb+Z#fragment"
     private val finalUrl = "https://m.series.naver.com/comic/detail.series?productNo=7&keep=a%2Fb+Z#fragment"
 
     @Test
-    fun publicDetailFixturesKeepKoreanTextAndInputBytes() =
+    fun detailFixturesKeepKoreanTextAndInputBytes() =
         runBlocking {
             for (filename in listOf("ridi-detail.html", "naver-series-detail.html")) {
-                val body = fixture(filename)
+                val body = MetadataFixtures.bytes(filename)
                 val originalBody = body.copyOf()
                 val fetched = fetched(body, "UTF-8")
 
                 val document = success(parser.parse(fetched))
 
-                assertEquals("마남 이치", document.selectFirst("meta[property=og:title]")?.attr("content"))
+                assertEquals("유리 섬의 편지", document.selectFirst("meta[property=og:title]")?.attr("content"))
                 assertEquals(Charsets.UTF_8, document.charset())
                 assertEquals(finalUrl, document.location())
                 assertEquals(originalUrl, fetched.originalUrl)
@@ -46,11 +45,11 @@ class HtmlDocumentParserTest {
     @Test
     fun appLinkFixtureIsReadableWithoutWorkMetadata() =
         runBlocking {
-            val document = success(parser.parse(fetched(fixture("kakao-app-link-bridge.html"))))
+            val document = success(parser.parse(fetched(MetadataFixtures.bytes("kakao-app-link-bridge.html"))))
 
             assertEquals("", document.title())
             assertNull(document.selectFirst("meta[property=og:title]"))
-            assertEquals("카카오페이지 홈으로 이동", document.selectFirst("button")?.text())
+            assertEquals("테스트 페이지 열기", document.selectFirst("button")?.text())
             assertTrue(checkNotNull(document.getElementById("__NEXT_DATA__")).data().contains("\"page\":\"/bridge/applink\""))
             assertEquals(Charsets.UTF_8, document.charset())
             assertEquals(finalUrl, document.location())
@@ -61,11 +60,11 @@ class HtmlDocumentParserTest {
         runBlocking {
             for (header in listOf(null, "", " \t ")) {
                 for (meta in listOf("", "<meta charset=unsupported-charset>")) {
-                    val body = "$meta<title>마남 이치</title>".toByteArray()
+                    val body = "$meta<title>유리 섬의 편지</title>".toByteArray()
 
                     val document = success(parser.parse(fetched(body, header)))
 
-                    assertEquals("마남 이치", document.title())
+                    assertEquals("유리 섬의 편지", document.title())
                     assertEquals(Charsets.UTF_8, document.charset())
                 }
             }
@@ -81,11 +80,11 @@ class HtmlDocumentParserTest {
                 "<meta http-equiv=Content-Type content='text/html; charset=EUC-KR'>" to null,
             )
             for ((meta, header) in declarations) {
-                val body = "$meta<title>늑대와 향신료</title>".toByteArray(encoding)
+                val body = "$meta<title>파도와 종이별</title>".toByteArray(encoding)
 
                 val document = success(parser.parse(fetched(body, header)))
 
-                assertEquals("늑대와 향신료", document.title())
+                assertEquals("파도와 종이별", document.title())
                 assertEquals(encoding, document.charset())
             }
         }
@@ -94,18 +93,18 @@ class HtmlDocumentParserTest {
     fun explicitHeaderWinsOverConflictingHtmlDeclaration() =
         runBlocking {
             val encoding = Charset.forName("EUC-KR")
-            val body = "<meta charset=UTF-8><title>마남 이치</title>".toByteArray(encoding)
+            val body = "<meta charset=UTF-8><title>유리 섬의 편지</title>".toByteArray(encoding)
 
             val document = success(parser.parse(fetched(body, "EUC-KR")))
 
-            assertEquals("마남 이치", document.title())
+            assertEquals("유리 섬의 편지", document.title())
             assertEquals(encoding, document.charset())
         }
 
     @Test
     fun byteOrderMarkWinsOverConflictingOrUnsupportedHeader() =
         runBlocking {
-            val markup = "<meta charset=EUC-KR><title>마남 이치</title>"
+            val markup = "<meta charset=EUC-KR><title>유리 섬의 편지</title>"
             val bodies = listOf(
                 byteArrayOf(0xff.toByte(), 0xfe.toByte()) + markup.toByteArray(Charsets.UTF_16LE),
                 byteArrayOf(0xfe.toByte(), 0xff.toByte()) + markup.toByteArray(Charsets.UTF_16BE),
@@ -114,7 +113,7 @@ class HtmlDocumentParserTest {
                 for (header in listOf("UTF-8", "unsupported-charset", "bad charset")) {
                     val document = success(parser.parse(fetched(body, header)))
 
-                    assertEquals("마남 이치", document.title())
+                    assertEquals("유리 섬의 편지", document.title())
                     assertFalse(document.title().contains('\uFEFF'))
                 }
             }
@@ -124,7 +123,7 @@ class HtmlDocumentParserTest {
     fun unsupportedOrIllegalHeaderWithoutBomReturnsEncodingFailure() =
         runBlocking {
             for (header in listOf("unsupported-charset", "bad charset")) {
-                val result = parser.parse(fetched("<title>마남 이치</title>".toByteArray(), header))
+                val result = parser.parse(fetched("<title>유리 섬의 편지</title>".toByteArray(), header))
 
                 assertEquals(HtmlDocumentResult.Failure(HtmlDocumentFailureReason.UNSUPPORTED_CHARSET), result)
             }
@@ -177,7 +176,7 @@ class HtmlDocumentParserTest {
         runBlocking {
             val pending = async(start = CoroutineStart.UNDISPATCHED) {
                 currentCoroutineContext().cancel()
-                parser.parse(fetched("<title>마남 이치</title>".toByteArray(), "unsupported-charset"))
+                parser.parse(fetched("<title>유리 섬의 편지</title>".toByteArray(), "unsupported-charset"))
             }
 
             val error = runCatching { pending.await() }.exceptionOrNull()
@@ -192,7 +191,7 @@ class HtmlDocumentParserTest {
             val dispatcher = QueuedDispatcher()
             var delivered: HtmlDocumentResult? = null
             val pending = async(start = CoroutineStart.UNDISPATCHED) {
-                HtmlDocumentParser(dispatcher).parse(fetched("<title>마남 이치</title>".toByteArray())).also { delivered = it }
+                HtmlDocumentParser(dispatcher).parse(fetched("<title>유리 섬의 편지</title>".toByteArray())).also { delivered = it }
             }
             try {
                 assertEquals(1, dispatcher.pendingCount)
@@ -218,7 +217,7 @@ class HtmlDocumentParserTest {
             val workerDispatcher = QueuedDispatcher()
             var delivered: HtmlDocumentResult? = null
             val pending = async(callerDispatcher, start = CoroutineStart.UNDISPATCHED) {
-                HtmlDocumentParser(workerDispatcher).parse(fetched("<title>마남 이치</title>".toByteArray())).also { delivered = it }
+                HtmlDocumentParser(workerDispatcher).parse(fetched("<title>유리 섬의 편지</title>".toByteArray())).also { delivered = it }
             }
             try {
                 assertEquals(1, workerDispatcher.pendingCount)
@@ -249,9 +248,6 @@ class HtmlDocumentParserTest {
             body = body,
             charsetName = charsetName,
         )
-
-    private fun fixture(filename: String): ByteArray =
-        checkNotNull(javaClass.getResourceAsStream("/metadata/public/2026-11-18/$filename")).use { it.readBytes() }
 
     private fun success(result: HtmlDocumentResult): Document {
         assertTrue("Expected a readable document, received $result", result is HtmlDocumentResult.Success)

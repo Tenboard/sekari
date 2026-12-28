@@ -17,14 +17,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.charset.Charset
 
-// 실제 축소 fixture 외 DOM·URL·인코딩 변형은 합성 자료입니다.
 class RidiMetadataParserTest {
     private val parser = RidiMetadataParser()
-    private val originalUrl = "https://link.ridi.com/m2btumd?keep=a%2Fb+Z#source"
-    private val detailUrl = "https://ridibooks.com/books/1019109406"
+    private val originalUrl = "https://link.ridi.com/sampleR?keep=a%2Fb+Z#source"
+    private val detailUrl = "https://ridibooks.com/books/1000000001"
     private val finalUrl = "$detailUrl?keep=a%2Fb+Z#detail"
-    private val coverUrl = "https://img.ridicdn.net/cover/1019125566/xxlarge#1"
-    private val authorDisplay = "우사자키 시로 그림, 니시 오사무 글"
+    private val coverUrl = "https://img.ridicdn.net/cover/1000000002/xxlarge#1"
+    private val authorDisplay = "두루 민 그림, 보리 하나 글"
     private val detailSelector = ".book-detail-direct-1cjq5o0"
     private val titleSelector = "h1.book-detail-direct-yauigs"
     private val authorGroupSelector = "ul.book-detail-direct-n71l5c"
@@ -32,7 +31,7 @@ class RidiMetadataParserTest {
     private val authorLinkSelector = "a.book-detail-direct-1k6wwxk"
 
     @Test
-    fun capturedDetailProvidesCandidatesWithoutConfusingCoverAndWorkIds() =
+    fun detailProvidesCandidatesWithoutConfusingCoverAndWorkIds() =
         runBlocking {
             val input = fetched(fixture().toByteArray())
             val originalBytes = input.body.copyOf()
@@ -42,10 +41,10 @@ class RidiMetadataParserTest {
             assertEquals(originalUrl, result.originalUrl)
             assertEquals(finalUrl, result.finalUrl)
             assertEquals(Platform.RIDI, result.resolvedPlatform)
-            assertEquals(candidate("마남 이치"), result.metadata.title)
+            assertEquals(candidate("유리 섬의 편지"), result.metadata.title)
             assertEquals(candidate(authorDisplay), result.metadata.authorDisplay)
             assertEquals(candidate(coverUrl), result.metadata.coverImageUrl)
-            assertEquals(candidate("1019109406"), result.metadata.contentId)
+            assertEquals(candidate("1000000001"), result.metadata.contentId)
             assertArrayEquals(originalBytes, input.body)
             assertEquals(originalUrl, input.originalUrl)
             assertEquals(finalUrl, input.finalUrl)
@@ -64,7 +63,7 @@ class RidiMetadataParserTest {
             for (destination in destinations) {
                 val result = success(parser.parse(fetched(destination = destination)))
                 assertEquals(destination, result.finalUrl)
-                assertEquals(candidate("1019109406"), result.metadata.contentId)
+                assertEquals(candidate("1000000001"), result.metadata.contentId)
             }
         }
 
@@ -75,12 +74,12 @@ class RidiMetadataParserTest {
                 originalUrl,
                 "https://ridibooks.com/",
                 detailUrl.replace("ridibooks.com", "link.ridi.com"),
-                detailUrl.replace("1019109406", "not-an-id"),
-                detailUrl.replace("1019109406", ""),
+                detailUrl.replace("1000000001", "not-an-id"),
+                detailUrl.replace("1000000001", ""),
                 "$detailUrl/",
                 "$detailUrl/preview",
                 detailUrl.replace("/books/", "/book/"),
-                detailUrl.replace("1019109406", "%31%30%31%39%31%30%39%34%30%36"),
+                detailUrl.replace("1000000001", "%31%30%30%30%30%30%30%30%30%31"),
                 detailUrl.replace("ridibooks.com", "ridibooks.com.evil.test"),
                 detailUrl.replace("ridibooks.com", "user@ridibooks.com"),
                 detailUrl.replace("ridibooks.com", "ridibooks.com:444"),
@@ -98,8 +97,8 @@ class RidiMetadataParserTest {
                 "https://evil.test/share",
                 "https://link.ridi.com:444/share",
                 "javascript:alert(1)",
-                detailUrl.replace("1019109406", "999"),
-                detailUrl.replace("ridibooks.com", "www.ridibooks.com").replace("1019109406", "999"),
+                detailUrl.replace("1000000001", "999"),
+                detailUrl.replace("ridibooks.com", "www.ridibooks.com").replace("1000000001", "999"),
             )
             for (source in sources) {
                 assertEquals(failure(MetadataParseFailureReason.INVALID_PAGE), parser.parse(fetched(source = source)))
@@ -114,7 +113,7 @@ class RidiMetadataParserTest {
         runBlocking {
             for (selector in listOf("meta[property=og:url]", "link[rel=canonical]")) {
                 val html = changedFixture { it.select(selector).remove() }
-                assertEquals(candidate("1019109406"), success(parse(html)).metadata.contentId)
+                assertEquals(candidate("1000000001"), success(parse(html)).metadata.contentId)
             }
             val missing = changedFixture { it.select("meta[property=og:url], link[rel=canonical]").remove() }
             assertEquals(failure(MetadataParseFailureReason.INVALID_PAGE), parse(missing))
@@ -127,7 +126,7 @@ class RidiMetadataParserTest {
                 "",
                 " ",
                 "https://ridibooks.com/",
-                detailUrl.replace("1019109406", "1019125566"),
+                detailUrl.replace("1000000001", "1000000002"),
                 detailUrl.replace("ridibooks.com", "link.ridi.com"),
                 detailUrl.replace("ridibooks.com", "evil.test"),
                 detailUrl.replace("ridibooks.com", "ridibooks.com:444"),
@@ -143,13 +142,13 @@ class RidiMetadataParserTest {
                     .head()
                     .appendElement("meta")
                     .attr("property", "og:url")
-                    .attr("content", detailUrl.replace("1019109406", "999"))
+                    .attr("content", detailUrl.replace("1000000001", "999"))
             }
             assertEquals(failure(MetadataParseFailureReason.INVALID_PAGE), parse(conflicting))
             val wwwIdentity = changedFixture {
                 it.select("link[rel=canonical]").attr("href", detailUrl.replace("ridibooks.com", "www.ridibooks.com"))
             }
-            assertEquals(candidate("1019109406"), success(parse(wwwIdentity)).metadata.contentId)
+            assertEquals(candidate("1000000001"), success(parse(wwwIdentity)).metadata.contentId)
         }
 
     @Test
@@ -158,7 +157,7 @@ class RidiMetadataParserTest {
             val html = changedFixture { it.select("meta[property]").remove() }
             val result = success(parse(html))
 
-            assertEquals(candidate("마남 이치"), result.metadata.title)
+            assertEquals(candidate("유리 섬의 편지"), result.metadata.title)
             assertEquals(candidate(authorDisplay), result.metadata.authorDisplay)
             assertNull(result.metadata.coverImageUrl)
         }
@@ -171,12 +170,12 @@ class RidiMetadataParserTest {
                 changedFixture { it.select(authorGroupSelector).attr("class", "changed-author-list") },
                 changedFixture { document ->
                     val detail = checkNotNull(document.selectFirst(detailSelector))
-                    detail.after(detail.outerHtml().replace("우사자키 시로", "다른 작가"))
+                    detail.after(detail.outerHtml().replace("두루 민", "다른 작가"))
                 },
             )
             for (html in cases) {
                 val result = success(parse(html))
-                assertEquals(candidate("마남 이치"), result.metadata.title)
+                assertEquals(candidate("유리 섬의 편지"), result.metadata.title)
                 assertNull(result.metadata.authorDisplay)
                 assertEquals(candidate(coverUrl), result.metadata.coverImageUrl)
             }
@@ -188,7 +187,7 @@ class RidiMetadataParserTest {
             val conflictingBody = changedFixture { it.select(titleSelector).forEach { node -> node.text("다른 작품") } }
             assertNull(success(parse(conflictingBody)).metadata.title)
 
-            for (extraTitle in listOf("마남 이치", "다른 작품")) {
+            for (extraTitle in listOf("유리 섬의 편지", "다른 작품")) {
                 val html = changedFixture {
                     it
                         .head()
@@ -196,7 +195,7 @@ class RidiMetadataParserTest {
                         .attr("property", "og:title")
                         .attr("content", extraTitle)
                 }
-                val expected = if (extraTitle == "마남 이치") candidate("마남 이치") else null
+                val expected = if (extraTitle == "유리 섬의 편지") candidate("유리 섬의 편지") else null
                 assertEquals(expected, success(parse(html)).metadata.title)
             }
         }
@@ -210,13 +209,13 @@ class RidiMetadataParserTest {
                     display.html(link)
                 }
             }
-            assertEquals(candidate("우사자키 시로, 니시 오사무"), success(parse(namesOnly)).metadata.authorDisplay)
+            assertEquals(candidate("두루 민, 보리 하나"), success(parse(namesOnly)).metadata.authorDisplay)
 
             val reversed = changedFixture { document ->
                 val group = checkNotNull(document.selectFirst(authorGroupSelector))
                 group.html(group.children().reversed().joinToString("") { it.outerHtml() })
             }
-            assertEquals(candidate("니시 오사무 글, 우사자키 시로 그림"), success(parse(reversed)).metadata.authorDisplay)
+            assertEquals(candidate("보리 하나 글, 두루 민 그림"), success(parse(reversed)).metadata.authorDisplay)
         }
 
     @Test
@@ -238,7 +237,7 @@ class RidiMetadataParserTest {
                 link.after(", ${coAuthor.outerHtml()}")
             }
 
-            assertEquals(candidate("우사자키 시로, 공동 작가 그림, 니시 오사무 글"), success(parse(html)).metadata.authorDisplay)
+            assertEquals(candidate("두루 민, 공동 작가 그림, 보리 하나 글"), success(parse(html)).metadata.authorDisplay)
         }
 
     @Test
@@ -256,7 +255,7 @@ class RidiMetadataParserTest {
                     val invalidLink = link.clone().attr("href", "/books/999")
                     link.after(", ${invalidLink.outerHtml()}")
                 },
-                changedFixture { it.select(authorGroupSelector).append("<li>총 107화</li>") },
+                changedFixture { it.select(authorGroupSelector).append("<li>총 42화</li>") },
                 changedFixture { document ->
                     val group = checkNotNull(document.selectFirst(authorGroupSelector))
                     group.after(group.outerHtml())
@@ -280,14 +279,14 @@ class RidiMetadataParserTest {
     fun eachAvailableFieldCanRemainWhenTheOthersAreAbsent() =
         runBlocking {
             val cases = listOf(
-                "$authorGroupSelector, meta[property=og:image]" to WorkMetadata(title = candidate("마남 이치")),
+                "$authorGroupSelector, meta[property=og:image]" to WorkMetadata(title = candidate("유리 섬의 편지")),
                 "$titleSelector, meta[property=og:title], meta[property=og:image]" to
                     WorkMetadata(authorDisplay = candidate(authorDisplay)),
                 "$titleSelector, meta[property=og:title], $authorGroupSelector" to WorkMetadata(coverImageUrl = candidate(coverUrl)),
             )
             for ((selector, expected) in cases) {
                 val html = changedFixture { it.select(selector).remove() }
-                assertEquals(expected.copy(contentId = candidate("1019109406")), success(parse(html)).metadata)
+                assertEquals(expected.copy(contentId = candidate("1000000001")), success(parse(html)).metadata)
             }
         }
 
@@ -364,12 +363,12 @@ class RidiMetadataParserTest {
         runBlocking {
             val encoded = fixture().toByteArray(Charset.forName("EUC-KR"))
             val decoded = success(parser.parse(fetched(encoded, charsetName = "EUC-KR")))
-            assertEquals(candidate("마남 이치"), decoded.metadata.title)
+            assertEquals(candidate("유리 섬의 편지"), decoded.metadata.title)
             assertEquals(candidate(authorDisplay), decoded.metadata.authorDisplay)
             assertEquals(failure(MetadataParseFailureReason.INVALID_PAGE), parser.parse(fetched(charsetName = "unsupported-charset")))
 
             val boundary = fixture().toByteArray().let { it + ByteArray(MAX_HTML_BYTES - it.size) { ' '.code.toByte() } }
-            assertEquals(candidate("마남 이치"), success(parser.parse(fetched(boundary))).metadata.title)
+            assertEquals(candidate("유리 섬의 편지"), success(parser.parse(fetched(boundary))).metadata.title)
             assertEquals(failure(MetadataParseFailureReason.CONTENT_TOO_LARGE), parser.parse(fetched(boundary + ' '.code.toByte())))
         }
 
@@ -395,10 +394,7 @@ class RidiMetadataParserTest {
         charsetName: String? = null,
     ): HtmlFetchResult.Success = HtmlFetchResult.Success(source, destination, body, charsetName)
 
-    private fun fixture(): String =
-        checkNotNull(javaClass.getResourceAsStream("/metadata/public/2026-11-18/ridi-detail.html"))
-            .bufferedReader()
-            .use { it.readText() }
+    private fun fixture(): String = MetadataFixtures.text("ridi-detail.html")
 
     private fun changedFixture(change: (Document) -> Unit): String = Jsoup.parse(fixture()).apply(change).outerHtml()
 

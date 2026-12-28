@@ -25,6 +25,6 @@ OkHttp에서 제공하는 `assets/PublicSuffixDatabase.list`는 [Public Suffix L
 
 ## 테스트 자료
 
-작품 정보 추출 테스트에는 리디, 네이버 시리즈, 카카오페이지의 [공개 응답 발췌본](core/data/src/test/resources/metadata/public/2026-11-18)과 [카카오페이지 렌더링 결과 발췌본](core/data/src/test/resources/metadata/rendered/2026-11-18)을 사용합니다. 원본 주소와 수집 날짜는 각 파일의 주석에 기록했습니다.
+작품 정보 추출 테스트에 쓰는 [HTML과 연결 주소](core/data/src/test/resources/metadata/synthetic)는 테스트용으로 직접 작성했습니다. 리디, 네이버 시리즈, 카카오페이지의 도메인과 태그 구조는 파서가 인식하는 형식에 맞추고 작품명, 작가명, 식별자와 표지 경로는 예시 값으로 구성했습니다.
 
 [WebView 계측 테스트용 HTML](feature/library/src/androidTest/assets/metadata/webview)은 메타데이터가 늦게 나타나거나 누락되는 경우를 재현하기 위해 작성한 예제입니다. 위 테스트 자료는 배포 APK에 포함되지 않습니다.

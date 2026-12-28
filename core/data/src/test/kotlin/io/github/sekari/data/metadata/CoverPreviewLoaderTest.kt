@@ -30,10 +30,10 @@ class CoverPreviewLoaderTest {
     val cache = TemporaryFolder()
 
     private val directory get() = File(cache.root, "registration-covers")
-    private val ridi = "https://img.ridicdn.net/cover/1019125566/xxlarge#1"
+    private val ridi = "https://img.ridicdn.net/cover/1000000002/xxlarge#1"
 
     @Test
-    fun readsImagesFromTheThreeCapturedCdnHostsOnly() =
+    fun readsImagesFromTheThreeSupportedCdnHostsOnly() =
         runBlocking {
             LocalMetadataServer().use { server ->
                 val loader = server.coverLoader(cache.root)

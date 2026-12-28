@@ -82,15 +82,39 @@ body:has(#walkthrough:not([hidden])) #navigation a[href="#guide"] {
     line-height: 1.55;
     color: #34493f;
 }
-.example { grid-area: 2 / 2 / 4; place-self: center; width: min(100%, 31rem); cursor: zoom-in; }
-.crop {
-    display: block;
-    position: relative;
-    overflow: hidden;
+.example-area { grid-area: 2 / 2 / 4; place-self: center; width: min(100%, 31rem); position: relative; }
+.example { display: block; width: 100%; cursor: zoom-in; }
+.example:focus-visible { outline-offset: 1px; border-radius: 1rem; }
+/* 사진을 기다리는 동안에도 설명과 단계 버튼은 같은 자리에 둡니다. */
+.example:disabled { visibility: hidden; }
+.example:enabled + .image-feedback { display: none; }
+.crop, .image-feedback {
     aspect-ratio: 1080 / 1000;
     border-radius: 1rem;
     box-shadow: 0 2px 8px rgb(0 66 41 / 18%);
 }
+.image-feedback {
+    position: absolute;
+    inset: 0 0 auto;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 1rem;
+    background: #f8fcfa;
+    color: #34493f;
+    font-size: clamp(1rem, 1.4vw, 1.25rem);
+    font-weight: 600;
+}
+.retry {
+    min-height: 2.75rem;
+    padding-inline: 1.25rem;
+    color: var(--green);
+    border: 1px solid;
+    border-radius: .6rem;
+    font-weight: 700;
+}
+.retry:hover { background: #ecf9f4; }
+.crop { display: block; position: relative; overflow: hidden; }
 .crop img { display: block; width: 100%; height: auto; }
 .highlight {
     position: absolute;
@@ -123,8 +147,8 @@ body:has(#walkthrough:not([hidden])) #navigation a[href="#guide"] {
     .instruction { align-self: stretch; }
     .instruction h2 { font-size: clamp(1.35rem, 5.9vw, 1.75rem); }
     .instruction p { font-size: 1rem; margin-top: .55rem; }
-    .example { margin-top: 1rem; }
-    .crop { border-radius: .7rem; }
+    .example-area { margin-top: 1rem; }
+    .crop, .image-feedback { border-radius: .7rem; }
     .highlight { border-width: 2px; border-radius: .55rem; }
     .enlarge { margin-top: .2rem; }
     .step-actions { align-self: stretch; margin-top: .35rem; gap: 1rem; }

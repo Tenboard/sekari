@@ -64,8 +64,36 @@ const instruction = walkthrough.querySelector("h2")!;
 const description = walkthrough.querySelector("p")!;
 const previous = walkthrough.querySelector<HTMLButtonElement>(".previous")!;
 const next = walkthrough.querySelector<HTMLButtonElement>(".next")!;
-const example = walkthrough.querySelector("img")!;
+const exampleButton = walkthrough.querySelector<HTMLButtonElement>(".example")!;
+const example = exampleButton.querySelector("img")!;
 const highlight = walkthrough.querySelector<HTMLElement>(".highlight")!;
+const imageStatus = walkthrough.querySelector<HTMLElement>(".image-feedback [role=status]")!;
+const retry = walkthrough.querySelector<HTMLButtonElement>(".retry")!;
+let latestImageRequest = 0;
+
+async function loadExample(src: string) {
+    const request = ++latestImageRequest;
+    exampleButton.disabled = true;
+    imageStatus.textContent = "예시 화면을 불러오는 중이에요.";
+    if (document.activeElement === retry) imageStatus.focus({ preventScroll: true });
+    retry.hidden = true;
+
+    example.src = src;
+    const ready = await example.decode().then(() => true, () => false);
+    // 단계를 바꾼 뒤에 끝난 이전 요청은 현재 사진이나 오류 안내를 바꾸지 않습니다.
+    if (request !== latestImageRequest || walkthrough.hidden) return;
+
+    const restoreFocus = document.activeElement === imageStatus;
+    if (ready) {
+        exampleButton.disabled = false;
+    } else {
+        imageStatus.textContent = "예시 화면을 불러오지 못했어요.";
+        retry.hidden = false;
+    }
+    if (restoreFocus) (ready ? exampleButton : retry).focus({ preventScroll: true });
+}
+
+retry.addEventListener("click", () => loadExample(example.src));
 
 function showGuide() {
     const guide = guides[location.hash];
@@ -100,7 +128,7 @@ function showGuide() {
         });
         instruction.textContent = step.heading;
         description.textContent = step.description;
-        example.src = step.image;
+        loadExample(step.image);
         example.alt = step.alt;
         // 전체 캡처는 확대용으로 남겨 두고, 설명 옆에는 해당 구간만 표시합니다.
         example.style.transform = `translateY(-${step.top / 2400 * 100}%)`;

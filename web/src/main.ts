@@ -3,7 +3,7 @@ import iconLicense from "@material-symbols/svg-400/LICENSE?raw";
 import { guides, type Step } from "./guides";
 
 declare const __APP_VERSION__: string;
-declare const __PUBLISHED__: boolean;
+declare const __APK_URL__: string | null;
 
 const menu = document.querySelector<HTMLButtonElement>("#menu")!;
 const header = document.querySelector("header")!;
@@ -72,9 +72,9 @@ preview.addEventListener("click", (event) => {
 
 const download = document.querySelector<HTMLAnchorElement>("#download")!;
 const version = `v${__APP_VERSION__}`;
-document.querySelector("#version")!.textContent = __PUBLISHED__ ? version : `${version} 출시 예정`;
-if (__PUBLISHED__) {
-    download.href = `https://github.com/Tenboard/sekari/releases/download/${version}/sekari.apk`;
+document.querySelector("#version")!.textContent = __APK_URL__ ? version : `${version} 출시 예정`;
+if (__APK_URL__) {
+    download.href = __APK_URL__;
 } else {
     download.setAttribute("aria-haspopup", "dialog");
     download.addEventListener("click", (event) => {

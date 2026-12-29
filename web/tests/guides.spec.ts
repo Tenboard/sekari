@@ -1,7 +1,8 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 
 for (const [title, count] of [
-    ["작품 등록하기", 5],
+    ["공유로 작품 등록하기", 5],
+    ["직접 작품 등록하기", 5],
     ["보유 범위 관리하기", 4],
     ["길게 눌러 다음 화 추가", 3],
     ["작품 합치기", 5],

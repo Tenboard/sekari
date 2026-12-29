@@ -1,3 +1,8 @@
+import shareChooser from "./assets/guide/share-chooser.webp";
+import shareInfo from "./assets/guide/share-info.webp";
+import sharePlatform from "./assets/guide/share-platform.webp";
+import shareRange from "./assets/guide/share-range.webp";
+import shareDetail from "./assets/guide/share-detail.webp";
 import empty from "./assets/guide/empty.webp";
 import title from "./assets/guide/title.webp";
 import platform from "./assets/guide/platform.webp";
@@ -27,6 +32,43 @@ export interface Step {
 }
 
 export const guides: Record<string, Step[]> = {
+    "#guide/share": [
+        {
+            label: "공유",
+            heading: "작품 링크를 세카리로 공유하세요.",
+            description: "리디, 네이버 시리즈, 카카오페이지에서 작품 상세 화면을 여세요. ‘공유하기’를 누르고 앱 목록에서 ‘세카리’를 선택하세요.",
+            image: shareChooser, alt: "장송의 프리렌 링크를 공유할 앱 목록에서 책갈피 모양의 세카리 아이콘",
+            top: 1380, focus: [222, 2048, 202, 274],
+        },
+        {
+            label: "작품 정보",
+            heading: "제목을 확인하고 작품 종류를 고르세요.",
+            description: "예시에서는 ‘만화’를 골랐어요. 제목을 불러오지 못했다면 아래의 ‘정보 다시 불러오기’를 누르거나 직접 입력하세요.",
+            image: shareInfo, alt: "리디에서 불러온 장송의 프리렌 제목과 작가 아래에 만화가 선택된 모습",
+            top: 637, focus: [371, 1443, 338, 152],
+        },
+        {
+            label: "플랫폼",
+            heading: "구매한 곳과 작품 링크를 확인하세요.",
+            description: "화면을 아래로 내려 보세요. 리디에서 공유했다면 플랫폼에 ‘리디’가 선택되고 작품 링크도 자동으로 채워져요.",
+            image: sharePlatform, alt: "플랫폼에 리디가 선택되고 리디 작품 링크가 채워진 화면",
+            top: 252, focus: [67, 449, 946, 512],
+        },
+        {
+            label: "보유 범위",
+            heading: "범위를 입력하고 ‘작품 등록’을 누르세요.",
+            description: "단행본은 ‘권’, 연재는 ‘화’를 고르세요. 1~8권을 샀다면 시작 번호에 1, 끝 번호에 8을 입력하세요.",
+            image: shareRange, alt: "보유 범위에 1~8권을 입력한 화면 오른쪽 아래의 작품 등록 버튼",
+            top: 1343, focus: [539, 2184, 510, 143],
+        },
+        {
+            label: "확인",
+            heading: "서재에서 등록한 작품을 열어 보세요.",
+            description: "‘장송의 프리렌’ 표지를 누르면 작품 상세 화면이 열려요. ‘단행본’ 탭에 리디에서 구매한 1~8권이 표시돼요.",
+            image: shareDetail, alt: "장송의 프리렌 상세 화면에 총 8권 보유와 리디 1~8권이 표시된 모습",
+            top: 197, focus: [46, 902, 985, 194],
+        },
+    ],
     "#guide/register": [
         {
             label: "추가",

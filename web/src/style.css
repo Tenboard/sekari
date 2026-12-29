@@ -127,7 +127,6 @@ h1 span::after {
 h2 { font-size: clamp(1.875rem, 3vw, 2.75rem); letter-spacing: -.03em; font-weight: 820; }
 .guides {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
     gap: 1rem;
     margin-top: 1.25rem;
 }
@@ -142,6 +141,7 @@ h2 { font-size: clamp(1.875rem, 3vw, 2.75rem); letter-spacing: -.03em; font-weig
 .guides a:hover { color: var(--green); background: #f1fbf6; }
 .guides a::after { margin-left: auto; --symbol: url("@material-symbols/svg-400/rounded/chevron_right.svg"); }
 .guides .icon { width: 1.92em; color: var(--green); }
+.share { --symbol: url("@material-symbols/svg-400/rounded/share.svg"); }
 .add { --symbol: url("@material-symbols/svg-400/rounded/library_add.svg"); }
 .layers { --symbol: url("@material-symbols/svg-400/rounded/layers.svg"); }
 .quick-add { --symbol: url("@material-symbols/svg-400/rounded/touch_app.svg"); }
@@ -181,8 +181,14 @@ dialog::backdrop { background: rgb(1 23 14 / 68%); }
 #upcoming p { margin: 1rem 0; }
 #upcoming button { width: 100%; }
 
-@media (max-width: 78rem) {
-    .guides { grid-template-columns: repeat(2, 1fr); }
+@media (width > 56rem) {
+    .guides { grid-template-columns: repeat(6, 1fr); }
+    .guides a { grid-column: span 2; }
+    .guides .registration { grid-column: span 3; }
+}
+
+@media (56rem < width < 64rem) {
+    .guides a { padding-inline: .65em; gap: .4em; }
 }
 
 @media (max-width: 56rem) {

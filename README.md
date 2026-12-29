@@ -2,6 +2,8 @@
 
 세카리는 여러 플랫폼에서 산 만화와 라이트노벨을 한곳에서 관리하는 Android 서재입니다.
 
+[공식 홈페이지](https://tenboard.github.io/sekari/) · **[Android 앱 다운로드](https://github.com/Tenboard/sekari/releases/latest/download/sekari.apk)**
+
 리디, 네이버 시리즈, 카카오페이지에서 작품 링크를 **공유 → 세카리**로 보내고 구매한 권이나 화를 입력하세요. 플랫폼별로 어디까지 샀는지 보여 주고, 여러 곳에서 산 같은 회차는 한 번만 셉니다.
 
 <p align="center">
@@ -10,7 +12,7 @@
 
 ## 설치와 업데이트
 
-Android 8.0 이상을 지원합니다. 첫 정식 버전이 공개되면 [다운로드 페이지](https://github.com/Tenboard/sekari/releases)에서 `sekari.apk`를 받아 설치할 수 있습니다.
+Android 8.0 이상을 지원합니다. 내려받은 `sekari.apk`를 열어 설치하세요. [버전별 변경 사항](https://github.com/Tenboard/sekari/releases)도 확인할 수 있습니다.
 
 업데이트하려면 **더보기 → 설정 → 앱 업데이트**에서 **업데이트 확인**을 누르세요. **앱을 삭제하면 기기에 저장된 서재와 기록도 지워집니다.**
 

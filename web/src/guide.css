@@ -1,0 +1,157 @@
+body:has(#walkthrough:not([hidden])) #navigation a[href="#guide"] {
+    color: var(--green);
+    box-shadow: 0 .2rem #73e3ab;
+}
+#walkthrough { padding: 1.5rem var(--gutter) 2rem; }
+.back, .enlarge, .next, .step-actions {
+    display: flex;
+    align-items: center;
+}
+.back, .enlarge {
+    gap: .5em;
+    min-height: 2.75rem;
+    color: var(--green);
+    font-size: clamp(1rem, 1.45vw, 1.25rem);
+    font-weight: 720;
+}
+.back { width: fit-content; --symbol: url("@material-symbols/svg-400/rounded/arrow_back.svg"); }
+.back:hover, .previous:hover, .example:hover .enlarge { text-decoration: underline; }
+#walkthrough h1 {
+    position: relative;
+    padding: .35em 27% .65em 0;
+    font-size: clamp(2rem, 3.8vw, 3.5rem);
+    outline: none;
+}
+#walkthrough h1::after {
+    content: "";
+    position: absolute;
+    inset: -18% 2% 10% auto;
+    width: 25%;
+    background: url("./assets/guide/books.webp") bottom right / contain no-repeat;
+}
+.lesson {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto 1fr 1fr;
+    column-gap: 5%;
+    padding: 0 4% 1.5rem;
+    background: #ecf9f4;
+    border-radius: 1.5rem;
+}
+.steps {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    counter-reset: stage;
+    border-bottom: 1px solid #badfd1;
+    padding-block: .85rem;
+    margin-bottom: clamp(1.25rem, 2.5vw, 2.25rem);
+}
+.steps button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .68em;
+    min-height: 2.75rem;
+    color: #52635d;
+    font-weight: 600;
+    font-size: clamp(1rem, 1.65vw, 1.5rem);
+}
+.steps button + button { border-left: 1px solid var(--line); }
+.steps button::before {
+    counter-increment: stage;
+    content: counter(stage);
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 1.65em;
+    aspect-ratio: 1;
+    border: 1px solid;
+    border-radius: 50%;
+    font-size: .9em;
+}
+.steps button:hover, .steps [aria-current] { color: var(--green); }
+.steps [aria-current] { font-weight: 800; }
+.steps [aria-current]::before { background: var(--green); color: white; border-color: var(--green); }
+.instruction { align-self: end; }
+.instruction h2 { line-height: 1.32; text-wrap: balance; }
+.instruction p {
+    margin-top: 1em;
+    font-size: clamp(1.125rem, 1.7vw, 1.5rem);
+    line-height: 1.55;
+    color: #34493f;
+}
+.example-area { grid-area: 2 / 2 / 4; place-self: center; width: min(100%, 31rem); position: relative; }
+.example { display: block; width: 100%; cursor: zoom-in; }
+.example:focus-visible { outline-offset: 1px; border-radius: 1rem; }
+/* 사진을 기다리는 동안에도 설명과 단계 버튼은 같은 자리에 둡니다. */
+.example:disabled { visibility: hidden; }
+.example:enabled + .image-feedback { display: none; }
+.crop, .image-feedback {
+    aspect-ratio: 1080 / 1000;
+    border-radius: 1rem;
+    box-shadow: 0 2px 8px rgb(0 66 41 / 18%);
+}
+.image-feedback {
+    position: absolute;
+    inset: 0 0 auto;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 1rem;
+    background: #f8fcfa;
+    color: #34493f;
+    font-size: clamp(1rem, 1.4vw, 1.25rem);
+    font-weight: 600;
+}
+.retry {
+    min-height: 2.75rem;
+    padding-inline: 1.25rem;
+    color: var(--green);
+    border: 1px solid;
+    border-radius: .6rem;
+    font-weight: 700;
+}
+.retry:hover { background: #ecf9f4; }
+.crop { display: block; position: relative; overflow: hidden; }
+.crop img { display: block; width: 100%; height: auto; }
+.highlight, .preview-highlight {
+    position: absolute;
+    border: 3px solid #f43b26;
+    border-radius: .8rem;
+    box-shadow: 0 0 0 1px white;
+}
+.enlarge {
+    --symbol: url("@material-symbols/svg-400/rounded/zoom_in.svg");
+    justify-content: center;
+    margin-top: .55rem;
+}
+.step-actions {
+    align-self: start;
+    gap: 1.4em;
+    margin-top: 2rem;
+    font-size: clamp(1.125rem, 1.6vw, 1.5rem);
+}
+.previous { min-height: 2.75rem; font-weight: 650; color: var(--green); }
+.next { --symbol: url("@material-symbols/svg-400/rounded/arrow_forward.svg"); }
+
+@media (max-width: 56rem) {
+    #walkthrough { max-width: 36rem; padding: .5rem 0 1rem; }
+    .back, #walkthrough h1 { margin-inline: var(--gutter); }
+    #walkthrough h1 { font-size: clamp(1.375rem, 7vw, 2rem); padding-top: .12em; }
+    .lesson { display: flex; flex-direction: column; margin-inline: 2%; padding: 0 4% 1rem; border-radius: 1rem; }
+    .steps { padding-block: .7rem; margin-bottom: 1rem; }
+    .steps button { flex-direction: column; gap: .35em; font-size: clamp(.75rem, 3.45vw, 1rem); }
+    .steps button::before { font-size: 1.08em; }
+    .instruction { align-self: stretch; }
+    .instruction h2 { font-size: clamp(1.35rem, 5.9vw, 1.75rem); }
+    .instruction p { font-size: 1rem; margin-top: .55rem; }
+    .example-area { margin-top: 1rem; }
+    .crop, .image-feedback { border-radius: .7rem; }
+    .highlight, .preview-highlight { border-width: 2px; border-radius: .55rem; }
+    .enlarge { margin-top: .2rem; }
+    .step-actions { align-self: stretch; margin-top: .35rem; gap: 1rem; }
+    .previous { padding-inline: .45rem; font-size: 1rem; }
+    .next { flex: 1; padding-inline: .45em; }
+}

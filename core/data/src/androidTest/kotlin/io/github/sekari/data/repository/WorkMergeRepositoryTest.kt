@@ -96,6 +96,41 @@ class WorkMergeRepositoryTest {
         }
 
     @Test
+    fun deletingTheFinalWorkRemovesOnlyItsMergeChain() =
+        runBlocking {
+            val pair = seed()
+            val finalId = dao.insertWork(Work(title = "최종 작품", kind = "COMIC"))
+            val other = seed()
+            merge.merge("first", pair, MergeChoice(pair.secondId, authorWorkId = pair.firstId))
+            merge.merge("second", merge.pair(pair.secondId, finalId), MergeChoice(finalId))
+            merge.merge("other", other, MergeChoice(other.secondId, authorWorkId = other.firstId))
+
+            val deletion = WorkDeletionRepositoryImpl(database, covers)
+            assertEquals(1, deletion.deleteWorks(setOf(finalId), deleteHistory = false))
+
+            assertNull(merge.completedWorkId("first"))
+            assertNull(merge.completedWorkId("second"))
+            assertEquals(other.secondId, merge.completedWorkId("other"))
+            assertEquals(other.secondId, database.workMergeDao().findMergedWork(other.firstId)?.id)
+        }
+
+    @Test
+    fun deletingAnAlreadyMergedWorkKeepsTheChainForDelayedVisits() =
+        runBlocking {
+            val pair = seed()
+            val finalId = dao.insertWork(Work(title = "최종 작품", kind = "COMIC"))
+            merge.merge("first", pair, MergeChoice(pair.secondId, authorWorkId = pair.firstId))
+            merge.merge("second", merge.pair(pair.secondId, finalId), MergeChoice(finalId))
+
+            val deletion = WorkDeletionRepositoryImpl(database, covers)
+            assertEquals(0, deletion.deleteWorks(setOf(pair.secondId), deleteHistory = true))
+
+            val delayed = volumeVisit(pair.firstId, openedAt = 100)
+            ReadingHistoryRepositoryImpl(database).record(delayed)
+            assertEquals(delayed.copy(workId = finalId, title = "최종 작품"), dao.findHistory(finalId))
+        }
+
+    @Test
     fun deletingTheMergedWorkAppliesThePolicyToItsSingleHistoryRow() =
         runBlocking {
             val history = ReadingHistoryRepositoryImpl(database)

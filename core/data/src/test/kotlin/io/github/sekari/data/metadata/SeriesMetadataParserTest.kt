@@ -17,17 +17,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.charset.Charset
 
-// 실제 축소 fixture 외 DOM·URL·인코딩 변형은 합성 자료입니다.
 class SeriesMetadataParserTest {
     private val parser = SeriesMetadataParser()
-    private val originalUrl = "https://naver.me/5FERtD2Z?keep=a%2Fb+Z#source"
-    private val detailUrl = "https://m.series.naver.com/comic/detail.series?productNo=13278059"
+    private val originalUrl = "https://naver.me/sampleN1?keep=a%2Fb+Z#source"
+    private val detailUrl = "https://m.series.naver.com/comic/detail.series?productNo=20000001"
     private val finalUrl = "$detailUrl&keep=a%2Fb+Z#detail"
-    private val coverUrl = "https://comicthumb-phinf.pstatic.net/20261026_180/" +
-        "pocket_1793001549149OhbE1_JPEG/001.jpg"
+    private val coverUrl = "https://comicthumb-phinf.pstatic.net/synthetic/cover.jpg"
 
     @Test
-    fun capturedDetailProvidesHtmlCandidatesAndPreservesInput() =
+    fun detailProvidesHtmlCandidatesAndPreservesInput() =
         runBlocking {
             val input = fetched(fixture().toByteArray())
             val originalBytes = input.body.copyOf()
@@ -37,10 +35,10 @@ class SeriesMetadataParserTest {
             assertEquals(originalUrl, result.originalUrl)
             assertEquals(finalUrl, result.finalUrl)
             assertEquals(Platform.NAVER_SERIES, result.resolvedPlatform)
-            assertEquals(candidate("마남 이치"), result.metadata.title)
-            assertEquals(candidate("Osamu Nishi, Shiro Usazaki"), result.metadata.authorDisplay)
+            assertEquals(candidate("유리 섬의 편지"), result.metadata.title)
+            assertEquals(candidate("Hana Bori, Min Duru"), result.metadata.authorDisplay)
             assertEquals(candidate(coverUrl), result.metadata.coverImageUrl)
-            assertEquals(candidate("13278059"), result.metadata.contentId)
+            assertEquals(candidate("20000001"), result.metadata.contentId)
             assertArrayEquals(originalBytes, input.body)
             assertEquals(originalUrl, input.originalUrl)
             assertEquals(finalUrl, input.finalUrl)
@@ -60,7 +58,7 @@ class SeriesMetadataParserTest {
                 val result = success(parser.parse(fetched(fixture().toByteArray(), destination = destination)))
 
                 assertEquals(destination, result.finalUrl)
-                assertEquals(candidate("13278059"), result.metadata.contentId)
+                assertEquals(candidate("20000001"), result.metadata.contentId)
             }
         }
 
@@ -68,12 +66,12 @@ class SeriesMetadataParserTest {
     fun unsupportedOrAmbiguousFinalUrlsDoNotProduceCandidates() =
         runBlocking {
             val destinations = listOf(
-                "https://naver.me/5FERtD2Z",
+                "https://naver.me/sampleN1",
                 "https://m.series.naver.com/",
                 detailUrl.replace("/comic/", "/novel/"),
-                detailUrl.replace("13278059", "not-an-id"),
-                detailUrl.replace("13278059", ""),
-                "$detailUrl&productNo=13278059",
+                detailUrl.replace("20000001", "not-an-id"),
+                detailUrl.replace("20000001", ""),
+                "$detailUrl&productNo=20000001",
                 "$detailUrl&%70roductNo=999",
                 detailUrl.replace("m.series.naver.com", "m.series.naver.com.evil.test"),
                 detailUrl.replace("m.series.naver.com", "user@m.series.naver.com"),
@@ -92,7 +90,7 @@ class SeriesMetadataParserTest {
                 "https://evil.test/share",
                 "https://naver.me:444/share",
                 "javascript:alert(1)",
-                detailUrl.replace("13278059", "999"),
+                detailUrl.replace("20000001", "999"),
             )
             for (source in sources) {
                 assertEquals(failure(MetadataParseFailureReason.INVALID_PAGE), parser.parse(fetched(source = source)))
@@ -106,7 +104,7 @@ class SeriesMetadataParserTest {
             for (selector in listOf("meta[property=og:url]", "link[rel=canonical]")) {
                 val html = changedFixture { it.select(selector).remove() }
 
-                assertEquals(candidate("13278059"), success(parse(html)).metadata.contentId)
+                assertEquals(candidate("20000001"), success(parse(html)).metadata.contentId)
             }
             val missing = changedFixture { it.select("meta[property=og:url], link[rel=canonical]").remove() }
 
@@ -120,9 +118,9 @@ class SeriesMetadataParserTest {
                 "",
                 " ",
                 "https://series.naver.com/",
-                detailUrl.replace("13278059", "999"),
+                detailUrl.replace("20000001", "999"),
                 detailUrl.replace("/comic/", "/novel/"),
-                "$detailUrl&productNo=13278059",
+                "$detailUrl&productNo=20000001",
                 detailUrl.replace("m.series.naver.com", "evil.test"),
                 detailUrl.replace("m.series.naver.com", "m.series.naver.com:444"),
             )
@@ -138,7 +136,7 @@ class SeriesMetadataParserTest {
                     .head()
                     .appendElement("meta")
                     .attr("property", "og:url")
-                    .attr("content", detailUrl.replace("13278059", "999"))
+                    .attr("content", detailUrl.replace("20000001", "999"))
             }
             assertEquals(failure(MetadataParseFailureReason.INVALID_PAGE), parse(duplicate))
         }
@@ -149,8 +147,8 @@ class SeriesMetadataParserTest {
             val html = changedFixture { it.select("meta[property]").remove() }
             val result = success(parse(html))
 
-            assertEquals(candidate("마남 이치"), result.metadata.title)
-            assertEquals(candidate("Osamu Nishi, Shiro Usazaki"), result.metadata.authorDisplay)
+            assertEquals(candidate("유리 섬의 편지"), result.metadata.title)
+            assertEquals(candidate("Hana Bori, Min Duru"), result.metadata.authorDisplay)
             assertEquals(candidate(coverUrl), result.metadata.coverImageUrl)
         }
 
@@ -163,7 +161,7 @@ class SeriesMetadataParserTest {
             }
             val result = success(parse(html))
 
-            assertEquals(candidate("마남 이치"), result.metadata.title)
+            assertEquals(candidate("유리 섬의 편지"), result.metadata.title)
             assertNull(result.metadata.authorDisplay)
             assertEquals(candidate("$coverUrl?type=m600x314"), result.metadata.coverImageUrl)
         }
@@ -184,7 +182,7 @@ class SeriesMetadataParserTest {
             val conflictingBody = changedFixture { it.select(".content_text > strong").forEach { node -> node.text("다른 작품") } }
             assertNull(success(parse(conflictingBody)).metadata.title)
 
-            for (extraTitle in listOf("마남 이치", "다른 작품")) {
+            for (extraTitle in listOf("유리 섬의 편지", "다른 작품")) {
                 val html = changedFixture {
                     it
                         .head()
@@ -192,7 +190,7 @@ class SeriesMetadataParserTest {
                         .attr("property", "og:title")
                         .attr("content", extraTitle)
                 }
-                val expected = if (extraTitle == "마남 이치") candidate("마남 이치") else null
+                val expected = if (extraTitle == "유리 섬의 편지") candidate("유리 섬의 편지") else null
                 assertEquals(expected, success(parse(html)).metadata.title)
             }
         }
@@ -205,7 +203,7 @@ class SeriesMetadataParserTest {
                 changedFixture { it.select("dl.area_dlist").append("<dt>출판사</dt><dd>다른 회사</dd>") },
                 changedFixture { document ->
                     val group = checkNotNull(document.selectFirst("dl.area_dlist"))
-                    group.after(group.outerHtml().replace("Osamu Nishi", "다른 작가"))
+                    group.after(group.outerHtml().replace("Hana Bori", "다른 작가"))
                 },
             )
             for (html in cases) assertNull(success(parse(html)).metadata.authorDisplay)
@@ -215,7 +213,7 @@ class SeriesMetadataParserTest {
                 changedFixture { it.select("dl.area_dlist").prepend("<dd>작가 라벨보다 앞선 다른 정보</dd>") },
             )
             for (html in unrelated) {
-                assertEquals(candidate("Osamu Nishi, Shiro Usazaki"), success(parse(html)).metadata.authorDisplay)
+                assertEquals(candidate("Hana Bori, Min Duru"), success(parse(html)).metadata.authorDisplay)
             }
         }
 
@@ -224,7 +222,7 @@ class SeriesMetadataParserTest {
         runBlocking {
             val html = changedFixture { document ->
                 val detail = checkNotNull(document.selectFirst(".nstore_content"))
-                detail.after(detail.outerHtml().replace("Osamu Nishi", "다른 작가"))
+                detail.after(detail.outerHtml().replace("Hana Bori", "다른 작가"))
             }
             val result = success(parse(html))
 
@@ -252,14 +250,14 @@ class SeriesMetadataParserTest {
     fun eachAvailableFieldCanRemainWhenTheOthersAreAbsent() =
         runBlocking {
             val cases = listOf(
-                "dl.area_dlist, .content_thum, meta[property=og:image]" to WorkMetadata(title = candidate("마남 이치")),
+                "dl.area_dlist, .content_thum, meta[property=og:image]" to WorkMetadata(title = candidate("유리 섬의 편지")),
                 ".content_text > strong, meta[property=og:title], .content_thum, meta[property=og:image]" to
-                    WorkMetadata(authorDisplay = candidate("Osamu Nishi, Shiro Usazaki")),
+                    WorkMetadata(authorDisplay = candidate("Hana Bori, Min Duru")),
                 ".content_text > strong, meta[property=og:title], dl.area_dlist" to WorkMetadata(coverImageUrl = candidate(coverUrl)),
             )
             for ((selector, expected) in cases) {
                 val html = changedFixture { it.select(selector).remove() }
-                assertEquals(expected.copy(contentId = candidate("13278059")), success(parse(html)).metadata)
+                assertEquals(expected.copy(contentId = candidate("20000001")), success(parse(html)).metadata)
             }
         }
 
@@ -303,11 +301,11 @@ class SeriesMetadataParserTest {
         runBlocking {
             val encoded = fixture().replace("charset=\"utf-8\"", "charset=\"EUC-KR\"").toByteArray(Charset.forName("EUC-KR"))
             val decoded = success(parser.parse(fetched(encoded, charsetName = "EUC-KR")))
-            assertEquals(candidate("마남 이치"), decoded.metadata.title)
+            assertEquals(candidate("유리 섬의 편지"), decoded.metadata.title)
             assertEquals(failure(MetadataParseFailureReason.INVALID_PAGE), parser.parse(fetched(charsetName = "unsupported-charset")))
 
             val boundary = fixture().toByteArray().let { it + ByteArray(MAX_HTML_BYTES - it.size) { ' '.code.toByte() } }
-            assertEquals(candidate("마남 이치"), success(parser.parse(fetched(boundary))).metadata.title)
+            assertEquals(candidate("유리 섬의 편지"), success(parser.parse(fetched(boundary))).metadata.title)
             assertEquals(failure(MetadataParseFailureReason.CONTENT_TOO_LARGE), parser.parse(fetched(boundary + ' '.code.toByte())))
         }
 
@@ -333,10 +331,7 @@ class SeriesMetadataParserTest {
         charsetName: String? = null,
     ): HtmlFetchResult.Success = HtmlFetchResult.Success(source, destination, body, charsetName)
 
-    private fun fixture(): String =
-        checkNotNull(javaClass.getResourceAsStream("/metadata/public/2026-11-18/naver-series-detail.html"))
-            .bufferedReader()
-            .use { it.readText() }
+    private fun fixture(): String = MetadataFixtures.text("naver-series-detail.html")
 
     private fun changedFixture(change: (Document) -> Unit): String = Jsoup.parse(fixture()).apply(change).outerHtml()
 

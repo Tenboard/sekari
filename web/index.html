@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ko">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#eafaf6">
+    <meta name="description" content="리디, 네이버 시리즈, 카카오페이지에서 산 만화와 라이트노벨을 한눈에 확인하세요. 세카리 Android 앱 다운로드와 사용 방법을 안내합니다.">
+    <title>세카리 · 흩어진 내 서재를 한곳에</title>
+    <link rel="icon" href="./src/assets/sekari.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="./src/style.css">
+    <link rel="stylesheet" href="./src/guide.css">
+    <script type="module" src="./src/main.ts"></script>
+</head>
+<body id="top">
+    <header>
+        <div class="wrap header-row">
+            <a class="brand" href="#top">세카리</a>
+            <button id="menu" aria-expanded="false" aria-controls="navigation" aria-label="메뉴 열기">
+                <span class="icon" aria-hidden="true"></span>
+            </button>
+            <nav id="navigation" aria-label="주요 메뉴">
+                <a href="#guide">사용 가이드</a>
+                <a href="#updates">업데이트</a>
+            </nav>
+        </div>
+    </header>
+
+    <main id="home">
+        <section class="hero" aria-labelledby="title">
+            <div class="wrap hero-inner">
+                <div class="intro">
+                    <h1 id="title">흩어진 내 서재를<br><span>한곳에</span></h1>
+                    <p>만화와 라이트노벨, 어디까지 샀는지<br>플랫폼별로 한눈에 확인하세요.</p>
+                    <div class="actions">
+                        <a class="download" id="download" href="#updates">
+                            <span class="icon" aria-hidden="true"></span>Android 다운로드
+                        </a>
+                        <small><span id="version"></span> · Android 8.0 이상</small>
+                    </div>
+                </div>
+                <div class="phones">
+                    <button class="screen shelf" aria-label="서재 화면 확대" aria-haspopup="dialog">
+                        <img src="./src/assets/library.webp" width="810" height="1494" alt="여섯 작품의 표지와 제목이 보이는 세카리 서재">
+                    </button>
+                    <button class="screen detail" aria-label="작품 상세 화면 확대" aria-haspopup="dialog">
+                        <img src="./src/assets/frieren.webp" width="810" height="1494" alt="장송의 프리렌 총 15권 보유. 리디 1~8권, 네이버 시리즈 9~15권">
+                    </button>
+                    <picture>
+                        <source media="(max-width: 56rem)" srcset="./src/assets/phones-mobile.webp">
+                        <img src="./src/assets/phones-desktop.webp" alt="" width="990" height="584">
+                    </picture>
+                </div>
+            </div>
+        </section>
+
+        <div class="wrap sections">
+            <section id="guide">
+                <h2>사용 가이드</h2>
+                <nav class="guides" aria-label="기능별 사용 가이드">
+                    <a href="#guide/register"><span class="icon add" aria-hidden="true"></span>작품 등록하기</a>
+                    <a href="#guide/ranges"><span class="icon layers" aria-hidden="true"></span>보유 범위 관리하기</a>
+                    <a href="#guide/quick-add"><span class="icon quick-add" aria-hidden="true"></span>길게 눌러 다음 화 추가</a>
+                    <a href="#guide/merge"><span class="icon merge" aria-hidden="true"></span>작품 합치기</a>
+                </nav>
+            </section>
+
+            <section id="updates">
+                <h2>업데이트</h2>
+                <p>세카리에서 <strong>더보기 → 설정 → 앱 업데이트</strong>를 열고 ‘업데이트 확인’을 누르세요.</p>
+                <p>기존 앱을 삭제하면 기기에 저장된 서재와 기록도 지워집니다. 앱을 그대로 두고 업데이트하세요.</p>
+            </section>
+        </div>
+    </main>
+
+    <main id="walkthrough" class="wrap" hidden>
+        <a class="back" href="#guide"><span class="icon" aria-hidden="true"></span>사용 가이드</a>
+        <h1 tabindex="-1"></h1>
+        <div class="lesson">
+            <div class="steps" role="group" aria-label="단계 선택"></div>
+            <div class="instruction" aria-live="polite" aria-atomic="true">
+                <h2></h2>
+                <p></p>
+            </div>
+            <div class="example-area">
+                <button class="example" aria-haspopup="dialog" disabled>
+                    <span class="crop">
+                        <img alt="" width="1080" height="2400">
+                        <span class="highlight" aria-hidden="true"></span>
+                    </span>
+                    <span class="enlarge"><span class="icon" aria-hidden="true"></span>화면 크게 보기</span>
+                </button>
+                <div class="image-feedback">
+                    <p role="status" tabindex="-1"></p>
+                    <button class="retry" hidden>다시 불러오기</button>
+                </div>
+            </div>
+            <div class="step-actions">
+                <button class="previous">이전 단계</button>
+                <button class="next"></button>
+            </div>
+        </div>
+    </main>
+
+    <footer class="wrap">
+        <a href="https://github.com/Tenboard/sekari">세카리 GitHub</a>
+        <button id="font-license" aria-haspopup="dialog">Pretendard 라이선스</button>
+        <button id="icon-license" aria-haspopup="dialog">Material Symbols 라이선스</button>
+        <small>앱 화면에 예시로 사용한 작품과 표지의 저작권은 각 권리자에게 있습니다.</small>
+    </footer>
+
+    <dialog id="license" aria-labelledby="license-title">
+        <form method="dialog">
+            <h2 id="license-title"></h2>
+            <button aria-label="닫기"><span class="icon" aria-hidden="true"></span></button>
+        </form>
+        <pre lang="en" tabindex="0"></pre>
+    </dialog>
+    <dialog id="preview" aria-labelledby="preview-title">
+        <form method="dialog">
+            <h2 id="preview-title"></h2>
+            <button aria-label="닫기"><span class="icon" aria-hidden="true"></span></button>
+        </form>
+        <div class="preview-scroll" tabindex="0" autofocus>
+            <div class="preview-image">
+                <img alt="">
+                <span class="preview-highlight" aria-hidden="true" hidden></span>
+            </div>
+        </div>
+    </dialog>
+    <dialog id="upcoming" aria-labelledby="release-title">
+        <h2 id="release-title">첫 버전을 준비하고 있어요</h2>
+        <p>정식 버전이 공개되면 이곳에서 Android용 설치 파일을 받을 수 있습니다.</p>
+        <form method="dialog"><button>확인</button></form>
+    </dialog>
+</body>
+</html>

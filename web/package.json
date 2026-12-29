@@ -1,0 +1,21 @@
+{
+    "name": "sekari-web",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "vite",
+        "build": "tsc --noEmit && vite build",
+        "preview": "vite preview",
+        "test": "npm run test:release && npm run test:browser",
+        "test:release": "node --test tests/release.test.ts",
+        "test:browser": "playwright test"
+    },
+    "devDependencies": {
+        "@material-symbols/svg-400": "0.51.0",
+        "@playwright/test": "1.66.1",
+        "@types/node": "^26.6.12",
+        "pretendard": "1.3.9",
+        "typescript": "~7.1.2",
+        "vite": "^8.4.5"
+    }
+}

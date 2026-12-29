@@ -89,3 +89,35 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" \
             --title "세카리 $GITHUB_REF_NAME" --notes-file "releases/${GITHUB_REF_NAME#v}.md" \
             "$RUNNER_TEMP/sekari.apk" "$RUNNER_TEMP/update.json"
+
+  build-pages:
+    needs: publish
+    if: ${{ !contains(github.ref_name, '-') }}
+    uses: ./.github/workflows/web.yml
+    with:
+      release_tag: ${{ github.ref_name }}
+
+  deploy-pages:
+    needs: build-pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # Keep Latest unchanged between the final check and deployment.
+    concurrency:
+      group: sekari-release
+      queue: max
+    steps:
+      - name: Reject a superseded release after approval or a rerun
+        run: |
+          set -euo pipefail
+          curl -fsSL --max-time 15 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/latest" |
+            jq -e --arg tag "$GITHUB_REF_NAME" '.tag_name == $tag'
+
+      - name: Deploy the verified website
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

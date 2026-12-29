@@ -9,15 +9,14 @@ on:
   push:
     branches: [main]
     paths:
-      - 'web/**'
       - 'gradle.properties'
-      - '.github/workflows/web.yml'
   pull_request:
     branches: [main]
     paths:
       - 'web/**'
       - 'gradle.properties'
       - '.github/workflows/web.yml'
+      - '.github/workflows/website.yml'
 
 permissions:
   contents: read
@@ -53,6 +52,7 @@ jobs:
         if: inputs.release_tag != ''
         env:
           SEKARI_RELEASE_TAG: ${{ inputs.release_tag }}
+          SEKARI_WEBSITE_ONLY: ${{ github.ref == 'refs/heads/main' }}
         run: npm run build
 
       - name: Upload the website for GitHub Pages

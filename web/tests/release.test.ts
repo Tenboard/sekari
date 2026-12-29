@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { resolveConfig } from "vite";
 import { getPublishedApkUrl } from "../release.ts";
 
@@ -66,17 +66,38 @@ test("네트워크 오류는 빌드에 전달한다", async t => {
     await assert.rejects(getPublishedApkUrl(version, tag), /offline/);
 });
 
-test("Vite는 개발 서버에서 배포 태그를 무시하고 빌드에서는 검증한다", async t => {
-    const previous = process.env.SEKARI_RELEASE_TAG;
+function setBuildEnv(t: TestContext, name: string, value: string) {
+    const previous = process.env[name];
     t.after(() => {
-        if (previous === undefined) delete process.env.SEKARI_RELEASE_TAG;
-        else process.env.SEKARI_RELEASE_TAG = previous;
+        if (previous === undefined) delete process.env[name];
+        else process.env[name] = previous;
     });
-    process.env.SEKARI_RELEASE_TAG = "invalid-tag";
+    process.env[name] = value;
+}
+
+test("Vite는 개발 서버에서 배포 태그를 무시하고 빌드에서는 검증한다", async t => {
+    setBuildEnv(t, "SEKARI_RELEASE_TAG", "invalid-tag");
+    setBuildEnv(t, "SEKARI_WEBSITE_ONLY", "false");
     const fetch = t.mock.method(globalThis, "fetch", () => assert.fail("외부 조회가 발생했습니다."));
 
     const dev = await resolveConfig({ logLevel: "silent" }, "serve");
     assert.equal(dev.define?.__APK_URL__, "null");
     await assert.rejects(resolveConfig({ logLevel: "silent" }, "build"), /일치하지/);
     assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("홈페이지 단독 배포는 개발 중인 앱 버전과 무관하게 최신 정식 APK의 버전과 주소를 함께 표시한다", async t => {
+    setBuildEnv(t, "SEKARI_RELEASE_TAG", tag);
+    setBuildEnv(t, "SEKARI_WEBSITE_ONLY", "true");
+    const fetch = t.mock.method(globalThis, "fetch", async () => Response.json(release));
+
+    const config = await resolveConfig({ logLevel: "silent" }, "build");
+    assert.equal(config.define?.__APP_VERSION__, JSON.stringify(version));
+    assert.equal(config.define?.__APK_URL__, JSON.stringify(url));
+
+    fetch.mock.mockImplementation(async () => Response.json({ ...release, tag_name: "v12.3.46" }));
+    await assert.rejects(resolveConfig({ logLevel: "silent" }, "build"), /최신 정식 릴리스/);
+
+    process.env.SEKARI_WEBSITE_ONLY = "false";
+    await assert.rejects(resolveConfig({ logLevel: "silent" }, "build"), /일치하지/);
 });

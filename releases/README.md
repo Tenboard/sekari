@@ -34,7 +34,7 @@ Release 빌드에서는 `SEKARI_KEYSTORE_PATH`를 지정하면 나머지 세 변
 2. 이 환경의 **Secrets**에 키 저장소 파일을 한 줄짜리 Base64로 인코딩한 `SEKARI_KEYSTORE_BASE64`와 위 표의 `SEKARI_STORE_PASSWORD`, `SEKARI_KEY_ALIAS`, `SEKARI_KEY_PASSWORD`를 등록하세요. Base64 문자열도 키와 동일하게 보호하세요. 키 파일 경로는 실행기가 지정합니다.
 3. **Variables**에 배포 인증서의 SHA-256 지문을 `SEKARI_CERT_SHA256`으로 등록하세요. 신뢰할 수 있는 배포 키의 인증서에서 얻은 64자리 16진수를 사용하세요. 콜론으로 구분한 지문도 허용합니다.
 4. 첫 공개 전에는 저장소 이력에 비밀 정보가 없는지 확인하세요. 저장소를 공개해야 로그인하지 않은 사용자도 업데이트 파일을 받을 수 있습니다.
-5. 첫 정식 배포 전 **Settings → Pages → Build and deployment**에서 [배포 소스](https://docs.github.com/ko/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)를 **GitHub Actions**로 선택하세요. **Settings → Environments**에서 `github-pages` 환경의 배포 대상을 신뢰하는 `v*` 태그로 제한하세요. 서명 정보는 `release` 환경에만 둡니다.
+5. 첫 정식 배포 전 **Settings → Pages → Build and deployment**에서 [배포 소스](https://docs.github.com/ko/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)를 **GitHub Actions**로 선택하세요. **Settings → Environments**에서 `github-pages` 환경에 Branch 유형의 `main`과 Tag 유형의 `v*`만 허용하세요. 서명 정보는 `release` 환경에만 둡니다.
 
 ## 버전별 배포 절차
 
@@ -47,7 +47,11 @@ Release 빌드에서는 `SEKARI_KEYSTORE_PATH`를 지정하면 나머지 세 변
 
 ## 홈페이지 배포
 
-`main` 대상 PR과 `main` 푸시에서 웹 관련 파일이 바뀌면 [웹 CI](../.github/workflows/web.yml)가 테스트만 실행합니다. 사전 출시 버전은 기존 홈페이지를 유지합니다.
+`main` 대상 PR에서는 [웹 CI](../.github/workflows/web.yml)가 테스트만 실행합니다. `main`에서 `web/` 또는 웹 워크플로가 바뀌면 [Deploy website](../.github/workflows/website.yml)가 웹 테스트와 빌드를 거쳐 홈페이지를 자동으로 게시합니다. 새 앱 태그는 필요하지 않습니다.
+
+홈페이지만 배포할 때는 최신 공개 정식 릴리스에서 표시 버전과 APK 주소를 가져옵니다. 배포 직전에 `main`의 `web/` 내용이나 최신 정식 태그가 바뀌면 게시를 중단합니다. 이때는 최신 변경의 배포 결과를 확인하세요.
+
+정식 앱을 배포할 때도 홈페이지가 함께 갱신됩니다. 사전 출시 태그는 홈페이지를 갱신하지 않습니다.
 
 1. [Release APK](../.github/workflows/release.yml)의 `publish`가 정식 APK와 `update.json`을 게시하면 `build-pages`가 같은 태그의 코드로 웹 테스트를 실행합니다.
 2. 테스트를 통과하면 해당 태그를 `SEKARI_RELEASE_TAG`로 전달해 홈페이지를 빌드합니다. 로그인 없이 조회한 최신 정식 릴리스의 태그와 APK가 [검증 조건](../web/release.ts)에 맞아야 `web/dist`를 업로드합니다.
